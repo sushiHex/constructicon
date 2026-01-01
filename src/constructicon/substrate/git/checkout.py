@@ -5,8 +5,8 @@ Nothing in it leads back to the authority: the fetch copies every object, and le
 remote and no path. A check may write in it, also in its Git data, so nobody asks that
 data anything afterwards. When the checks have ended, every file of the commit must be as
 it was, and a new file may stay only when a ``.gitignore`` of the commit names it, or when
-uv, which started the check, makes it in every clone. What a check changed and then put back
-is not seen. The read-only copy of ``GitAuthority`` is for gates that may not give this away.
+Python, or uv, which started the check, makes it in every clone. What a check changed and then
+put back is not seen. The read-only copy of ``GitAuthority`` is for gates that may not give this away.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ TAGS = "%(objectname) %(refname)"  # The format of one line in a list of tags.
 # What uv makes in every clone, the folders of a build by setuptools or pdm, and Python's cache.
 _BY_UV = re.compile(r"(.*/)?(uv\.lock$|(\.venv|\.uv[-_]cache|__pycache__|"
                     r"\.pdm-build|[^/]+\.egg-info|build/(lib|temp)(\.[^/]*)?)/)")
+_BY_PYTHON = re.compile(r"(.*/)?__pycache__/")  # Every Python makes it, also without uv.
 # What the usual tools leave and nobody commits. The others put their own .gitignore there.
 _LEFT = "__pycache__/\n*.pyc\n*.egg-info/\n.coverage\n.hypothesis/\nuv.lock\n"
 
@@ -48,8 +49,8 @@ class Checkout(ReadSnapshot):
         place = Path(self.path)
         now = _names(place)
         new = now.keys() - self.files.keys()
-        if by_uv:
-            new = {name for name in new if not _BY_UV.match(name)}
+        may_stay = _BY_UV if by_uv else _BY_PYTHON
+        new = {name for name in new if not may_stay.match(name)}
         return {name for name, was in self.files.items()
                 if name not in now or (now[name], _content(place / name)) != was
                 } | (new - self._ignored(new))
