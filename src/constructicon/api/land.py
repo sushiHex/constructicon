@@ -131,6 +131,16 @@ def _refs(folder: Path, *names: str) -> dict[str, str]:
         folder, "for-each-ref", "--format=%(refname) %(objectname)", *names).split("\n") if line)
 
 
+def _tags(folder: Path) -> str:
+    """Every tag, as a checkout wants them. _git takes the last new line away."""
+    return "".join(f"{line}\n" for line in _git(
+        folder, "for-each-ref", f"--format={TAGS}", "refs/tags").split("\n") if line)
+
+
+def _typed(*argv: str) -> str:
+    return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+
+
 def _commit(repo: Path, branch: str) -> str:
     for name in (f"refs/heads/{branch}", branch):
         if commit := _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", no=""):
@@ -518,6 +528,7 @@ class Entry:
 
 
 _journal = functools.lru_cache(maxsize=1)(SqliteJournal)  # It checks all its runs when it opens.
+_has = functools.lru_cache(maxsize=999)(_contains)  # For two commits, this never changes.
 
 
 @functools.lru_cache(maxsize=16)
@@ -722,13 +733,11 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
               "checks out the merge, which can take a minute. Then your command runs there, as "
               "you, with no sandbox. Its output comes at the end.", flush=True)
         authority = state / "authority.git"
-        # _git takes the last new line away.
-        tags = "".join(f"{line}\n" for line in _git(
-            common, "for-each-ref", f"--format={TAGS}", "refs/tags").split("\n") if line)
+        tags = _tags(common)
         tip = _prepare(state, common, target, base, candidate, tags, why=why)
         command = CheckSpec(  # Its name is what was typed. People read it in every answer.
-            subprocess.list2cmdline(check) if os.name == "nt" else shlex.join(check),
-            (_program(authority, (candidate, tip, base), *check), *check[1:]), CHECK_TIMEOUT_S)
+            _typed(*check), (_program(authority, (candidate, tip, base), *check), *check[1:]),
+            CHECK_TIMEOUT_S)
 
         if not _contains(authority, tip, base):
             if why:
@@ -769,9 +778,11 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
         return _report(repo, authority, target, landing, merge)
 
 
-def _interrupt(*_: object) -> None:
+def _interrupt(number: int, _: object) -> None:
     # The handler of asyncio would wait for the check to end and then cancel the run.
-    raise KeyboardInterrupt
+    if number != signal.SIGINT:  # Some send it twice, and the second would stop the cleaning up.
+        signal.signal(number, signal.SIG_IGN)
+    raise KeyboardInterrupt(number)
 
 
 def main() -> None:
@@ -785,7 +796,7 @@ def main() -> None:
             stream.reconfigure(errors="replace")  # type: ignore[union-attr]
     parser = argparse.ArgumentParser(
         prog="constructicon-land", allow_abbrev=False,
-        usage="constructicon-land BRANCH [--why] [--onto main] -- COMMAND ...\n"
+        usage="constructicon-land BRANCH [--why | --repair CREW] [--onto main] -- COMMAND ...\n"
         "       constructicon-land --drop [--onto main]\n"
         "       constructicon-land --list\n"
         "       constructicon-land --page FILE",
@@ -797,6 +808,9 @@ def main() -> None:
     parser.add_argument("--onto", help="the branch to land on (default: main)")
     parser.add_argument("--why", action="store_true",
                         help="land nothing, and look for the change that the branch fails with")
+    parser.add_argument("--repair", metavar="CREW",
+                        help="when the branch is refused, let this command line of an agent repair "
+                             "it, and land BRANCH-repair")
     parser.add_argument("--drop", action="store_true",
                         help="give up the landings that the --onto branch does not have yet")
     parser.add_argument("--list", action="store_true",
@@ -810,6 +824,10 @@ def main() -> None:
     if more and check:
         parser.error(f"unknown: {' '.join(more)}")
     check = check or tuple(more)  # "poetry run" takes the -- away.
+    if options.repair is not None and (
+            options.why or options.drop or options.list or options.page
+            or not options.repair.strip()):
+        parser.error("--repair takes the command line of an agent, and goes only with --onto")
     if options.drop and (options.branch or check or options.why):
         parser.error("--drop takes no branch and no command")
     if (options.list or options.page) and (
@@ -821,13 +839,16 @@ def main() -> None:
         parser.error("say which branch, and how to test the merge, for example: "
                      "my-branch -- python -m pytest -q")
     signal.signal(signal.SIGINT, _interrupt)
+    onto = "main" if options.onto is None else options.onto
     try:
         if options.page:
             from constructicon.api.land_page import watch
             watch(options.page)
             sys.exit(0)
-        sys.exit(_list() if options.list else _run(
-            options.branch, "main" if options.onto is None else options.onto, check, options.why))
+        if options.repair is not None:
+            from constructicon.api import repair  # It needs this module.
+            sys.exit(repair.run(options.branch, onto, check, options.repair))
+        sys.exit(_list() if options.list else _run(options.branch, onto, check, options.why))
     except (Unready, ContractViolation, AdmissionError, OSError) as exc:
         sys.stdout.flush()  # In a log, the reason comes before the advice.
         print(f"constructicon-land: {exc}", file=sys.stderr)
@@ -836,7 +857,7 @@ def main() -> None:
         traceback.print_exc()
         sys.exit(2)
     except KeyboardInterrupt:
-        print("\nInterrupted. Type the same command again, and it checks again.", file=sys.stderr)
+        print("\nInterrupted. To check again, type the same command again.", file=sys.stderr)
         sys.exit(130)
 
 

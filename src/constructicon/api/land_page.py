@@ -19,7 +19,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from constructicon.api.land import Entry, Unready, _entries, _fixed, _lines, _places, _plain
+from constructicon.api.land import Entry, Unready, _entries, _fixed, _has, _lines, _places, _plain
 
 NEWEST = 8  # Of the branches that nobody tried. A repository can have hundreds.
 _OURS = '<meta name="generator" content="constructicon-land">'
@@ -64,9 +64,11 @@ look();setInterval(look,1000)}
 """
 _ALLOWED = " ".join(f"{kind}-src 'sha256-{b64encode(sha256(text.encode()).digest()).decode()}';"
                     for kind, text in (("style", _STYLE), ("script", _SCRIPT)))
+_LOOK = "repaired, look at it first"  # A crew changed more than the program.
 # The first words of a state, and its class. What needs the person comes first.
-_KINDS = {"refused": "bad", "nothing decided": "bad", "interrupted": "bad", "landed, wait": "take",
-          "running": "live", "waiting": "wait", "not tried": "new", "": "done"}
+_KINDS = {"refused": "bad", "nothing decided": "bad", "interrupted": "bad", _LOOK: "bad",
+          "landed, wait": "take", "running": "live", "waiting": "wait", "not tried": "new",
+          "": "done"}
 
 
 def _text(value: str) -> str:
@@ -104,12 +106,16 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
                       if ref in refs))
     newest = {name: entry for entry in entries for name in entry.branches if name != main}
     tried = {entry.commit for entry in entries}
-    fresh = [(name, Entry("not tried", commit, datetime.fromtimestamp(int(date)), subject, ()))
+    fresh = [(name, Entry(_LOOK if f"Repair {name}" == f"{subject}-repair" else "not tried",
+                          commit, datetime.fromtimestamp(int(date)), subject, ()))
              for name, (commit, date, subject) in outside.items() if commit not in tried]
+    fresh.sort(key=lambda item: item[1].state != _LOOK)
+    most = NEWEST + sum(entry.state == _LOOK for _, entry in fresh)
+    repairs = dict(fresh) | newest
     cards: dict[str, list[str]] = {kind: [] for kind in _KINDS.values()}
     named: dict[str, list[str]] = {}
     for name, entry in (*sorted(newest.items(), key=lambda item: item[1].began, reverse=True),
-                        *fresh[:NEWEST]):
+                        *fresh[:most]):
         now, todo = entry.state, ""
         # Of a run that did not finish, or met a conflict, nobody knows for which branch it was.
         onto = entry.target.removeprefix("refs/heads/") or (
@@ -120,6 +126,8 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
         if name in inside and kind not in ("live", "wait"):
             now = f"landed, in {main}" if "landed" in now else f"{now}, but in {main}"
             kind = "done"
+        elif now == _LOOK:
+            todo = f"git show --remerge-diff {entry.commit[:12]}"
         elif now in ("interrupted", "not tried") or (now == "refused" and entry.command):
             todo = " ".join((  # With the commit in place of a name that a shell could run.
                 "constructicon-land", name if shlex.quote(name) == name else entry.commit[:12],
@@ -130,6 +138,13 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
             waits = any(other.state == f"landed, waits for {onto}" for other in entries)
             todo = f"git switch {name} && git merge " + (
                 refs[f"refs/constructicon/{onto}"] if waits else shlex.quote(onto))
+        if entry.state == "refused" and (repair := repairs.get(f"{name}-repair")) and _has(
+                repo, repair.commit, entry.commit):
+            if repair.target in ("", entry.target) and (  # It can be refused for another one.
+                    repair.state.startswith(("landed, in", "landed, waits")) or (
+                    repair.state == "already landed" and f"{name}-repair" not in outside)):
+                now, kind = f"repaired in {name}-repair", "done"
+            todo = "" if kind == "done" or repair.state == _LOOK else todo
         named.setdefault(now, []).append(name)
         cards[kind].append(_item(
             f"card {kind}", name, now, entry.subject, entry.why, f"{entry.commit[:12]}, "
@@ -145,7 +160,7 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
     needs = [f"{named[now][0]} was {word}" if len(named[now]) == 1 else
              f"{len(named[now])} branches were {word}" for now, word in (
                  ("refused", "refused"), ("nothing decided", "not decided"),
-                 ("interrupted", "interrupted")) if now in named]
+                 ("interrupted", "interrupted"), (_LOOK, "not looked at")) if now in named]
     ends = [entry.state for entry in entries if entry.state.startswith("landed, waits for ")]
     if ends and any("\n    git " in text for text in takes):
         needs.append(f"{len(ends)} landing{' waits' if len(ends) == 1 else 's wait'} for you")
@@ -161,8 +176,8 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
                   and ("landed" in entry.state) == landed] for landed in (True, False))
     died = sum(entry.state == "interrupted" and entry.took is None for entry in entries)
     more = (f"There is no branch {main}, so this cannot say which branches were not tried."
-            if target not in refs else f"{len(fresh) - NEWEST} more branches were not tried. These "
-            "are the newest." if len(fresh) > NEWEST else "")
+            if target not in refs else f"{len(fresh) - most} more branches were not tried. These "
+            "are the newest." if len(fresh) > most else "")
     return f"""<!doctype html>
 <html lang="en" data-read="{read.timestamp() * 1000:.0f}"{' class="old"' if ended else ''}>
 <meta charset="utf-8">{_OURS}

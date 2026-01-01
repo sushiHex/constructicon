@@ -153,10 +153,11 @@ The two commands take all of them at once. They name the commit, so what lands w
 stays out, and is in the next list.
 
 To keep an eye on all branches, type `constructicon-land --page ~/landings.html` and open that file
-in a browser. It says first what needs you, then what waits, what is tested now and for how long,
-what was refused and why, what landed, and which command to type next. The command rewrites the
-file every 2 seconds until you press Ctrl+C. It changes nothing in your repository. There is no
-server, and the page loads nothing from the network. When nobody rewrites it any more, it says so.
+in a browser. It says first what needs you, such as a repair to look at, then what waits, what is
+tested now and for how long, what was refused and why, what landed, and which command to type next.
+The command rewrites the file every 2 seconds until you press Ctrl+C. It changes nothing in your
+repository. There is no server, and the page loads nothing from the network. When nobody rewrites
+it any more, it says so.
 
 When a branch is refused, `constructicon-land my-branch --why -- pytest -q` looks for the change
 that it fails with. It tests the branch with some of the others at a time. It names a change only
@@ -165,6 +166,19 @@ command at most 30 times, and no other landing in the repository can work meanwh
 code is 1 when it names a change or the branch fails alone, 0 when the whole merge passes now,
 and 2 when nothing is proven. The answer is right only if your command always gives the same
 result.
+
+To let an agent repair a refused branch, name its command line, the crew:
+`constructicon-land my-branch --repair "claude -p --permission-mode acceptEdits" -- pytest -q`.
+The crew gets the refusal on its standard input and works in a checkout of the merge, for at most
+30 minutes. Its change becomes one commit in the new branch `my-branch-repair`, and lands when your
+command passes on it. If that is refused, a second crew tries, and no third. Your branches and
+folder stay as they are. Only an old `my-branch-repair` goes away, if your branch, `main` or a
+landing has all of it. A conflict starts no crew. When the crew changed a test, a setting or
+another file that is not program code, or a test inside a program file, nothing lands until a person
+has looked at it. These rules know tests by common names and words. They catch mistakes, and not an
+agent that wants to cheat. `main` does not move until its owner takes the landing. A pass does not
+prove that the repair is in the right place: look at it before you take it. The crew runs as you,
+**with no sandbox**. It stops when you stop the command.
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with

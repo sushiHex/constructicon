@@ -103,7 +103,7 @@ def test_windows_job_keeps_discovery_and_exercises_minimum_python_disposal() -> 
         "test_materialized_task_reads_exact_workspace_and_closes_both_leases",
         "tests/api/test_pi_leases.py::"
         "test_scripted_read_counterfactual_simulates_effects_and_discards_both_leases",
-        "tests/e2e/test_land.py tests/e2e/test_traps.py",
+        *(f" tests/e2e/test_{name}.py" for name in ("land", "land_page", "land_repair", "traps")),
     ):
         assert target in windows
     assert "    if: needs.classify.outputs.scope == 'full'\n" in windows
