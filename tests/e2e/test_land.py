@@ -685,6 +685,19 @@ def test_a_conflict_names_the_file_and_the_way_out(shop: Shop) -> None:
     assert f"merge {commit} into euros" in done.stdout
 
 
+def test_two_branches_can_add_to_one_list(shop: Shop) -> None:
+    # As "git merge" does in the developer's own folder, when the project asks for it.
+    if tuple(map(int, shop.git("version").split()[2].split(".")[:2])) < (2, 43):
+        pytest.skip("this Git cannot read attributes from a commit")
+    shop.commit({".gitattributes": "CHANGES.md merge=union\n", "CHANGES.md": "# Changes\n"})
+    for name in ("first", "second"):
+        shop.branch(name, {"CHANGES.md": f"# Changes\n- {name}\n"})
+        done = shop.land(name)
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert shop.git("show", "refs/constructicon/main:CHANGES.md") == (
+        "# Changes\n- first\n- second")
+
+
 def test_a_run_that_dies_before_it_starts_does_not_block_the_next(shop: Shop) -> None:
     died = shop.land("cents", start=DIE_AT.format(
         patch="import constructicon.runtime.walker as walker\n"

@@ -6,5 +6,7 @@
 # The historical base and hand-written channel candidate are byte-pinned test data.
 /tests/fixtures/channel_stored_reply/in_process_base.py.txt text eol=lf
 /tests/fixtures/channel_stored_reply/in_process_candidate.py.txt text eol=lf
+# Every branch adds its entry at the top. Git keeps both, and nobody has to merge by hand.
+/docs/AGENT_HANDOFF.md merge=union
 # Maintenance instructions are pinned by the digest of these exact bytes.
 /maintenance/*.txt text eol=lf

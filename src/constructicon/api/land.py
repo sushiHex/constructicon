@@ -156,6 +156,8 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
     for lock in authority.rglob("*.lock"):
         lock.unlink()  # A dead Git left it: this process holds the lane.
     _git(authority, "config", "core.longpaths", "true")  # Windows stops at 260 otherwise.
+    # Git merges with the attributes of the branch it merges into, such as "merge=union".
+    _git(authority, "config", "attr.tree", target)
     _git(authority, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--stdin", str(common),
          given="\n".join((base, candidate, *(
              line.partition(" ")[0] for line in tags.split("\n") if line))))
