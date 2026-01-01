@@ -53,8 +53,8 @@ Exit code 2: nothing was decided. If your command was right, stop and report the
 
 One check may take an hour. In one process the suite needs almost that long, so
 `--at-once 8` runs it in eight. Many tests have a limit of a few seconds, which they miss on a
-busy computer. So what fails beside others runs again alone, and that answer counts. The newest
-landing then becomes the branch of the pull request:
+busy computer. So what fails beside others runs again alone, and that answer counts. It refuses a
+bad branch before the suite. The newest landing then becomes the branch of the pull request:
 
 ```bash
 git push origin refs/constructicon/main:refs/heads/<name>
