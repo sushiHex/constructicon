@@ -579,6 +579,16 @@ def test_only_a_new_test_counts_as_one(shop: Shop) -> None:
         name: good for name, (_, _, good) in files.items()}, said
 
 
+def test_a_crew_cannot_add_a_skip_mark_to_an_existing_test(shop: Shop) -> None:
+    name = "test_old.py"
+    old = "def test_old():\n    assert True\n"
+    shop.commit({name: f"import pytest\n\n\n{old}"})
+    shop.commit({name: f"import pytest\n\n\n@pytest.mark.skip\n{old}"})
+    asks = SimpleNamespace(_run=lambda *argv: SimpleNamespace(stdout=shop.git(*argv)))
+    refusals = list(_more(asks, "HEAD~", "HEAD"))  # type: ignore[arg-type]
+    assert any(name in reason and "mark" in reason.lower() for reason in refusals), refusals
+
+
 def test_what_decides_is_known_by_its_name() -> None:
     check = ("python", "-m", "shop._verify", "--cov=shop/checks", "run.all.js", "./check+gate.py",
              "tests/test_price.py")
