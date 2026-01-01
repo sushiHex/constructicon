@@ -218,6 +218,8 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     extra = [] if new_clone else [
         place for place in ways if place in full and place not in _USUAL and (
             place in added or asked[place] - other)]
+    for place in _no_longer_needed(mine, declared, merge, (*extra, *which.more)):
+        projects.pop(place, None)
     typed, programs = _programs(argv, found)
 
     def chosen(offered: Places) -> list[Place]:
@@ -525,3 +527,37 @@ def _place(dist: dict[str, Any], declared: dict[str, list[Path]],
             return place, bool(local.get("editable"))
     places = declared.get(_normal(dist["name"]), [])  # The merge can have it elsewhere.
     return (merge if merge in places else places[0] if places else None), True
+
+
+def _no_longer_needed(mine: list[dict[str, Any]], declared: dict[str, list[Path]], merge: Path,
+                      extra: tuple[Place, ...]) -> set[Path]:
+    """The projects that are installed because another one needed them, where nothing in the merge
+    does so now. A new install does not have them."""
+    homes = {name: {*folders} for name, folders in declared.items()}
+    then: dict[Path, set[str]] = {}  # What each project needed when it was installed.
+    for dist in mine:
+        if folder := _place(dist, declared, merge)[0]:
+            homes.setdefault(_normal(dist["name"]), set()).add(folder)
+            then.setdefault(folder, set()).update(_bare(_names(
+                line for line in dist["requires"] if not (names := _EXTRA.findall(line)) or any(
+                    ("--extra", _normal(name)) in extra for name in names))))
+
+    def now(folder: Path) -> set[str]:
+        project = _toml(folder).get("project", {})
+        if not project or not {"dependencies", "optional-dependencies"}.isdisjoint(
+                project.get("dynamic", ())):
+            return then.get(folder, set())  # Only a build can tell.
+        places = _places([], folder)
+        return _bare(set[str]().union(*(places.get(place, set()) for place in (_OWN, *extra))))
+
+    def reached(needs: Callable[[Path], set[str]]) -> set[Path]:
+        found, todo = set[Path](), [*top]
+        while todo:
+            if (folder := todo.pop()) not in found:
+                found.add(folder)
+                todo += [home for name in needs(folder) for home in homes.get(name, ())]
+        return found
+
+    top = {merge, *then} - {home for folder, names in then.items() for name in names
+                            for home in homes.get(name, ()) if home not in (folder, merge)}
+    return reached(lambda folder: then.get(folder, set())) - reached(now)
