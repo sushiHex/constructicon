@@ -152,6 +152,12 @@ main has not moved. Its owner looks at what is new, and takes exactly that teste
 The two commands take all of them at once. They name the commit, so what lands while you look
 stays out, and is in the next list.
 
+To keep an eye on all branches, type `constructicon-land --page ~/landings.html` and open that file
+in a browser. It says first what needs you, then what waits, what is tested now and for how long,
+what was refused and why, what landed, and which command to type next. The command rewrites the
+file every 2 seconds until you press Ctrl+C. It changes nothing in your repository. There is no
+server, and the page loads nothing from the network. When nobody rewrites it any more, it says so.
+
 When a branch is refused, `constructicon-land my-branch --why -- pytest -q` looks for the change
 that it fails with. It tests the branch with some of the others at a time. It names a change only
 when the whole merge fails twice, and passes without that change. It lands nothing. It runs your
