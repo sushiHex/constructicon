@@ -1,0 +1,83 @@
+{
+  "note": "One side registers a gift without a price as an entry point, and the other adds up all registered prices. Uv installs the project again, with the gift, and the sum fails.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "'int' and 'NoneType'",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = []",
+      "",
+      "[project.entry-points.\"shop.prices\"]",
+      "tea = \"price:TEA\"",
+      "",
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\""
+    ],
+    "src/price.py": [
+      "TEA = 3",
+      "GIFT = None"
+    ],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in glob.glob(\"check_*.py\"):",
+      "    runpy.run_path(file)"
+    ],
+    "check_price.py": [
+      "import price",
+      "",
+      "assert price.TEA > 0"
+    ],
+    "uv.lock": [
+      "version = 1",
+      "revision = 3",
+      "requires-python = \">=3.11\"",
+      "",
+      "[options]",
+      "exclude-newer = \"2026-12-01T00:00:00Z\"",
+      "",
+      "[[package]]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "source = { editable = \".\" }"
+    ]
+  },
+  "first": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = []",
+      "",
+      "[project.entry-points.\"shop.prices\"]",
+      "tea = \"price:TEA\"",
+      "gift = \"price:GIFT\"",
+      "",
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\""
+    ]
+  },
+  "second": {
+    "check_sum.py": [
+      "from importlib.metadata import entry_points",
+      "",
+      "assert sum(entry.load() for entry in entry_points(group=\"shop.prices\")) > 0"
+    ]
+  },
+  "repair": {
+    "check_sum.py": [
+      "from importlib.metadata import entry_points",
+      "",
+      "assert sum(entry.load() or 0 for entry in entry_points(group=\"shop.prices\")) > 0"
+    ]
+  },
+  "command": ["uv", "run", "--locked", "python", "checks.py"]
+}

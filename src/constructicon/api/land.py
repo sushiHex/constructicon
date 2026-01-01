@@ -50,6 +50,7 @@ from constructicon.core.graph import Graph
 from constructicon.core.run import RunStatus
 from constructicon.runtime.context import NodeContext
 from constructicon.sdk import flow, port_type, task
+from constructicon.substrate.gates.environment import by_uv
 from constructicon.substrate.gates.runner import BoundGateRunner, CheckSpec
 from constructicon.substrate.git.authority import _remove_tree, lock_file
 from constructicon.substrate.git.checkout import TAGS
@@ -292,7 +293,9 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
             print("The command ran in a new checkout of the merge, which has only committed "
                   "files.")
         elif status == "passed" and landing.checks[-1][0] == "snapshot-integrity":
-            repair = ("let the command change no committed file, and name in .gitignore what it "
+            repair = ("run uv lock in the folder of uv.lock, commit"
+                      if re.search(r"['/]uv\.lock'", landing.checks[-1][2]) else
+                      "let the command change no committed file, and name in .gitignore what it "
                       "makes in the project's folder, commit")
         # An agent does what this line says.
         print(f"To go on, {merge}{repair}, and type the same command again.")
@@ -327,7 +330,7 @@ def _take(repo: Path, target: str, commit: str) -> None:
           f"    git fetch . {commit}:{branch}")
 
 
-def _program(authority: Path, merged: tuple[str, ...], name: str) -> str:
+def _program(authority: Path, merged: tuple[str, ...], name: str, *rest: str) -> str:
     """A program that one of the merged commits has is the merge's own; any other is the
     developer's."""
     if os.path.dirname(name) and not os.path.isabs(name):
@@ -341,9 +344,11 @@ def _program(authority: Path, merged: tuple[str, ...], name: str) -> str:
     if not (found := shutil.which(name) or shutil.which(f"{name}.exe")):
         raise Unready(f"there is no program {name!r} here. Activate the environment that has "
                       "it, or add it to your project's packages, and type the same command again")
-    if Path(found).stem.lower() == "uv":  # It would install the project again in the merge.
-        raise Unready("after the --, start with the program itself, as in: -- pytest -q. "
-                      "It runs in the active environment, or else in your project's .venv")
+    if Path(found).stem.lower() == "uv":
+        if rest[:1] != ("run",):  # It would work in the environment of the developer.
+            raise Unready("after the --, start with uv run or with the program itself, as in: "
+                          "-- uv run pytest -q")
+        return os.path.abspath(found)  # The check does not have the environment it may be in.
     return found if os.path.dirname(name) else name
 
 
@@ -469,8 +474,9 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
             os.environ["PATH"] = os.pathsep.join(
                 place for place in os.environ.get("PATH", os.defpath).split(os.pathsep)
                 if Path(place).resolve() != programs)
-        # Conda starts every terminal in "base", which says nothing about this project.
-        if not (os.environ.get("VIRTUAL_ENV") or (os.environ.get("CONDA_PREFIX")
+        # Conda starts every terminal in "base", which says nothing about this project. Uv needs
+        # no environment of the developer, because it makes the merge's own.
+        if not (by_uv(check) or os.environ.get("VIRTUAL_ENV") or (os.environ.get("CONDA_PREFIX")
                 and os.environ.get("CONDA_DEFAULT_ENV") != "base")):
             own = repo / ".venv"
             programs = own / ("Scripts" if os.name == "nt" else "bin")
@@ -499,7 +505,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         tip = _prepare(state, common, target, base, candidate, tags)
         command = CheckSpec(  # Its name is what was typed. People read it in every answer.
             subprocess.list2cmdline(check) if os.name == "nt" else shlex.join(check),
-            (_program(authority, (candidate, tip, base), check[0]), *check[1:]), CHECK_TIMEOUT_S)
+            (_program(authority, (candidate, tip, base), *check), *check[1:]), CHECK_TIMEOUT_S)
 
         if not _contains(authority, tip, base):
             print(f"{onto} has new commits, and {tip[:12]}, which landed earlier, does not have "

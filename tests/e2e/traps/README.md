@@ -25,19 +25,32 @@ already has the other side.
 | Merge | What breaks it | Broken, Linux | Broken, Windows | Good, Linux | Good, Windows |
 | --- | --- | --- | --- | --- | --- |
 | [editable-install](editable-install.json) | The basket expects 6 and gets 600, but the developer's own folder still gives it 6. | refused | refused | lands | lands |
+| [entry-points-of-a-new-install](entry-points-of-a-new-install.json) | Uv installs the project again, with the gift, and the sum fails. | refused | refused | lands | lands |
 | [environment-in-home](environment-in-home.json) | The total expects 6 and gets 600, but the environment at home still runs the code of the developer's folder. | **lands** | **lands** | **refused** | **refused** |
 | [hidden-folder-filter](hidden-folder-filter.json) | The test finds a print in the report, but it leaves out every file below a hidden folder, so it finds nothing when the merge is in one. | refused | refused | lands | lands |
 | [line-endings-attribute](line-endings-attribute.json) | In a clone the new .csv file has the line ends of Windows, and its test does not expect them. | refused | refused | lands | lands |
+| [lock-file-misses-a-package](lock-file-misses-a-package.json) | Git merges the two lock files without a conflict, but the dropped package is missing in the result, so uv cannot read it. | refused | refused | lands | lands |
 | [old-entry-points](old-entry-points.json) | A new install registers a gift without a price, and the sum fails. | **lands** | **lands** | lands | lands |
 | [old-generated-file](old-generated-file.json) | After git switch to the merge, the generated file is not newer than the rate, so check.py makes that file again, and the test fails. | refused | refused | lands | lands |
 | [own-module-behind-package](own-module-behind-package.json) | In an editable install Python finds the package first, and the test of the own module fails. | **lands** | **lands** | lands | lands |
 | [own-program-on-path](own-program-on-path.json) | The program prints 600, but uv tool install gave the developer another one, which runs their own folder. | refused | **lands** | lands | **refused** |
 | [package-became-optional](package-became-optional.json) | A new environment does not have the package, although uv.lock still names it. | **lands** | **lands** | lands | lands |
 | [package-not-in-requirements](package-not-in-requirements.json) | A new environment does not have the package, but the developer still has it, and there is no lock file. | **lands** | **lands** | lands | lands |
+| [package-of-the-other-project](package-of-the-other-project.json) | The environment of the tools does not have the package, but that of the shop has it. | refused | refused | lands | lands |
+| [package-with-a-certificate](package-with-a-certificate.json) | In a clone uv makes the environment in that folder, so the test finds the certificate. | refused | refused | lands | lands |
+| [package-without-a-lock-file](package-without-a-lock-file.json) | The basket expects 6 and gets 600, also when uv has to make the lock file and build the package first. | refused | refused | lands | lands |
 | [prices-in-cents](prices-in-cents.json) | The basket expects 6 and gets 600. | refused | refused | lands | lands |
+| [program-no-longer-installed](program-no-longer-installed.json) | A new environment does not have the program, but the developer's own environment on PATH still has it. | refused | refused | lands | lands |
 | [test-needs-git](test-needs-git.json) | The new module is not in the list, and the test needs a Git repository to see that. | refused | refused | lands | lands |
 | [test-skips-without-git](test-skips-without-git.json) | The new module is not in the list, but the test skips itself where there is no Git repository. | refused | refused | lands | lands |
 | [test-writes-a-file](test-writes-a-file.json) | The report that the test writes into the ignored folder has 300, and the test expects 3. | refused | refused | lands | lands |
+
+Six rows have a command that starts with `uv run`, and none of them has a wrong answer. We gave
+the other 14 a `pyproject.toml` with their packages, a `uv.lock` where the row allows one, and
+`uv run` before their command. Then 1 broken merge lands and 1 good one is refused, on Linux and
+on Windows alike. Both are `environment-in-home`: its own script starts the Python of an
+environment outside the project. This was measured once, on 24 December 2026, and no test
+repeats it.
 
 [test_traps.py](../test_traps.py) is one of this project's tests. It proves every line again on
 both systems, and fails when an answer changes. Nobody has measured macOS.
