@@ -37,8 +37,9 @@ contains the original freeze cited in the revision-unit decision.
 - No refusal was for two branches that break each other. The command is made for that case, and it
   did not occur here. Only the `uv run` branch was refused for a mistake of its own. The threads and
   the folder were gaps that `main` already had.
-- CI found a mistake of the `uv run` branch before the command did, and the review of the batch
-  found four that no test and no landing saw.
+- CI found a mistake of the `uv run` branch before the command did, and two reviews of the batch
+  found five that no test and no landing saw. The last one: the digest of a check set did not say
+  that uv runs the check. It does now, and every other digest is as it was.
 - A folder that is not in `.gitignore` is reported only after the whole suite has run.
 
 ## A landing merges with the attributes of the project (#662)
@@ -96,7 +97,7 @@ contains the original freeze cited in the revision-unit decision.
 - "Alone" is an old state. If the command needs a file that came later, the branch fails alone for
   that reason, and only the output shows it.
 
-## A plain worktree gives the same verdict (#662)
+## A plain worktree is as good a test (#662)
 
 - `tests/e2e/traps/README.md` compares `constructicon-land` with the cheap ways, on the 20 rows of
   the scoreboard. A new worktree with a new environment has no wrong answer there. With `uv run`

@@ -131,6 +131,7 @@ class GateRunner:
                         "merge_environment": environment.RULE},
                 "changes_must_run": False,  # Runs from before the checkout have this digest.
                 **({"checkout": True} if self._checkout else {}),
+                **({"by_uv": 1} if any(map(self._by_uv, self._checks)) else {}),
                 "versions": versions,
                 "git": self._authority.environment.model_dump(mode="json"),
             },
