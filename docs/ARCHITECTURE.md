@@ -472,6 +472,11 @@ and `build/temp` of a build. So is `__pycache__`, which a Python without our var
 writes. Any other new file is refused, also in a folder that ignores itself. There is no
 hook in that environment, so there is no note `changed-files`.
 
+With `--why` the command lands nothing and records nothing. It gives other merges to the same
+gate: of the branch and a part of the first-parent line of the target. It names a step of that
+line only when the refused merge fails twice, and passes without this step. No reference of the
+developer moves.
+
 ## Registry and release
 
 Registration appends an immutable exact-hash version and moves no pointer.

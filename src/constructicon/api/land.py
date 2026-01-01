@@ -39,10 +39,11 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from constructicon.api.system import DEFAULT_ROOT_GRANTS, Constructicon, git_world
+from constructicon.api.system import DEFAULT_ROOT_GRANTS, Constructicon, GitWorld, git_world
 from constructicon.core.address import GitSha
 from constructicon.core.component import CapabilityRequirement
 from constructicon.core.control import RunRecord
+from constructicon.core.effect import MergeSubject
 from constructicon.core.errors import AdmissionError, ContractViolation
 from constructicon.core.gates import MergeEvaluation
 from constructicon.core.grants import Posture
@@ -57,6 +58,7 @@ from constructicon.substrate.git.checkout import TAGS
 from constructicon.substrate.journal.sqlite import SqliteJournal
 
 CHECK_TIMEOUT_S = 3600.0  # The README names it.
+RUNS = 30  # The most that --why starts the command. The README names it.
 
 
 class Landing(BaseModel):
@@ -133,15 +135,17 @@ def _contains(repo: Path, new: str, old: str) -> bool:
     return _git(repo, "merge-base", "--is-ancestor", old, new, no="no") != "no"
 
 
-def _deliver(repo: Path, authority: Path, target: str, newest: str) -> None:
-    """Give the developer the newest landing. It contains the others and keeps them all."""
+def _deliver(repo: Path, authority: Path, target: str, newest: str, why: bool = False) -> None:
+    """Give the developer the newest landing. It contains the others and keeps them all.
+    With ``why`` no reference moves, but the commits that the answer names are there."""
     _git(repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(authority), newest)
-    _git(repo, "update-ref", "--no-deref",
-         f"refs/constructicon/{target.removeprefix('refs/heads/')}", newest)
+    if not why:
+        _git(repo, "update-ref", "--no-deref",
+             f"refs/constructicon/{target.removeprefix('refs/heads/')}", newest)
 
 
 def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
-             tags: str = "", drop: bool = False) -> str:
+             tags: str = "", drop: bool = False, why: bool = False) -> str:
     """Bring both commits, what the tags name, and the target branch to the private
     repository. Returns the commit to merge into: the developer's own, or the landing that
     waits for them."""
@@ -170,7 +174,7 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
         f"--merged={ours}", f"--no-merged={base}", "refs/constructicon/effects",
     ).splitlines() if line.endswith(f" into {target}")] if ours else []
     if ours in landed and not drop:
-        _deliver(common, authority, target, ours)
+        _deliver(common, authority, target, ours, why)
         return ours
     branch = target.removeprefix("refs/heads/")
     if ours in landed:
@@ -180,7 +184,8 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
     elif drop:
         print(f"Nothing waits for {branch}.")
     # In this order: after a kill between the two, the next run delivers it again.
-    _git(common, "update-ref", "--no-deref", "-d", f"refs/constructicon/{branch}")
+    if not why:
+        _git(common, "update-ref", "--no-deref", "-d", f"refs/constructicon/{branch}")
     _git(authority, "update-ref", target, base, ours or "0" * len(base))
     return base
 
@@ -256,7 +261,7 @@ def _short(name: str, status: str, detail: str) -> str:
 def _row(text: str) -> None:
     """Print one line of the terminal, whatever a name or an output contains."""
     text = "".join(char if char.isprintable() else " " for char in text)
-    print(_cut(text, shutil.get_terminal_size((100, 24)).columns))
+    print(_cut(text, shutil.get_terminal_size((100, 24)).columns), flush=True)
 
 
 def _show(landing: Landing) -> None:
@@ -297,6 +302,9 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
                       if re.search(r"['/]uv\.lock'", landing.checks[-1][2]) else
                       "let the command change no committed file, and name in .gitignore what it "
                       "makes in the project's folder, commit")
+        if merge and landing.outcome == "refused" and status == "failed" and name != "packages":
+            print("To look for the other change that it fails with, type the same command with "
+                  "--why after the branch.")
         # An agent does what this line says.
         print(f"To go on, {merge}{repair}, and type the same command again.")
         return 1
@@ -307,6 +315,130 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
         print("Note: a pass does not prove that the tests cover what is new.")
     _take(repo, target, commit)
     return 0
+
+
+def _why(world: GitWorld, onto: str, branch: str, base: str, candidate: GitSha, tags: str,
+         repair: str) -> int:
+    """Name the other changes of a refused merge without which it passes. A change is the step from
+    one commit to the next on the first-parent line of the target. This lands nothing."""
+    authority, target = world.authority, world.gates.target_ref
+    tip = authority.resolve_ref(target)
+
+    def git(*argv: str, given: str | None = None) -> str:
+        return authority._run(*argv, input_text=given).stdout.strip()
+
+    line = [GitSha(commit) for commit in git(
+        "rev-list", "--first-parent", "--reverse", tip, f"^{candidate}").split()]
+    # It begins with the newest commit that the branch has too.
+    line = [*authority.parents_of(line[0])[:1], *line] if line else [tip]
+    n, left = len(line) - 1, RUNS
+    seen: dict[tuple[GitSha, bool], tuple[str, str]] = {}
+
+    def merged(ours: str, theirs: str, about: str, *parents: str, old: str = "") -> GitSha:
+        if old:  # What changed from there to theirs. Git 2.38 takes it only as their common parent.
+            common = git("commit-tree", f"{old}^{{tree}}", given="old")
+            ours, theirs = (git("commit-tree", f"{side}^{{tree}}", "-p", common, given="new")
+                            for side in (ours, theirs))
+        # With the attributes that are left, which can lack those of a change that is taken out.
+        done = authority._run("-c", f"attr.tree={ours}", "merge-tree", "--write-tree", ours, theirs,
+                              check=False)
+        if done.returncode:
+            raise ContractViolation(done.stderr.strip()[-500:] or "these changes conflict")
+        return GitSha(git("commit-tree", done.stdout.split("\n")[0], *(
+            word for parent in parents for word in ("-p", parent)), given=about))
+
+    def test(upto: int, *ways: int, what: str = "", mine: bool = True) -> tuple[str, str]:
+        """Run the command on the merge of the branch and the line up to a commit. Each way adds
+        one later change to that commit first, or takes one out if it is negative."""
+        nonlocal left
+        have = ", ".join([*[f"1-{upto}" if upto > 1 else "1"][:upto], *map(str, ways)])
+        what = what or (f"{branch} with only change{'s' * (not have.isdecimal())} {have}"
+                        if have else f"{branch} alone")
+        at, began, status = line[upto], time.monotonic(), "no answer"
+        try:
+            for k in ways:
+                old, new = (line[k - 1], line[k]) if k > 0 else (line[-k], line[-k - 1])
+                at = new if at == old else merged(
+                    at, new, f"constructicon: from {old} to {new}", at, old=old)
+            if (at, mine) in seen:
+                return seen[at, mine]
+            merge = merged(at, candidate, f"constructicon: verified merge of {candidate} into "
+                           f"{target}", at, candidate) if mine else at  # As a landing makes it.
+            left -= 1
+            checks = world.gates._check(merge, MergeSubject(
+                repository=authority.repository_id, target_ref=target, candidate=candidate,
+                expected_base=at, merge_commit=merge, tested_tree=authority.tree_of(merge),
+            ) if mine else None, tags)
+            first = next((check for check in checks if not check.ok), checks[0])
+            if all(check.status in ("passed", "failed") and check.name != "packages"
+                   for check in checks):
+                status = first.status
+            seen[at, mine] = status, said = status, first.detail
+        except (ContractViolation, OSError) as exc:  # Such as files that cannot be here.
+            said = str(exc)
+        _row(f"  {status:<9} {time.monotonic() - began:5.0f} s  {what}"
+             + f": {said}" * (status == "no answer"))
+        return status, said
+
+    def end(said: str) -> str:
+        lines = [text for text in said.splitlines() if text.strip()][-10:]
+        return "\n\n    " + "\n    ".join(lines or ["(it printed nothing)"])
+
+    print(f"The merge has {branch} and {n or 'no'} other change{'s' * (n != 1)}"
+          + f", from 1, the oldest, to {n}" * (n > 1) + ". Your command runs on it again. If it "
+          f"fails, it runs on parts of it, at most {min(RUNS, 2 ** n + n + 1)} times in all. "
+          "Nothing lands, and no other landing in the repository can work meanwhile.\n", flush=True)
+    status, said = test(n, what="the whole merge")
+    if status == "passed":
+        print("\nThe whole merge passes now. This landed nothing.")
+        if not authority.is_ancestor(candidate, tip):
+            print("To land it, type the same command without --why.")
+        return 0
+    reason = "the command gave no answer on the whole merge"
+    if status == "failed":
+        status, said = test(n, what=f"the merge without {branch}", mine=False)
+        reason = f"{tip[:12]} does not pass the command without {branch} either"
+    if status != "passed":
+        print(f"\nThis names no change, because {reason}:{end(said)}")
+        return 2
+    status, said = test(0)
+    if status == "failed":
+        print(f"\n{branch} alone, without the other changes, fails too:{end(said)}")
+        return 1
+    named, high = list[int](), n
+    while high and status == "passed":  # The branch passes with only what is named.
+        low, todo = 0, [*range(1, high)]
+        while todo and left > 2:
+            at = todo.pop(len(todo) // 2)
+            status, _ = test(at, *named)
+            low, high = at if status == "passed" else low, at if status == "failed" else high
+            todo = [at for at in todo if low < at < high]
+        if high - low > 1 or left < 2 or test(
+                n, -high, what=f"the whole merge without change {high}")[0] != "passed":
+            break
+        named.insert(0, high)
+        high -= 1
+        status = test(0, *named)[0] if left > 1 else ""
+    seen.clear()  # The last run must not answer from memory.
+    status, said = test(n, what="the whole merge again") if named else ("", "")
+    if status != "failed":
+        print(f"\nNo single change is proven to be the reason{f' in {RUNS} runs' * (left < 3)}.")
+        return 2
+    print("\nThe whole merge fails, and passes when you leave out "
+          + (f"any one of these {len(named)} changes" if named[1:] else "this change") + ":\n")
+    about = "rev-list", "--no-walk", "--no-commit-header", "--format=%s"
+    for k in named:
+        old, new = line[k - 1], line[k]
+        if git(*about, new).startswith("constructicon: verified merge of "):
+            new = (*authority.parents_of(new)[1:2], new)[0]  # The branch, if nobody picked it.
+        where = ("is in " if authority.is_ancestor(new, base) else "waits for ") + onto
+        _row(f"    change {k}  {new[:12]}  {where:<{len(onto) + 10}}  {git(*about, new)}")
+        if (count := git("rev-list", "--count", f"{old}..{new}")) != "1":
+            _row(f"{'':14}the last of {count} commits: git log {old[:12]}..{new[:12]}")
+    print(f"\nThe whole merge ends with:{end(said)}\n\nThis is right if your command always gives "
+          f"the same result.\nTo go on, {repair}fix what is named above, commit, and type the same "
+          "command without --why.")
+    return 1
 
 
 def _take(repo: Path, target: str, commit: str) -> None:
@@ -443,8 +575,8 @@ def _list() -> int:
     return 0
 
 
-def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
-    """Land the branch. Without one, drop the landings that wait."""
+def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = False) -> int:
+    """Land the branch, or only look ``why`` it fails. Without one, drop what waits."""
     repo, common, state = _places()
     state.mkdir(parents=True, exist_ok=True)
     if (lane := lock_file(state / "lane.lock")) is None:
@@ -502,12 +634,16 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         # _git takes the last new line away.
         tags = "".join(f"{line}\n" for line in _git(
             common, "for-each-ref", f"--format={TAGS}", "refs/tags").split("\n") if line)
-        tip = _prepare(state, common, target, base, candidate, tags)
+        tip = _prepare(state, common, target, base, candidate, tags, why=why)
         command = CheckSpec(  # Its name is what was typed. People read it in every answer.
             subprocess.list2cmdline(check) if os.name == "nt" else shlex.join(check),
             (_program(authority, (candidate, tip, base), *check), *check[1:]), CHECK_TIMEOUT_S)
 
         if not _contains(authority, tip, base):
+            if why:
+                raise Unready(f"{onto} has new commits, and {tip[:12]}, which landed earlier, does "
+                              "not have them. Type the same command without --why first. It checks "
+                              "the two together")
             print(f"{onto} has new commits, and {tip[:12]}, which landed earlier, does not have "
                   "them. Checking the two together first.", flush=True)
             both = asyncio.run(_land(state, authority, target, base, tags, command, place))
@@ -533,6 +669,11 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         merge = "" if _git(authority, "merge-tree", "--write-tree", tip, candidate, no="") == _git(
             authority, "rev-parse", f"{candidate}^{{tree}}") else (
             f"merge {onto if tip == base else tip} into {branch}, ")
+        if why:
+            return _why(git_world(
+                journal=SqliteJournal(state / "journal.db"), repo_path=authority,
+                workspaces_root=place, target_ref=target, checks=(command,), checkout=True,
+            ), onto, branch, base, GitSha(candidate), tags, merge)
         landing = asyncio.run(_land(state, authority, target, candidate, tags, command, place))
         return _report(repo, authority, target, landing, merge)
 
@@ -553,14 +694,17 @@ def main() -> None:
             stream.reconfigure(errors="replace")  # type: ignore[union-attr]
     parser = argparse.ArgumentParser(
         prog="constructicon-land", allow_abbrev=False,
-        usage="constructicon-land BRANCH [--onto main] -- COMMAND ...\n"
+        usage="constructicon-land BRANCH [--why] [--onto main] -- COMMAND ...\n"
         "       constructicon-land --drop [--onto main]\n"
         "       constructicon-land --list",
         description="Land a branch only if the exact merge passes your tests.",
         epilog="The command runs as you, with no sandbox. Exit codes: 0 landed, 1 refused, "
-               "2 nothing decided.")
+               "2 nothing decided. With --why: 0 the merge passes now, 1 a change is named, or "
+               "the branch fails alone, 2 nothing is proven.")
     parser.add_argument("branch", nargs="?")
     parser.add_argument("--onto", help="the branch to land on (default: main)")
+    parser.add_argument("--why", action="store_true",
+                        help="land nothing, and look for the change that the branch fails with")
     parser.add_argument("--drop", action="store_true",
                         help="give up the landings that the --onto branch does not have yet")
     parser.add_argument("--list", action="store_true",
@@ -572,9 +716,10 @@ def main() -> None:
     if more and check:
         parser.error(f"unknown: {' '.join(more)}")
     check = check or tuple(more)  # "poetry run" takes the -- away.
-    if options.drop and (options.branch or check):
+    if options.drop and (options.branch or check or options.why):
         parser.error("--drop takes no branch and no command")
-    if options.list and (options.drop or options.onto is not None or options.branch or check):
+    if options.list and (options.drop or options.onto is not None or options.branch or check
+                         or options.why):
         parser.error("--list takes nothing else. It shows every landing of this repository")
     if not (options.drop or options.list) and not (options.branch and check):
         parser.error("say which branch, and how to test the merge, for example: "
@@ -582,7 +727,7 @@ def main() -> None:
     signal.signal(signal.SIGINT, _interrupt)
     try:
         sys.exit(_list() if options.list else _run(
-            options.branch, "main" if options.onto is None else options.onto, check))
+            options.branch, "main" if options.onto is None else options.onto, check, options.why))
     except (Unready, ContractViolation, AdmissionError, OSError) as exc:
         sys.stdout.flush()  # In a log, the reason comes before the advice.
         print(f"constructicon-land: {exc}", file=sys.stderr)
