@@ -18,6 +18,7 @@ import pytest
 from constructicon.api.fix import _more
 from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, _judges
 from constructicon.api.system import Constructicon
+from constructicon.substrate.git.authority import lock_file
 from constructicon.substrate.journal.sqlite import SqliteJournal
 from tests.e2e.test_land import CHECK, PRICE, REPO_ROOT, START, Shop, uv_project
 
@@ -662,6 +663,20 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
     assert [*_judges(both, ("make", "check"), lambda name: shop.git(
         *BLOCK, "HEAD~", "HEAD", "--", name))] == [
         f"{name} has a change that looks like one of a test" for name in sorted(looks)]
+
+
+def test_the_next_repair_deletes_what_a_killed_command_left_in_crews(shop: Shop) -> None:
+    shop.branch("mine", {"mine.py": "'bad'\n"})
+    assert shop.land("mine", *FITS).returncode == 1
+    state, = shop.root.glob(".constructicon/land/*")
+    (state / "crews").mkdir(exist_ok=True)
+    dead, live = state / "crews" / "run-dead", state / "crews" / "run-live"
+    dead.write_bytes(b"")  # Nobody holds it, as after a kill.
+    claim = lock_file(live)  # As another command at work holds its own.
+    assert claim
+    with claim:
+        repair(shop, "mine", "write('mine.py', '')", exits=0)
+        assert live.exists() and not dead.exists()
 
 
 def test_the_readme_names_the_time_of_a_crew() -> None:

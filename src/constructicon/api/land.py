@@ -651,9 +651,13 @@ def _held(folder: Path, clean: bool = False) -> list[tuple[float, str]]:
     for path in folder.glob("*-*"):
         with contextlib.suppress(OSError):  # It can go at any moment.
             since = path.stat().st_mtime
-            if claim := lock_file(path):
-                claim.close()
-                if clean:
+            if claim := lock_file(path, create=False):
+                with claim:
+                    # POSIX allows unlink under the lock. A previous sweep may already
+                    # have unlinked this inode before we acquired its lock.
+                    if clean and os.name != "nt" and os.fstat(claim.fileno()).st_nlink:
+                        path.unlink()
+                if clean and os.name == "nt":  # An open handle prevents unlink on Windows.
                     path.unlink()
             else:
                 held.append((since, path.name))
