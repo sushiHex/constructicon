@@ -1,0 +1,65 @@
+{
+  "note": "One side takes a package out of requirements-dev.txt together with its last use, and the other starts to use it in another test. A new environment has what both files name, but not the package.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'humanize'",
+  "files": {
+    "requirements.txt": [
+      "packaging"
+    ],
+    "requirements-dev.txt": [
+      "-r requirements.txt",
+      "pytest",
+      "humanize"
+    ],
+    "tests/test_price.py": [
+      "def test_price():",
+      "    assert {\"tea\": 3}[\"tea\"] > 0"
+    ],
+    "tests/test_number.py": [
+      "import humanize",
+      "",
+      "",
+      "def test_number():",
+      "    assert humanize.intcomma(1000) == \"1,000\""
+    ]
+  },
+  "first": {
+    "requirements-dev.txt": [
+      "-r requirements.txt",
+      "pytest"
+    ],
+    "tests/test_number.py": null
+  },
+  "second": {
+    "tests/test_size.py": [
+      "import humanize",
+      "",
+      "",
+      "def test_size():",
+      "    assert humanize.naturalsize(1000) == \"1.0 kB\""
+    ]
+  },
+  "repair": {
+    "tests/test_size.py": [
+      "def test_size():",
+      "    assert f\"{1000 / 1000} kB\" == \"1.0 kB\""
+    ]
+  },
+  "setup": [
+    [
+      "uv",
+      "pip",
+      "install",
+      "-q",
+      "-r",
+      "requirements-dev.txt"
+    ]
+  ],
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ]
+}

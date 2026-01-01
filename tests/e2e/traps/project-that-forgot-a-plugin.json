@@ -1,0 +1,76 @@
+{
+  "note": "The tests need pytest-mock, and no file of the project says so. One side changes the prices to cents, and the other adds a basket that expects dollars. A new environment fails for main too, so the packages of the developer are used, and the basket expects 6 and gets 600.",
+  "broken": {
+    "linux": "refused",
+    "windows": "refused"
+  },
+  "good": {
+    "linux": "lands",
+    "windows": "lands"
+  },
+  "fails": "(2 * 300) == 6",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "",
+      "[project.optional-dependencies]",
+      "test = [\"pytest\"]",
+      "",
+      "[tool.setuptools]",
+      "py-modules = [\"price\"]"
+    ],
+    "price.py": [
+      "PRICE = 3"
+    ],
+    "conftest.py": [
+      ""
+    ],
+    "tests/test_mock.py": [
+      "def test_mock(mocker):",
+      "    assert mocker.Mock()"
+    ]
+  },
+  "first": {
+    "price.py": [
+      "PRICE = 300"
+    ]
+  },
+  "second": {
+    "tests/test_basket.py": [
+      "import price",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * price.PRICE == 6"
+    ]
+  },
+  "repair": {
+    "tests/test_basket.py": [
+      "import price",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * price.PRICE in (6, 600)"
+    ]
+  },
+  "setup": [
+    [
+      "uv",
+      "pip",
+      "install",
+      "-q",
+      "-e",
+      ".[test]",
+      "pytest-mock"
+    ]
+  ],
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ]
+}

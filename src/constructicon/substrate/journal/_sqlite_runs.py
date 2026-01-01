@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
@@ -45,6 +46,7 @@ from constructicon.substrate.journal._sqlite_base import (
     _durable_sequence,
     _durable_sqlite_boolean,
     _durable_text,
+    _proof_scope,
     _read_snapshot_proofs,
     _run_state_fields,
 )
@@ -277,6 +279,33 @@ def _manifest_identity(raw: object) -> str | None:
         return None
 
 
+def prove_manifest_keys(connection: sqlite3.Connection) -> None:
+    """Let the owned scope find a manifest by its key alone.
+
+    When every row lies at the identity of its own bytes, no other row can claim
+    a key. When one does not, each lookup reads all rows and decides as before.
+    """
+
+    proofs = _read_snapshot_proofs(connection)
+    if proofs is not None and "manifests" not in proofs.inventories and all(
+        # One that cannot be read has no identity, and SQLite lets a text key be NULL.
+        row["manifest_hash"] is not None
+        and _manifest_identity(row["manifest_json"]) == row["manifest_hash"]
+        for row in connection.execute("SELECT * FROM manifests").fetchall()
+    ):
+        proofs.inventories.add("manifests")
+
+
+@contextmanager
+def manifests_by_key(connection: sqlite3.Connection) -> Iterator[None]:
+    """Prove the manifest keys once for a block that proves many worlds and writes nothing."""
+
+    owned = _read_snapshot_proofs(connection) is not None
+    with nullcontext() if owned else _proof_scope(connection):
+        prove_manifest_keys(connection)
+        yield
+
+
 def retained_manifest(
     connection: sqlite3.Connection,
     *,
@@ -311,10 +340,13 @@ def retained_manifest(
         snapshot_identity,
         deterministic=True,
     )
+    owned = _read_snapshot_proofs(connection)
+    proven = owned is not None and "manifests" in owned.inventories
     rows = connection.execute(
         "SELECT manifest_hash, manifest_json FROM manifests"
         " WHERE manifest_hash = ?1"
-        " OR coalesce(constructicon_manifest_identity(manifest_json), ?1) = ?1 LIMIT 2",
+        + ("" if proven else
+           " OR coalesce(constructicon_manifest_identity(manifest_json), ?1) = ?1") + " LIMIT 2",
         (str(manifest_hash),),
     ).fetchall()
     if not rows:
@@ -660,6 +692,11 @@ RUN_PROJECTION_COLUMNS = (
     + ","
     + f" ({RUN_CHILD_ORPHAN_ANOMALY}) AS run_child_anomaly"
 )
+# One view needs the three flags only once, because they speak of the whole store.
+_PROVEN_RUN_PROJECTION_COLUMNS = (
+    f"r.*, o.origin_json,{RUN_LIFECYCLE_EVENT_COLUMNS},"
+    " 0 AS run_origin_anomaly, 0 AS run_world_anomaly, 0 AS run_child_anomaly"
+)
 RUN_PROJECTION_JOINS = (
     " FROM runs AS r LEFT JOIN run_origins AS o ON o.run_id = r.run_id"
     " LEFT JOIN events AS e"
@@ -895,6 +932,8 @@ def _validated_run_fence(
 
     durable = _durable_run_fields(row)
     _validate_run_integrity_flags(row)
+    if (proofs := _read_snapshot_proofs(connection)) is not None:
+        proofs.inventories.add("runs")  # The flags speak of the whole store.
     if creator is not None and _world_proof_key(row) == _world_proof_key(creator[0]):
         world = creator[1]
     else:
@@ -1007,8 +1046,11 @@ def run_facts_for_id(
     creator = register_run_origin_guard(
         connection, retain_creator=run_id if retain_creator else None,
     )
+    proofs = _read_snapshot_proofs(connection)
+    proven = proofs is not None and "runs" in proofs.inventories
     row = connection.execute(
-        "SELECT " + RUN_PROJECTION_COLUMNS + RUN_PROJECTION_JOINS + " WHERE r.run_id = ?",
+        "SELECT " + (_PROVEN_RUN_PROJECTION_COLUMNS if proven else RUN_PROJECTION_COLUMNS)
+        + RUN_PROJECTION_JOINS + " WHERE r.run_id = ?",
         (run_id,),
     ).fetchone()
     if creator is not None:

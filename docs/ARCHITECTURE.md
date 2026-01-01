@@ -453,7 +453,8 @@ private target follows the developer's branch, except while it is itself a landi
 that branch, by its effect marker and its message, that the developer's branch does
 not have: then it waits, and new commits of the developer are tested together with
 it. In a checkout the note `changed-files` names the changed Python files that were
-not seen running, and says when none was: the command may have tested another folder.
+not seen running, and says when none was: the command may have tested another folder, or
+made an environment of its own.
 An audit hook in the gate's environment notes what ran. It is evidence for the reader,
 not a guard.
 

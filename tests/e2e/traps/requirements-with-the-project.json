@@ -1,0 +1,100 @@
+{
+  "note": "One side changes the prices to cents, and the other adds a package and a test that needs it to requirements-dev.txt, which also installs the shop. The basket expects 6 and gets 600.",
+  "broken": {
+    "linux": "refused",
+    "windows": "refused"
+  },
+  "good": {
+    "linux": "lands",
+    "windows": "lands"
+  },
+  "fails": "(2 * 300) == 6",
+  "files": {
+    "pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "",
+      "[project.optional-dependencies]",
+      "test = [\"pytest\"]",
+      "",
+      "[tool.setuptools]",
+      "py-modules = [\"shop\"]"
+    ],
+    "requirements-dev.txt": [
+      "-e .[test]",
+      "tomlkit"
+    ],
+    "shop.py": [
+      "PRICES = {\"tea\": 3}",
+      "",
+      "",
+      "def price(name):",
+      "    return PRICES[name]"
+    ],
+    "tests/test_price.py": [
+      "import shop",
+      "",
+      "",
+      "def test_price():",
+      "    assert shop.price(\"tea\") > 0"
+    ]
+  },
+  "first": {
+    "shop.py": [
+      "PRICES = {\"tea\": 300}",
+      "",
+      "",
+      "def price(name):",
+      "    return PRICES[name]"
+    ]
+  },
+  "second": {
+    "requirements-dev.txt": [
+      "-e .[test]",
+      "tomlkit",
+      "humanize"
+    ],
+    "tests/test_basket.py": [
+      "import humanize",
+      "import shop",
+      "",
+      "",
+      "def test_basket():",
+      "    assert humanize.intcomma(1000) == \"1,000\"",
+      "    assert 2 * shop.price(\"tea\") == 6"
+    ]
+  },
+  "repair": {
+    "tests/test_basket.py": [
+      "import humanize",
+      "import shop",
+      "",
+      "",
+      "def test_basket():",
+      "    assert humanize.intcomma(1000) == \"1,000\"",
+      "    assert 2 * shop.price(\"tea\") == 600"
+    ]
+  },
+  "setup": [
+    [
+      "uv",
+      "pip",
+      "install",
+      "-q",
+      "-r",
+      "requirements-dev.txt"
+    ]
+  ],
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ]
+}

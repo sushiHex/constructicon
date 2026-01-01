@@ -19,7 +19,18 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from constructicon.api.land import Entry, Unready, _entries, _fixed, _has, _lines, _places, _plain
+from constructicon.api.land import (
+    Entry,
+    Unready,
+    _crews,
+    _entries,
+    _fixed,
+    _has,
+    _lines,
+    _long,
+    _places,
+    _plain,
+)
 
 NEWEST = 8  # Of the branches that nobody tried. A repository can have hundreds.
 _OURS = '<meta name="generator" content="constructicon-land">'
@@ -64,11 +75,12 @@ look();setInterval(look,1000)}
 """
 _ALLOWED = " ".join(f"{kind}-src 'sha256-{b64encode(sha256(text.encode()).digest()).decode()}';"
                     for kind, text in (("style", _STYLE), ("script", _SCRIPT)))
-_LOOK = "repaired, look at it first"  # A crew changed more than the program.
+_LOOK = "repaired, not tested: look at it first"  # A crew changed more than the program.
+_FAILS = "has a failing test, repair it"  # --fix wrote the test, and no repair landed.
 # The first words of a state, and its class. What needs the person comes first.
 _KINDS = {"refused": "bad", "nothing decided": "bad", "interrupted": "bad", _LOOK: "bad",
-          "landed, wait": "take", "running": "live", "waiting": "wait", "not tried": "new",
-          "": "done"}
+          _FAILS: "bad", "landed, wait": "take", "running": "live", "waiting": "wait",
+          "not tried": "new", "": "done"}
 
 
 def _text(value: str) -> str:
@@ -81,15 +93,11 @@ def _item(kind: str, name: str, *lines: str, todo: str = "") -> str:
         * bool(todo) + "</li>")
 
 
-def _long(seconds: float) -> str:
-    whole = max(int(seconds), 0)
-    return (f"{whole} s" if whole < 60 else f"{whole // 60} min" if whole < 3600 else
-            f"{whole // 3600} h {whole % 3600 // 60} min")
-
-
 def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool = False) -> str:
     read = datetime.now().astimezone()
     entries, takes, held, refs = _entries(repo, state, known)
+    crews, lost = _crews(state)
+    busy = {name for crew in crews for name in crew.names}
     targets = [entry.target for entry in entries if entry.target]
     target = "refs/heads/main" if "refs/heads/main" in refs or not targets else targets[-1]
     main = target.removeprefix("refs/heads/")
@@ -106,11 +114,12 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
                       if ref in refs))
     newest = {name: entry for entry in entries for name in entry.branches if name != main}
     tried = {entry.commit for entry in entries}
-    fresh = [(name, Entry(_LOOK if f"Repair {name}" == f"{subject}-repair" else "not tried",
+    fresh = [(name, Entry(_LOOK if f"Repair {name}" == f"{subject}-repair" else
+                          _FAILS if subject == f"Test for {name}" else "not tried",
                           commit, datetime.fromtimestamp(int(date)), subject, ()))
              for name, (commit, date, subject) in outside.items() if commit not in tried]
-    fresh.sort(key=lambda item: item[1].state != _LOOK)
-    most = NEWEST + sum(entry.state == _LOOK for _, entry in fresh)
+    fresh.sort(key=lambda item: item[1].state not in (_LOOK, _FAILS))
+    most = NEWEST + sum(entry.state in (_LOOK, _FAILS) for _, entry in fresh)
     repairs = dict(fresh) | newest
     cards: dict[str, list[str]] = {kind: [] for kind in _KINDS.values()}
     named: dict[str, list[str]] = {}
@@ -145,6 +154,8 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
                     repair.state == "already landed" and f"{name}-repair" not in outside)):
                 now, kind = f"repaired in {name}-repair", "done"
             todo = "" if kind == "done" or repair.state == _LOOK else todo
+        if name in busy and kind not in ("live", "wait", "done"):  # Nobody else has to act.
+            now, kind, todo = "a crew works on it", "live", ""
         named.setdefault(now, []).append(name)
         cards[kind].append(_item(
             f"card {kind}", name, now, entry.subject, entry.why, f"{entry.commit[:12]}, "
@@ -160,16 +171,23 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
     needs = [f"{named[now][0]} was {word}" if len(named[now]) == 1 else
              f"{len(named[now])} branches were {word}" for now, word in (
                  ("refused", "refused"), ("nothing decided", "not decided"),
-                 ("interrupted", "interrupted"), (_LOOK, "not looked at")) if now in named]
+                 ("interrupted", "interrupted"), (_LOOK, "not looked at"),
+                 (_FAILS, "left with a failing test")) if now in named]
     ends = [entry.state for entry in entries if entry.state.startswith("landed, waits for ")]
-    if ends and any("\n    git " in text for text in takes):
-        needs.append(f"{len(ends)} landing{' waits' if len(ends) == 1 else 's wait'} for you")
+    if ready := sum(takes.get(at[len("landed, waits for "):], ("",))[0] == "take" for at in ends):
+        needs.append(f"{ready} landing{' waits' if ready == 1 else 's wait'} for you")
+    if doubts := sum(kind == "doubt" for kind, _ in takes.values()):
+        needs.append(f"{doubts} landing{'s' * (doubts > 1)} did not pass a later command")
     first = _text(" and ".join(needs) or "Nothing needs you") + "."
     said = "".join(f"<p>{_text(line)}</p>" if line[0] != " " else f"<pre>{_text(line[4:])}</pre>"
-                   for text in takes for line in text.split("\n") if line)
+                   for _, text in takes.values() for line in text.split("\n") if line)
     lane = "The lane is free." if held is None else "" if any(
         entry.state == "running" for entry in entries) else (
         f"A landing starts or ends, or a --why works, for {_long(read.timestamp() - held)}.")
+    working = "".join(_item(
+        "car running", crew.branch, crew.doing, f"since {crew.began:%d %b %H:%M}, for "
+        f"{_long((read - crew.began).total_seconds())}", crew.command) for crew in crews)
+    working = f"<div><h3>Crews at work</h3><ul>{working}</ul></div>" if crews else ""
     stops = "".join(f'<div class="end"><h3>{_text(at[0].upper() + at[1:])}</h3>{cars(at, "tested")}'
                     "</div>" for at in dict.fromkeys((f"landed, waits for {main}", *ends)))
     good, bad = ([entry.took for entry in entries if entry.took is not None
@@ -189,7 +207,8 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
 what was true on {read:%d %b %Y at %H:%M:%S}.</p>
 <main><small>{_text(repo.name)}, read on {read:%d %b %Y at %H:%M:%S}.<noscript> If that is more
 than 10 seconds ago, nobody rewrites this page any more.</noscript></small><h1>{first}</h1>{said}
-<h2>The lane</h2><div class="lane"><div><h3>Waiting, in no fixed order</h3>
+<p>{_text(lost)}</p>
+<h2>The lane</h2><div class="lane">{working}<div><h3>Waiting, in no fixed order</h3>
 {cars("waiting", "came")}</div><div><h3>Tested now</h3>{cars("running", "began")}<p>{lane}</p></div>
 {stops}</div><h2>Branches</h2><ul class="cards">{"".join(map("".join, cards.values()))}</ul>
 <p>{_text(more)}</p><h2>Where the time went</h2><p>{len(good)} landed, in {_long(sum(good))}
@@ -219,12 +238,14 @@ def _write(file: Path, page: str) -> None:
 def watch(file: Path) -> None:
     """Rewrite the page until Ctrl+C. It only reads the repository and the landings."""
     (repo, _, state), known = _places(), dict[str, dict[str, Any]]()
+    began = time.monotonic()
     try:
         _write(file, _page(repo, state, known))
         print(f"The page is {file.resolve()}\nOpen it in a browser. This rewrites it every 2 "
               "seconds until you press Ctrl+C.", flush=True)
         while True:
-            time.sleep(2)
+            time.sleep(max(0.1, began + 2 - time.monotonic()))  # A long history takes longer.
+            began = time.monotonic()
             try:
                 _write(file, _page(repo, state, known))
             except (OSError, sqlite3.Error, Unready) as exc:  # The page says that it is old.

@@ -22,6 +22,8 @@ future work).
 from __future__ import annotations
 
 import contextlib
+import functools
+import itertools
 import locale
 import os
 import re
@@ -31,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -50,7 +52,7 @@ from constructicon.core.workspace import (
     LeaseReconciliation,
     StaleAcquisition,
 )
-from constructicon.substrate.gates import environment
+from constructicon.substrate.gates import environment, renewed
 from constructicon.substrate.git.authority import (
     AlreadyIntegrated,
     GitAuthority,
@@ -78,6 +80,44 @@ def default_check_specs() -> tuple[CheckSpec, ...]:
     )
 
 
+# A new environment with these places besides those that count, or None for the caller's own.
+Which = tuple[renewed.Place, ...] | None
+
+
+@dataclass(frozen=True)
+class _Said:
+    """What the checks said about one commit."""
+
+    checks: tuple[CheckResult, ...]
+    new: bool  # Whether they had a new environment, or could not get one.
+    more: tuple[renewed.Place, ...]  # What it lacks, and the caller can have installed.
+
+    @property
+    def how(self) -> set[tuple[str, str]]:
+        """Which checks did not pass, and how. Only a failure of the same kind excuses one."""
+        return {(check.name, check.status) for check in self.checks if not check.ok}
+
+    @property
+    def ok(self) -> bool:
+        return not self.how
+
+    @property
+    def stopped(self) -> bool:
+        return any(status == "timeout" for _, status in self.how)
+
+    @property
+    def reason(self) -> str:
+        return reason(next(check.detail for check in self.checks if not check.ok))[:200]
+
+
+def reason(detail: str) -> str:
+    """The last line of the form "what: why" of a check that failed, or else its last line."""
+    lines = [line.strip() for line in detail.splitlines() if line.strip()] or [""]
+    # Not a time of day, and not a headline of pytest.
+    return [*lines[-1:], *(line for line in lines if re.search(
+        r"^(?![!=]).*[^\d\s]:\s*\S", line))][-1]
+
+
 class GateRunner:
     """Constructed at L4 with journal + authority + check specs; implements
     ``LeasedCapability`` so the walker binds it per node."""
@@ -96,6 +136,8 @@ class GateRunner:
         self.target_ref = target_ref
         self._checks = checks if checks is not None else default_check_specs()
         self._checkout = checkout
+        self.runs = 0  # How often the checks ran.
+        self._which: Which = ()
         self.check_set_hash = self._compute_check_set_hash()
 
     def _compute_check_set_hash(self) -> Digest:
@@ -109,6 +151,9 @@ class GateRunner:
                 continue
             # Not in the caller's folder: a module there may be the whole test run.
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
+                if self._checkout and not shutil.which(spec.argv[0]):
+                    versions[spec.name] = "only a new environment can have it"
+                    continue
                 probe = subprocess.run(
                     _command([*spec.argv[:3 if spec.argv[1:2] == ("-m",) else 1], "--version"]),
                     capture_output=True,
@@ -132,6 +177,7 @@ class GateRunner:
                 "changes_must_run": False,  # Runs from before the checkout have this digest.
                 **({"checkout": True} if self._checkout else {}),
                 **({"by_uv": 1} if any(map(self._by_uv, self._checks)) else {}),
+                **({"renewed": 1} if self._checkout else {}),
                 "versions": versions,
                 "git": self._authority.environment.model_dump(mode="json"),
             },
@@ -175,42 +221,35 @@ class GateRunner:
 
     def _run_check(
         self, spec: CheckSpec, snapshot: ReadSnapshot, tmp_dir: str,
-        environments: dict[Path, environment.GateEnvironment],
+        environments: dict[Path, environment.GateEnvironment], older: tuple[GitSha, ...],
+        which: Which, more: list[tuple[renewed.Place, ...]],
     ) -> CheckResult:
         started = time.monotonic()
-        argv, env = list(spec.argv), dict(os.environ)
-        # Windows would start a relative program from this process's folder.
-        if os.path.dirname(argv[0]) and (own := Path(snapshot.path, argv[0])).is_file():
-            argv[0] = str(own.absolute())
-        by_uv, merge = self._by_uv(spec), Path(snapshot.path).absolute()
-        python = None if by_uv else environment.python_of(tuple(argv))
-        if by_uv or python is not None:
-            try:
-                if python is None:
-                    env = environment.for_uv(tuple(argv), os.environ, merge,
-                                             shares_history=self._authority.shares_history)
-                else:
-                    if python not in environments:
-                        environments[python] = environment.build(
-                            python, merge, merge.parent / f"env{len(environments)}",
-                            shares_history=self._authority.shares_history,
-                        )
-                    argv, env = environments[python].start(tuple(argv), os.environ)
-            except environment.OtherPackages as exc:
-                return CheckResult(name="packages", status="failed", detail=_bounded(str(exc)),
-                                   elapsed_s=time.monotonic() - started)
-            except (environment.Unprovable, ContractViolation, OSError,
-                    subprocess.SubprocessError) as exc:
-                return CheckResult(
-                    name=spec.name,
-                    status="infrastructure_error",
-                    detail=_bounded(f"refused: these checks would not test the merge: {exc}"),
-                    elapsed_s=time.monotonic() - started,
-                )
+        merge = Path(snapshot.path).absolute()
+        try:
+            argv, env = start(self._authority, spec.argv, merge, environments, older, which, more,
+                              checkout=self._checkout)
+        except renewed.NoInstall as exc:
+            return CheckResult(name="install", status="failed", detail=_bounded(
+                f"uv cannot install what the merge declares:\n{exc}"),
+                elapsed_s=time.monotonic() - started)
+        except environment.OtherPackages as exc:
+            return CheckResult(name="packages", status="failed", detail=_bounded(str(exc)),
+                               elapsed_s=time.monotonic() - started)
+        except UNPROVEN as exc:
+            return CheckResult(
+                name=spec.name,
+                status="infrastructure_error",
+                detail=_bounded(f"refused: these checks would not test the merge: {exc}"),
+                elapsed_s=time.monotonic() - started,
+            )
         if os.path.dirname(argv[0]) and not os.path.isabs(argv[0]):
             return CheckResult(name=spec.name, status="infrastructure_error",
                                detail=f"the merge has no program {argv[0]!r}",
                                elapsed_s=time.monotonic() - started)
+        if self._checkout:
+            roots = self._authority._run("rev-list", "--max-parents=0", snapshot.commit).stdout
+            renewed.watch(merge, merge.parent / "start", roots.split(), env)
         env.update(
             PWD=os.path.abspath(snapshot.path),  # The caller's names the caller's folder.
             PYTHONDONTWRITEBYTECODE="1",
@@ -254,11 +293,11 @@ class GateRunner:
         except BaseException:  # An interrupted gate does not leave its check behind.
             with_suppress_kill(process.pid)
             raise
-        elapsed = time.monotonic() - started
+        elapsed, said = time.monotonic() - started, _text(output)
         return CheckResult(
             name=spec.name,
             status="passed" if process.returncode == 0 else "failed",
-            detail=_bounded(_text(output)),
+            detail=_bounded(said),
             elapsed_s=elapsed,
         )
 
@@ -276,8 +315,8 @@ class GateRunner:
             os.path.normcase(Path(name)) for name in ran})
         said = ("every new or changed Python file ran." if not idle else
                 "these changed Python files were not seen running:" if len(idle) < len(changed) else
-                "the command ran none of the changed Python files. It may have tested another "
-                "folder:")
+                "none of the changed Python files was seen running. The command may have tested "
+                "another folder, or made an environment of its own, as tox does:")
         return CheckResult(
             name="changed-files",
             status="passed",
@@ -334,9 +373,57 @@ class GateRunner:
             checks=checks,
         )
 
-    def _check(self, commit: GitSha, subject: MergeSubject | None,
-               tags: str) -> tuple[CheckResult, ...]:
-        """What the checks say about one commit, in a copy that they must leave as it is."""
+    def _check(self, commit: GitSha, subject: MergeSubject | None, tags: str,
+               again: bool = False) -> tuple[CheckResult, ...]:
+        """What the checks say about one commit, first in a new environment. That is a guess at
+        how the project is installed. So when it fails, the commit before it tells if the
+        environment is to blame, and then the caller's is used. When it passes, but the caller can
+        have installed more, it has to pass with that too. With ``again``, only the commit is
+        another one: the environment is made as the last call found it right."""
+        # The developer installed what one of these declares.
+        older = (subject.expected_base, subject.candidate) if subject else (commit,)
+        before = subject.expected_base if subject else next(
+            iter(self._authority.parents_of(commit)), commit)
+
+        def base(which: Which) -> _Said:
+            return self._once(before, None, tags, older, which)
+
+        if not again:
+            self._which = ()
+        said, record = self._once(commit, subject, tags, older, self._which), ""
+        if again or not said.new or said.stopped or (said.ok and not said.more):
+            return said.checks
+        if said.ok:
+            wide, parts = self._once(commit, subject, tags, older, said.more), _words(said.more)
+            if wide.ok:
+                about = f"It passes with {parts} too."
+            elif wide.how == {("install", "failed")} == base(said.more).how:
+                about = f"uv cannot install {parts} for it, and not for {before:.12} either."
+            else:
+                about = f"It does not pass with {parts}, which you can have installed."
+                self._which, said = said.more, wide
+        elif (new := base(())).new and new.how != said.how:
+            about = ("Without this change, " if before != commit else "") + f"{before:.12} " + (
+                "passes in such an environment." if new.ok else
+                f"does not pass either, but for another reason: {new.reason}")
+        elif (own := base(None) if new.new else new).ok:
+            about = f"{before:.12} passes with your own packages, and " + (
+                f"not in a new environment: {new.reason}" if new.new else
+                "no new environment can be made for it.")
+            record = "\n".join(check.detail for check in said.checks if not check.ok)
+            self._which, said = None, self._once(commit, subject, tags, older, None)
+        else:
+            about = (f"{before:.12} does not pass either, also not with your own packages: "
+                     f"{own.reason}")
+        return *said.checks, CheckResult(
+            name="environment", status="passed", elapsed_s=0.0,
+            detail=_bounded("\n\n".join(filter(None, (about, record)))))
+
+    def _once(self, commit: GitSha, subject: MergeSubject | None, tags: str,
+              older: tuple[GitSha, ...], which: Which) -> _Said:
+        """The checks in a copy that they must leave as it is."""
+        self.runs += 1
+        more: list[tuple[renewed.Place, ...]] = []  # One for each new environment.
         snapshot = check_out(
             self._authority, commit, self.target_ref.removeprefix("refs/heads/"),
             subject.expected_base if subject else commit, tags,
@@ -352,10 +439,17 @@ class GateRunner:
             # A process that a check left behind can still hold a file here.
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
                 for spec in self._checks:
-                    checks.append(self._run_check(spec, snapshot, tmp_dir, environments))
+                    checks.append(self._run_check(
+                        spec, snapshot, tmp_dir, environments, older, which, more))
             by_uv = any(map(self._by_uv, self._checks))
+            if self._checkout:
+                checks += [CheckResult(
+                    name="environment", status="passed", elapsed_s=0.0,
+                    detail=_bounded("\n".join((said, *made.packages))),
+                ) for made in environments.values() if (said := _about(made))]
             if subject and self._checkout and not by_uv:  # Nothing notes what ran with uv.
                 checks.append(self._changed_files(subject, snapshot, environments))
+            by_uv = by_uv or any(made.made_by for made in environments.values())
             if changed := (snapshot.changed(by_uv) if isinstance(snapshot, Checkout) else
                            {Path(name).as_posix() for name, _ in before ^ copy()}):
                 named = ", ".join(map(repr, sorted(changed)[:5])) + ", ..." * (len(changed) > 5)
@@ -369,7 +463,7 @@ class GateRunner:
                 )
         finally:
             self._authority.discard_snapshot(snapshot)
-        return tuple(checks)
+        return _Said(tuple(checks), bool(more), tuple(dict.fromkeys(itertools.chain(*more))))
 
 
 class BoundGateRunner:
@@ -391,6 +485,59 @@ class BoundGateRunner:
         """Run the checks on the target as it is. This merges nothing and attests nothing."""
         target = self._runner._authority.resolve_ref(self.target_ref)
         return self._runner._check(target, None, tags)
+
+
+NEW = "This ran in a new environment"
+UNPROVEN = (environment.Unprovable, ContractViolation, OSError, subprocess.SubprocessError)
+
+
+def start(
+    authority: GitAuthority, command: tuple[str, ...], merge: Path,
+    environments: dict[Path, environment.GateEnvironment], older: tuple[GitSha, ...],
+    which: Which, more: list[tuple[renewed.Place, ...]], *, checkout: bool = True,
+) -> tuple[list[str], dict[str, str]]:
+    """How to start a command so that it uses this folder's project, and not the caller's."""
+    argv, env = list(command), dict(os.environ)
+    # Windows would start a relative program from this process's folder.
+    if os.path.dirname(argv[0]) and (own := merge / argv[0]).is_file():
+        argv[0] = str(own)
+    shares_history, place = authority.shares_history, merge.parent / f"env{len(environments)}"
+    if checkout:
+        env["PATH"] = renewed.path_of(merge, env.get("PATH", ""), shares_history)
+        if environment.by_uv(command):
+            return argv, environment.for_uv(
+                tuple(argv), env, merge, shares_history=shares_history)
+    python = environment.python_of(tuple(argv))
+    if checkout and which is not None and (uv := renewed.maker(tuple(argv), python, merge)):
+        more.append(())
+        made = environments[Path(" ".join(command))] = renewed.make(
+            uv, tuple(argv), python, merge, place, shares_history=shares_history,
+            more=which, older=[functools.partial(
+                lambda commit, name: authority._run("show", f"{commit}:{name}", check=False).stdout,
+                commit) for commit in older])
+        more[-1] = made.more
+    elif python is None:
+        return argv, env
+    else:
+        made = environments[python] = environments.get(python) or environment.build(
+            python, merge, place, shares_history=shares_history)
+    return made.start(tuple(argv), env)
+
+
+def _about(made: environment.GateEnvironment) -> str:
+    if not made.made_by:
+        own = min(made.pythons)
+        return "" if not (own.parent / "pyvenv.cfg").is_file() else (
+            f"This ran with the packages of your own environment, {own}. The tests can still fail "
+            "in a new clone.")
+    return f"{NEW}, from: {made.made_by}" + (
+        f". It is not clear if you installed {_words(made.more)}, so that is left out"
+        if made.more else "") + (
+        f". Only your own has: {', '.join(made.left_out)}" if made.left_out else "")
+
+
+def _words(places: Iterable[renewed.Place]) -> str:
+    return " ".join(itertools.chain(*places))
 
 
 def _command(argv: list[str], path: str | None = None) -> list[str] | str:

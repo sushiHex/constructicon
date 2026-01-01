@@ -7,15 +7,18 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from constructicon.api import land_page
+from constructicon.substrate.git.authority import lock_file
 from tests.e2e.test_land import CHECK, START, Shop, shop  # noqa: F401
-from tests.e2e.test_land_repair import FITS, crew
+from tests.e2e.test_land_repair import FITS, SHOWS, crew, two
 
 # Presses Ctrl+C when a file appears. Windows sends a real one to the whole console.
 PRESSED = """
@@ -153,7 +156,8 @@ def test_a_repair_that_waits_is_what_needs_the_person(
     assert "<h1>mine was refused and mine-repair was not looked at.</h1>" in page
     assert {name: (said[0], said[-1]) for name, said in cards(page).items()} == {
         "mine": ("refused", cards(page)["mine"][3]),  # No command: the repair is what is next.
-        "mine-repair": ("repaired, look at it first", f"git show --remerge-diff {commit}")}
+        "mine-repair": ("repaired, not tested: look at it first",
+                        f"git show --remerge-diff {commit}")}
     assert shop.land("mine-repair", *FITS).returncode == 0
     for headline in ("1 landing waits for you.", "Nothing needs you."):
         page = land_page._page(shop.repo, state, {})
@@ -166,6 +170,147 @@ def test_a_repair_that_waits_is_what_needs_the_person(
     page = land_page._page(shop.repo, state, {})
     assert "<h1>mine was refused and 1 landing waits for you.</h1>" in page, page
     assert cards(page)["mine"][0] == "refused"  # That repair landed for main.
+
+
+def test_the_page_and_the_list_show_a_crew_at_work(
+        shop: Shop, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setitem(os.environ, "GIT_CONFIG_GLOBAL", os.devnull)
+    shop.branch("mine", {"mine.py": "'bad'\n"})
+    one, tested, two = (tmp_path / name for name in ("one", "tested", "two"))
+
+    def waits(file: Path) -> str:
+        return f"while not os.path.exists(r'{file}'):\n    time.sleep(0.05)\n"
+
+    # Round 1 makes a repair that still fails, and waits while it is tested. Round 2 only waits.
+    # A check that names mine.py would make a person look at it.
+    argv = *crew(shop, "mine", f"""
+if 'slow' in pathlib.Path('mine.py').read_text():
+{textwrap.indent(waits(two), '    ')}else:
+{textwrap.indent(waits(one), '    ')}    write('mine.py', "'bad slow'")
+"""), "--", sys.executable, "-c", f"""import glob, os, time
+said = open(*glob.glob('m*.py')).read()
+if 'slow' in said:
+    {waits(tested).replace(chr(10), chr(10) + '    ')}
+assert 'bad' not in said"""
+
+    def seen() -> tuple[str, str, dict[str, list[str]]]:
+        state, = shop.root.glob(".constructicon/land/*")
+        page = land_page._page(shop.repo, state, {})
+        return page, shop.listed(), cards(page)
+
+    def at_work(doing: str) -> None:
+        page, said, shown = seen()
+        assert f'<li class="car running"><h3>mine</h3><p>{doing}</p><p>since ' in page, page
+        crew_line = argv[2][:40]
+        assert html.escape(crew_line) in page and crew_line in said, said
+        assert f"A crew works on mine: {doing}\n{'':14}for " in said, said
+        assert "<h1>Nothing needs you.</h1>" in page, page
+        assert shown["mine"][0] == "a crew works on it", shown
+        assert not [text for name in shown if name.startswith("mine")
+                    for text in shown[name] if text.startswith(("constructicon-land", "git "))]
+
+    def step(kind: str) -> Callable[[], bool]:
+        def true() -> bool:
+            listed = shop.listed()
+            return f"A crew works on mine: {kind}" in listed
+        return true
+
+    process = subprocess.Popen(
+        [sys.executable, "-B", "-c", START, *argv], cwd=shop.repo, env=shop.env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        until(step("repairs it, round 1"))
+        at_work("repairs it, round 1 of 2")
+        one.touch()
+        until(step("is tested or waits"))
+        until(lambda: "  running  " in shop.listed())
+        at_work("is tested or waits, round 1 of 2")
+        assert seen()[2]["mine-repair"][0] == "running"
+        tested.touch()
+        until(step("repairs it, round 2"))
+        at_work("repairs it, round 2 of 2")
+        assert seen()[2]["mine-repair"][0] == "a crew works on it"  # It was refused.
+        process.kill()
+        process.wait()
+        page, said, shown = seen()
+        assert "Crews at work" not in page and "A crew works" not in said
+        assert shown["mine"][0] == "refused" and "--why" in shown["mine"][-1], shown
+        assert "refused" in re.findall("<h1>(.*?)</h1>", page)[0], page
+    finally:
+        process.kill()
+        for file in (one, tested, two):  # The crew and the check outlive their command.
+            file.touch()
+
+
+def test_a_crew_that_writes_a_test_is_at_work_too(
+        shop: Shop, tmp_path: Path) -> None:  # noqa: F811
+    done, name = tmp_path / "done", "coffee-in-a-branch-with-a-long-name"
+    shop.env["COLUMNS"] = "100"  # The row has the whole name and what the crew does.
+    argv = two(shop, name, f"while not os.path.exists(r'{done}'):\n    time.sleep(0.05)\n"
+               + SHOWS, "raise SystemExit(3)")  # The repair gives up.
+    process = subprocess.Popen(
+        [sys.executable, "-B", "-c", START, *argv, "--", *CHECK], cwd=shop.repo, env=shop.env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        until(lambda: f"A crew works on {name[:27]}...: writes or proves a test\n"
+              in shop.listed())
+        assert argv[4][:60] in shop.listed()  # Not the crew that repairs it later.
+        done.touch()
+        assert process.wait(120) != 0 and "A crew works" not in shop.listed()
+        state, = shop.root.glob(".constructicon/land/*")
+        page = land_page._page(shop.repo, state, {})
+        assert f"<h1>{name} was left with a failing test.</h1>" in page, page
+        said = cards(page)[name]
+        assert said[0] == "has a failing test, repair it", said
+        assert not said[-1].startswith("constructicon-land"), said  # It could only be refused.
+    finally:
+        process.kill()
+        done.touch()
+
+
+def test_the_page_opens_nothing_for_a_crew_that_is_dead(shop: Shop) -> None:  # noqa: F811
+    assert shop.land("cents", sys.executable, "-c", "").returncode == 0
+    state, = shop.root.glob(".constructicon/land/*")
+    known = dict[str, dict[str, Any]]()
+
+    def page() -> str:
+        return re.sub(r'data-read="\d+"| at \d\d:\d\d:\d\d|, \d+ \w+ ago', "",
+                      land_page._page(shop.repo, state, known))
+
+    before = page()
+    (state / "repair.db").write_bytes(b"not a database")  # An old one is not read either.
+    (state / "crews").mkdir()
+    (state / "crews" / "run-dead").write_bytes(b"")
+    assert page() == before and shop.listed().count("crew") == 0
+    claim = lock_file(state / "crews" / "run-live")  # Now a crew is at work.
+    assert claim
+    with claim:
+        said, lost = shop.listed(), "The crews cannot be read: repair.db"
+        assert said.index("git merge --ff-only") < said.index(lost), said
+        assert lost in page()
+
+
+def test_a_doubted_landing_needs_the_person_until_the_two_pass_together(
+        shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setitem(os.environ, "GIT_CONFIG_GLOBAL", os.devnull)
+    assert shop.land("cents", sys.executable, "-c", "").returncode == 0
+    first, = shop.merges()
+    wider = "git", "grep", "-q", "repaired", "--", "note.txt"
+    assert shop.land("cents", *wider).returncode == 1
+    shop.branch("words", {"words.txt": "words\n"})
+    done = shop.land("words", sys.executable, "-c", "")
+    newest = shop.git("rev-parse", "refs/constructicon/main")
+    assert f"Do not take {newest[:12]} yet. It has {first[:12]}, which" in done.stdout, done.stdout
+    state, = shop.root.glob(".constructicon/land/*")
+    page = land_page._page(shop.repo, state, {})
+    assert "1 landing did not pass a later command.</h1>" in page, page
+    assert "waits for you" not in page, page  # The doubted command starts with git.
+    shop.commit({"note.txt": "repaired\n"})
+    shop.branch("wrong", {"note.txt": "wrong\n"})
+    done = shop.land("wrong", *wider)
+    assert done.returncode == 1 and "They pass together" in done.stdout, done.stdout + done.stderr
+    said = shop.listed()
+    assert "Do not take" not in said and "git merge --ff-only" in said, said
 
 
 def test_the_page_replaces_no_other_file(shop: Shop, tmp_path: Path) -> None:  # noqa: F811

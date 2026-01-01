@@ -1,6 +1,6 @@
 {
   "note": "One side registers a gift without a price as an entry point, and the other adds up all registered prices. A new install registers a gift without a price, and the sum fails.",
-  "broken": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "refused", "windows": "refused"},
   "good": {"linux": "lands", "windows": "lands"},
   "fails": "'int' and 'NoneType'",
   "files": {

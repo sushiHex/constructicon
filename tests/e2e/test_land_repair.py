@@ -1,4 +1,5 @@
-"""``constructicon-land BRANCH --repair CREW``, with crews that are small Python scripts."""
+"""``constructicon-land BRANCH --repair CREW``, also with ``--fix REPORT --test CREW``, with crews
+that are small Python scripts."""
 
 from __future__ import annotations
 
@@ -8,14 +9,17 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from constructicon.api.fix import _more
 from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, _judges
 from constructicon.api.system import Constructicon
 from constructicon.substrate.journal.sqlite import SqliteJournal
-from tests.e2e.test_land import CHECK, PRICE, REPO_ROOT, START, Shop
+from tests.e2e.test_land import CHECK, PRICE, REPO_ROOT, START, Shop, uv_project
 
 SOON = ("from constructicon.api import land, repair\nrepair.CREW_TIMEOUT_S = 3\n"
         "if __name__ == '__main__':\n    land.main()")
@@ -30,12 +34,20 @@ with (root / 'crews').open('a') as crews:
 def git(*argv):
     return subprocess.run(['git', *argv], check=True, capture_output=True, text=True).stdout
 def land(*argv):
-    done = subprocess.run([sys.executable, '-c', {start!r}, *argv], cwd=root / 'my shop',
+    env = dict(os.environ, PYTHONPATH={path!r})  # That of the crew has only its own checkout.
+    done = subprocess.run([sys.executable, '-c', {start!r}, *argv], cwd=root / 'my shop', env=env,
                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
 def write(name, text):
     pathlib.Path(name).write_text(text, newline='')
 """
+
+
+REPORT = "A price is missing. Coffee costs 5 \u20ac."
+TOLD = f"the fault:\n\n{REPORT}"
+COFFEE = "from price import price\n\n\ndef test_coffee():\n    assert price('coffee') == 5\n"
+SHOWS = f"write('test_coffee.py', {COFFEE!r})\n"
+PAYS = "write('price.py', pathlib.Path('price.py').read_text().replace('}', \", 'coffee': 5}\"))\n"
 
 
 @pytest.fixture
@@ -46,7 +58,8 @@ def shop(tmp_path: Path) -> Shop:
 def crew(shop: Shop, branch: str, does: str) -> tuple[str, str, str]:
     """The arguments for a crew that runs these lines."""
     script = shop.root / f"crew of {branch}.py"
-    script.write_text(CREW.format(root=shop.root, branch=branch, start=START) + does)
+    script.write_text(CREW.format(root=shop.root, branch=branch, start=START,
+                                  path=shop.env["PYTHONPATH"]) + does)
     return branch, "--repair", f'"{sys.executable}" "{script}"'
 
 
@@ -58,9 +71,54 @@ def repair(shop: Shop, branch: str, does: str, *check: str, exits: int,
     return (done.stdout + done.stderr).rstrip().splitlines()
 
 
+def two(shop: Shop, branch: str, shows: str, mends: str,
+        written: str = "utf-8") -> tuple[str, ...]:
+    """The arguments for a crew that shows the fault and one that repairs it."""
+    report = shop.root / "report.txt"
+    report.write_text(REPORT, written)
+    return (branch, "--fix", str(report), "--test", crew(shop, "tester", shows)[2],
+            *crew(shop, branch, mends)[1:])
+
+
+def fix(shop: Shop, branch: str, shows: str, mends: str, *, exits: int,
+        written: str = "utf-8") -> list[str]:
+    done = shop.typed(*two(shop, branch, shows, mends, written), "--", *CHECK)
+    assert done.returncode == exits, done.stdout + done.stderr
+    return (done.stdout + done.stderr).rstrip().splitlines()
+
+
+def interrupt(shop: Shop, argv: Sequence[str], beats: Path, sent: str) -> tuple[str, str]:
+    """Send a signal when somebody beats. Returns what was said, and what to type next."""
+    process = subprocess.Popen(
+        [sys.executable, "-c", START, *argv], cwd=shop.repo, env=shop.env, text=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        start_new_session=True)
+    deadline = time.monotonic() + 60
+    while not beats.exists():
+        assert process.poll() is None and time.monotonic() < deadline
+        time.sleep(0.05)
+    os.killpg(process.pid, getattr(signal, sent))  # As a terminal and "timeout" do.
+    said = process.communicate(timeout=30)[1]
+    assert process.returncode == (130 if sent == "SIGINT" else 2), said
+    size = beats.stat().st_size
+    time.sleep(0.5)
+    assert beats.stat().st_size == size
+    assert shop.merges() == [] and not (shop.root / "constructicon-land").exists()
+    return said, said.strip().partition("To go on, type")[2]
+
+
 def line(*argv: str) -> str:
     """A command as the output has it."""
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+
+
+def test_a_crew_has_the_environment_of_the_check(shop: Shop) -> None:
+    """In the developer's own, the tests run the developer's folder, and an install breaks it."""
+    uv_project(shop)
+    shop.branch("bad", {"price.py": "bad\n"})
+    repair(shop, "bad", "ours = os.environ['VIRTUAL_ENV']\nassert '-repair' in ours\n"
+           "python = shutil.which('python')\nassert os.path.commonpath([ours, python]) == ours\n"
+           "write('price.py', '')", "python", "-c", "__import__('pri' + 'ce')", exits=0)
 
 
 def crews(shop: Shop) -> str:
@@ -93,7 +151,7 @@ print('Prices are in cents now.')
     assert shop.git("rev-list", "basket..basket-repair") == shop.git("rev-parse", "basket-repair")
     assert shop.git("diff", "--name-only", "basket", "basket-repair") == "basket.py"
     assert len(shop.merges()) == 2
-    assert "basket-repair is basket with the repair." in said[-3]
+    assert "basket-repair is basket as it was refused, with the repair." in said[-3]
     shop.git("switch", "-q", "basket")
     shop.git(*shlex.split(said[-1])[1:])
     assert shop.git("rev-parse", "basket") == shop.git("rev-parse", "basket-repair")
@@ -134,6 +192,9 @@ def test_a_branch_that_moves_while_it_waits_is_repaired_as_it_was(shop: Shop) ->
     said = process.communicate(timeout=240)[0]
     assert process.returncode == 0, said
     assert shop.git("rev-parse", "mine-repair~") == asked
+    shop.git("switch", "-q", "mine")
+    shop.git(*shlex.split(said.splitlines()[-1])[1:])
+    assert (shop.repo / "mine.py").read_text() == "" and (shop.repo / "late.py").exists()
 
 
 def test_the_crew_has_what_the_check_had_and_printed(shop: Shop) -> None:
@@ -194,7 +255,7 @@ write('mine.py', '' if {wrong} == 1 and 'bad again' in said else f"'bad again{{l
         assert said[-1].startswith("To go on, fix what is named above, commit, and type: constr")
         assert f"{ODD}-repair" in said[-1], said
     else:
-        assert said[-1].strip() == line("git", "merge", "--ff-only", f"{ODD}-repair")
+        assert said[-1].strip() == line("git", "merge", f"{ODD}-repair")
 
 
 def test_what_a_crew_does_to_its_git_data_does_not_count(shop: Shop) -> None:
@@ -246,11 +307,14 @@ def test_no_repair_says_why_and_the_recipe_is_the_same_for_every_crew(shop: Shop
     for does, why in (
             ("print('I found nothing')", "the crew changed nothing"),
             ("write('mine.py', '')\nsys.exit(3)", "the crew ended with exit code 3"),
+            ("os.unlink('mine.py')", f"the crew only took back what {ODD} changed"),
+            ("write('mine.py', '')\ngit('init', '-q', 'sub')",
+             "Git cannot add what the crew left: git add for the checkout failed: error: 'sub/' "),
             (f"write('mine.py', '')\nsubprocess.run([sys.executable, '-c', r'''import time\n"
              f"while True:\n  open(r'{beats}', 'a').write('.')\n  time.sleep(.05)'''])",
              "the crew was stopped after 0.05 minutes")):
         said = repair(shop, ODD, does, exits=1, start=SOON)
-        assert said[-2] == f"No repair: {why}.", said
+        assert said[-2].startswith(f"No repair: {why}"), said
         assert said[-1].endswith("commit, and type: " + line(
             "constructicon-land", ODD, "--", *FITS)), said
         assert "To look for the other change that it fails with, type: " + line(
@@ -265,7 +329,7 @@ def test_no_repair_says_why_and_the_recipe_is_the_same_for_every_crew(shop: Shop
     runs = [run.run_id for run in journal.run_records()]
     recorded = {Constructicon(journal=journal).manifest_for_run(run).model_dump_json()
                 for run in runs}
-    assert len(runs) == 3 and len(recorded) == 1
+    assert len(runs) == 5 and len(recorded) == 1
     kept = str([journal.checkpoint(run, event.path) for run in runs
                 for event in journal.events(run, limit=400) if event.kind == "NodeCompleted"])
     assert "I found nothing" in kept and "Not landed" in kept, kept
@@ -330,26 +394,166 @@ def test_an_interrupted_repair_leaves_nobody_at_work(shop: Shop, sent: str, work
         works == "the crew") else (sys.executable, "-c", "import glob\nassert not "
                                   f"open(*glob.glob('m*.py')).read()\n{beat}")
     argv = *crew(shop, "mine", beat * (works == "the crew") + "write('mine.py', '')"), "--", *check
-    process = subprocess.Popen(
-        [sys.executable, "-c", START, *argv], cwd=shop.repo, env=shop.env, text=True,
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-        start_new_session=True)
-    deadline = time.monotonic() + 60
-    while not beats.exists():
-        assert process.poll() is None and time.monotonic() < deadline
-        time.sleep(0.05)
-    os.killpg(process.pid, getattr(signal, sent))  # As a terminal and "timeout" do.
-    said = process.communicate(timeout=30)[1]
-    assert process.returncode == (130 if sent == "SIGINT" else 2), said
-    size = beats.stat().st_size
-    time.sleep(0.5)
-    assert beats.stat().st_size == size
-    assert shop.merges() == [] and not (shop.root / "constructicon-land").exists()
-    then, repaired = said.strip().partition("To go on, type")[2], "repair" in works
+    (said, then), repaired = interrupt(shop, argv, beats, sent), "repair" in works
     assert then == (": " + line("constructicon-land", "mine-repair", "--", *check) if repaired else
                     " the same command again."), said
     done = shop.typed(*(("mine-repair", "--", *check) if repaired else argv))
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_report_leads_to_a_test_and_a_repair_that_land(shop: Shop) -> None:
+    assert shop.land("cents").returncode == 0  # It waits, so the fix is made on top of it.
+    base, before = shop.merges()[0], shop.git("for-each-ref", "refs/heads")
+    asked = f"assert {TOLD!a} in said and {line(*CHECK)!r} in said, said\n"
+    said = fix(shop, "coffee", f"""{asked}
+assert '300' in pathlib.Path('price.py').read_text() and git('diff', 'main') == ''
+{SHOWS}print('It shows the missing price.')""", f"""{asked}
+assert "KeyError: 'coffee'" in said and 'You need not' in said, said
+assert 'itself is wrong, change nothing, and say so' in said, said
+assert git('diff', '--name-only', 'main...HEAD') == 'test_coffee.py\\n'
+{PAYS}""", exits=0)
+    assert crews(shop) == "tester coffee " and "    It shows the missing price." in said
+    assert "Your command fails with it, and passes without it. Read above why." in "\n".join(said)
+    assert said[-1] == f"    git merge --ff-only {shop.merges()[0]}", said
+    commits = shop.git("rev-parse", "coffee-repair", "coffee").split()
+    assert shop.git("rev-list", f"{base}..coffee-repair").split() == commits
+    assert shop.git("for-each-ref", "refs/heads", "--exclude=refs/heads/coffee*") == before
+    assert shop.git("status", "--porcelain") == ""
+    for commit, code in zip(commits, (0, 1), strict=True):
+        shop.git("switch", "-q", "--detach", commit)
+        done = subprocess.run([*CHECK, "-k", "coffee"], cwd=shop.repo, env=shop.env, check=False,
+                              stdin=subprocess.DEVNULL, capture_output=True)
+        assert done.returncode == code, done.stdout
+    said = fix(shop, "other", "print('I cannot')\nsys.exit(3)", "", exits=1)
+    assert said[-2] == "No test: the crew ended with exit code 3. No branch was made.", said
+    state, = shop.root.glob(".constructicon/land/*")
+    journal = SqliteJournal(state / "repair.db")
+    runs = [run.run_id for run in journal.run_records()]
+    recorded = [Constructicon(journal=journal).manifest_for_run(run) for run in runs]
+    # The two pairs of crews are only inputs.
+    assert len({made.input_hash for made in recorded}) == len(runs) == 2
+    assert len({(made.source_graph_hash, made.world_hash) for made in recorded}) == 1
+    for run, printed in zip(runs, ("It shows the missing price.\n", "I cannot\n"), strict=True):
+        tested = next(done.outputs["tested"].payload for event in journal.events(run, limit=400)
+                      if event.path and (done := journal.checkpoint(run, event.path)))
+        assert tested["printed"] == printed and tested["seconds"] > 0
+
+
+@pytest.mark.parametrize(("shows", "exits", "why"), [
+    (SHOWS.replace("'coffee') == 5", "'tea') == 3"), 1, "it passes already, so it shows no fault"),
+    (SHOWS + PAYS, 1, "the crew changed what was in price.py"),
+    (SHOWS + "write('settings.py', '')", 1,
+     "what the crew added to settings.py does not look like a test"),
+    ("write('test_price.py', pathlib.Path('test_price.py').read_text().replace('== 3', '> 3'))",
+     1, "the crew changed what was in test_price.py"),
+    (SHOWS, 2, "nothing is proven, as it says above"),
+], ids=["it passes", "the program is changed", "the program gets more", "a test is changed",
+        "the base fails"])
+def test_what_shows_no_fault_leaves_nothing(
+    shop: Shop, shows: str, exits: int, why: str,
+) -> None:
+    if exits == 2:
+        shop.commit({"test_old.py": "def test_old():\n    assert not 'old'\n"})
+    before = shop.git("for-each-ref")
+    said = fix(shop, "coffee", shows, PAYS, exits=exits)
+    assert said[-2] == f"No test: {why}. No branch was made.", said
+    assert said[-1].endswith(" type the same command again.")
+    assert exits == 1 or "does not pass the command without coffee either" in "\n".join(said)
+    assert crews(shop) == "tester " and shop.merges() == []
+    assert shop.git("for-each-ref") == before
+
+
+def test_a_person_looks_when_the_second_crew_changes_the_test(shop: Shop) -> None:
+    # The name of the second file does not say that it is of a test.
+    shows = SHOWS + "write('wanted.py', 'COFFEE = 5\\n\\n\\ndef test_it():\\n    assert COFFEE')"
+    said = fix(shop, "coffee", shows, f"""
+assert {TOLD!a} in said, ascii(said)
+if 'assert 4 == 5' in said:
+    for name in ('test_coffee.py', 'wanted.py'):
+        write(name, pathlib.Path(name).read_text().replace('5', '4'))
+else:
+    {PAYS.replace("5", "4")}""", exits=1, written="utf-16")
+    assert crews(shop) == "tester coffee coffee " and shop.merges() == []
+    assert "    test_coffee.py looks like a test or a setting" in said, said
+    assert "    wanted.py came with the new test" in said, said
+    assert said[-1].endswith(" types: " + line("constructicon-land", "coffee-repair", "--", *CHECK))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows sends Ctrl+C to a whole console")
+@pytest.mark.parametrize(("sent", "works"), [
+    ("SIGINT", "tester"), ("SIGTERM", "tester"), ("SIGHUP", "coffee")])
+def test_an_interrupted_fix_leaves_nobody_at_work(shop: Shop, sent: str, works: str) -> None:
+    beats = shop.root / "beats"
+    beat = (f"for _ in range(0 if os.path.exists(r'{beats}') else 80):\n"
+            f"  open(r'{beats}', 'a').write('.')\n  time.sleep(.05)\n")
+    argv = *two(shop, "coffee", beat * (works == "tester") + SHOWS,
+                beat * (works == "coffee") + PAYS), "--", *CHECK
+    said, then = interrupt(shop, argv, beats, sent)
+    made = shop.git("for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+    if works == "tester":
+        assert made == ["basket", "cents", "main"] and then == " the same command again.", said
+    else:
+        argv = "coffee", *argv[5:]  # The test is there, so only the repair is left.
+        assert "coffee" in made and "coffee-repair" not in made
+        assert then == ": " + line("constructicon-land", *argv), said
+    done = shop.typed(*argv)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_fix_that_cannot_begin_starts_no_crew(shop: Shop) -> None:
+    argv = two(shop, "coffee", SHOWS, PAYS)
+    fault, shows, mends = argv[1:3], argv[3:5], argv[5:]
+    for some in (fault, shows, fault + shows, fault + mends, shows + mends, (*fault, *mends, *shows[
+            :1], " "), (*argv[1:], "--why")):
+        done = shop.typed("coffee", *some, "--", *CHECK)
+        assert done.returncode == 2 and " error: --" in done.stderr.splitlines()[-1], done.stderr
+        assert "--fix" in done.stderr.splitlines()[-1]
+    empty = shop.root / "empty.txt"
+    empty.write_text("\n", "utf-8-sig")
+    done = shop.typed("coffee", "--fix", str(empty), *argv[3:], "--", *CHECK)
+    assert done.returncode == 2 and f"the report {empty} is empty" in done.stderr, done.stderr
+    for name in ("basket", "basket/tea", "a tea", "tea"):  # The last one has an old repair.
+        shop.git("branch", "-f", "tea-repair", "main")
+        done = shop.typed(name, *argv[1:], "--", *CHECK)
+        assert done.returncode == 2 and f"new branches {name} and {name}-repair." in done.stderr
+    assert shop.land("cents").returncode == 0
+    shop.commit({"new.py": ""})
+    said = fix(shop, "coffee", SHOWS, PAYS, exits=2)[-1]
+    assert said.endswith(" type: " + line("constructicon-land", "main", "--", *CHECK)), said
+    assert crews(shop) == "" and "coffee" not in shop.git("for-each-ref")
+    assert shop.land("main").returncode == 0
+    fix(shop, "coffee", f"assert {TOLD!a} in said, ascii(said)\n{SHOWS}", PAYS, exits=0,
+        written="utf-8-sig")
+
+
+def test_only_a_new_test_counts_as_one(shop: Shop) -> None:
+    one = "fn one() {\n    1;\n}\n\n"
+    more = f"{RUST[:-2]}    #[test]\n    fn two() {{\n        assert_eq!(tea(), 300);\n    }}\n}}\n"
+    files = {  # What is there, what becomes of it, and whether that only adds a test.
+        "a.rs": (one + RUST, one + more, True),
+        "b.rs": (one + RUST, one.replace("1;", "1;\n    2;") + more, False),
+        "test_end.py": ("def test_a():\n    x()", "def test_a():\n    x()\n\nx = 1\n", True),
+        "test_win.py": ("x = 1", "x = 1\r\ny = 2\r\n", True),
+        "test_line.py": ("x = 1", "x = 2\n", False), "tests/__init__.py": ("", None, False),
+        "tests/new.json": (None, "{}\n", True), "tests/.new.py": (None, "x = 1\n", False),
+        "doc.py": (None, "def test_a():\n    x()\n", True), "more.py": (None, "x = 1\n", False),
+        "tox.toml": (None, "[pytest]\n", False),
+        "tests/conftest.py": (None, "collect_ignore = ['test_a.py']\n", False),
+        "pytest.ini": (None, "[pytest]\n", False), "tests/pytest.ini": (None, "[pytest]\n", False),
+        "playwright.config.ts": (None, "x\n", False), "tests/jest.config.js": (None, "x\n", False),
+        "requirements-test.txt": (None, "x\n", False), "tsconfig.spec.json": (None, "{}\n", False),
+        "test_config.py": (None, "x = 1\n", True), "ConfigIT.java": (None, "x\n", True),
+        "test_same.py": (TWO, f"{TWO}\n\nasync def test_a():\n    z()\n", False),
+        "test_in.py": (TWO, f"{TWO}\n    def test_b(self):\n        z()\n", False),
+        "test_other.py": (TWO, f"{TWO}\n\nclass C:\n    def test_b(self):\n        z()\n", True),
+        "a.test.js": ("function a() {\n}\n", "function a() {\n}\nfunction a() {\n}\n", False)}
+    shop.commit({name: old for name, (old, _, _) in files.items() if old is not None})
+    (shop.repo / "tests/__init__.py").unlink()
+    shop.commit({name: new for name, (_, new, _) in files.items() if new is not None})
+    asks = SimpleNamespace(_run=lambda *argv: SimpleNamespace(stdout=shop.git(*argv)))
+    said = "\n".join(_more(asks, "HEAD~", "HEAD"))  # type: ignore[arg-type]
+    assert {name: name not in said for name in files} == {
+        name: good for name, (_, _, good) in files.items()}, said
 
 
 def test_what_decides_is_known_by_its_name() -> None:
@@ -372,6 +576,7 @@ def test_what_decides_is_known_by_its_name() -> None:
     assert {said.split()[0] for said in _judges(program | decides, check, lambda _: "")} == decides
 
 
+TWO = "def test_a():\n    x()\n\n\nclass B:\n    def test_b(self):\n        y()\n"
 RUST = """pub fn tea() -> u32 {
     let n = "3".parse().expect("no test here");
     n

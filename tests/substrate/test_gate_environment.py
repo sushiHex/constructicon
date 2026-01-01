@@ -15,14 +15,14 @@ import sys
 import venv
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from constructicon.core.address import GitSha
 from constructicon.core.effect import CheckResult
 from constructicon.substrate.gates import environment
-from constructicon.substrate.gates.runner import CheckSpec, GateRunner
+from constructicon.substrate.gates.runner import CheckSpec, GateRunner, _Said
 from constructicon.substrate.git.authority import GitAuthority
 from tests.gitworld import push_to_main, seed_authority
 
@@ -311,6 +311,15 @@ def test_an_import_hook_for_a_folder_with_another_name_is_refused(world: World) 
     world.record("calcdemo", {"__editable___calcdemo_0_finder.py": hook}, editable=True)
     assert "maps the package calcdemo to" in world.refusal()
 
+    # The hook that setuptools makes, as pip leaves it.
+    shutil.rmtree(world.site / "calcdemo-0.dist-info")
+    world.record("calcdemo", {
+        "__editable___calcdemo_0_finder.py": hook.replace("src", f"src{os.sep}calcdemo".replace(
+            "\\", "\\\\")),
+        "__pycache__/__editable___calcdemo_0_finder.cpython-312.pyc": ""}, editable=True)
+    result = world.only({SOURCE: BROKEN}, world.python, "tests/check.py")
+    assert result.status == "failed", result.detail
+
 
 def test_a_command_may_not_keep_a_path_into_the_callers_environment(world: World) -> None:
     world.link()
@@ -481,6 +490,65 @@ def test_a_check_that_changes_the_merge_fails_and_names_what_changed(world: Worl
                                 "'new0', 'pyproject.toml', 'src/calcdemo/__init__.py'")
     _, integrity = world.checks({"tests/check.py": damage.format(9)})
     assert integrity.detail.endswith(": 'new0', 'new1', 'new2', 'new3', 'new4', ...")
+
+
+@pytest.mark.parametrize(("runs", "says", "note"), [
+    ("merge new passed", "merge new", None),
+    ("merge new timeout", "merge new", None),
+    ("merge new failed, base new passed", "merge new", "base passes in such an environment"),
+    ("merge new failed, base new failed, base own passed, merge own passed", "merge own",
+     "base passes with your own packages, and not in a new environment: why: base new"),
+    ("merge new failed, base new failed, base own passed, merge own failed", "merge own",
+     "base passes with your own packages"),
+    ("merge new failed, base new failed, base own failed", "merge new", "does not pass either"),
+    ("merge new failed, base new none passed, merge own passed", "merge own", "no new env"),
+    ("merge new failed, base new none failed", "merge new", "does not pass either"),
+    # Only a failure of the same kind says that the environment is to blame.
+    ("merge new failed, base new timeout", "merge new", "for another reason"),
+    ("merge new failed, base new infrastructure_error", "merge new", "for another reason"),
+    ("merge new install, base new failed", "merge new", "for another reason"),
+    ("merge new install, base new install, base own passed, merge own passed", "merge own",
+     "base passes with your own packages"),
+    ("merge new more passed, merge yaml passed", "merge new", "passes with --extra yaml too."),
+    ("merge new more passed, merge yaml failed", "merge yaml", "not pass with --extra yaml"),
+    ("merge new more passed, merge yaml timeout", "merge yaml", "not pass with --extra yaml"),
+    ("merge new more passed, merge yaml install, base yaml passed", "merge yaml", "not pass with"),
+    ("merge new more passed, merge yaml install, base yaml timeout", "merge yaml", "not pass wi"),
+    ("merge new more passed, merge yaml install, base yaml install", "merge new", "not for base"),
+    ("merge new more failed, base new passed", "merge new", "base passes in such an environment"),
+])
+def test_a_comparison_tells_if_the_environment_is_to_blame(
+    monkeypatch: pytest.MonkeyPatch, runs: str, says: str, note: str | None,
+) -> None:
+    monkeypatch.setattr(GateRunner, "_compute_check_set_hash", lambda _: "")
+    gates = GateRunner(journal=cast(Any, None), authority=cast(Any, None),
+                       target_ref="refs/heads/main", checks=(), checkout=True)
+    left = [run.split() for run in runs.split(", ")]
+
+    def once(commit: str, _subject: object, _tags: str, older: object, which: object) -> _Said:
+        assert older == ("base", "mine")  # Each looks for the same extras.
+        kind = {(): "new", None: "own"}.get(which, "yaml")  # type: ignore[call-overload]
+        who, asked, *more, status = left.pop(0)
+        assert (commit, kind) == (who, asked)
+        return _Said((CheckResult.model_validate({
+            "name": "install" if status == "install" else "check", "elapsed_s": 0,
+            "status": "failed" if status == "install" else status, "detail": f"why: {who} {asked}",
+        }),), asked != "own" and more != ["none"], (("--extra", "yaml"),) * (more == ["more"]))
+
+    monkeypatch.setattr(gates, "_once", once)
+    subject = cast(Any, SimpleNamespace(expected_base="base", candidate="mine"))
+    first, *notes = gates._check(cast(Any, "merge"), subject, "")
+    assert first.detail == f"why: {says}" and not left
+    assert [str(note) in each.detail for each in notes] == [True] * (note is not None)
+    if says == "merge own":  # The first line is for people, and the rest for the record.
+        assert notes[0].detail.partition("\n")[2].strip() == "why: merge new"
+
+    # To compare it with other commits, --why keeps the environment. A landing asks anew.
+    left.append([*says.split(), "failed"])
+    only, = gates._check(cast(Any, "merge"), subject, "", again=True)
+    assert only.detail == f"why: {says}"
+    left += [["merge", "new", "passed"]]
+    assert [each.ok for each in gates._check(cast(Any, "merge"), subject, "")] == [True]
 
 
 def test_the_import_rule_is_part_of_the_check_set(
