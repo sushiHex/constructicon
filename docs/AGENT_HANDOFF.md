@@ -16,6 +16,38 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Our agents land their branches with our own command (#662)
+
+- `AGENTS.md` has the lines from the README that a project gives to its agents, with a command
+  that fits this repository.
+- The suite takes about 53 minutes in one process, and a landing may take 60. The first landing
+  of our own ended after an hour without a decision. `python -m constructicon._verify
+  --at-once N` runs shards as in CI, N at a time. Their receipts must agree that together they
+  ran every test, also when each of them exits with 0.
+- Dozens of tests have a limit of 1 to 10 seconds. While other projects used the whole computer,
+  they failed in every landing, and passed alone. So a shard that fails beside others runs again
+  alone, and that answer counts. The last line names it, because this also hides a defect that
+  shows only when tests run at the same time. CI has no second try, and it still decides.
+- The first landing that passed all tests was refused, because the import linter leaves a folder
+  that our `.gitignore` did not name.
+- A shard that passes prints one line. One that fails prints its last 30 lines, because a
+  landing shows only the beginning and the end of a long output.
+- With the command from before `uv run`, a good branch of ours was refused: three tests start
+  Python with `-I -S` and look for the packages in the environment's own folder, which is almost
+  empty in the environment that the gate makes. With `uv run` they pass.
+
+## Trusted Git uses one pack thread (#680)
+
+- Git starts a pack thread for each processor, and each reserves address space. Our trusted Git
+  may use 512 MiB. On a computer with 32 processors it could not start them, and seven tests
+  failed in a clean checkout. The limit stays, and `pack.threads=1` is one more pinned setting.
+- The defect showed when we landed a branch of our own. A test that fails on every computer
+  went on a branch, and `constructicon-land` refused it. A graph gave that refusal to one model,
+  Sonnet 5.6, which found the cause and committed the repair. The same command then landed it.
+- The graph refuses a repair that touches `tests` or `pyproject.toml`, before anything runs. A
+  control that deleted the failing test was refused there. The graph cannot see source code
+  that is written to cheat a test, so a person still reads the repair.
+
 ## The check of a landing runs in a real checkout (#670)
 
 - The owner decided it for `constructicon-land` alone. Every other gate keeps the read-only

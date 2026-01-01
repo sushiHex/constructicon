@@ -83,9 +83,10 @@ def test_only_an_explicit_shard_narrows_the_suite_and_the_summary_says_so(
     assert capsys.readouterr().out.splitlines()[-1] == (
         "verify OK: lint, types, layer contract, tests --shard 2/4")
     calls.clear()
-    for arguments in ("-k one", "--shard", "--shard 2/4 -x"):
+    for arguments in ("-k one", "--shard", "--shard 2/4 -x", "--at-once 0"):
         monkeypatch.setattr(sys, "argv", ["verify", *arguments.split()])
         with pytest.raises(SystemExit) as refused:
             _verify.main()
-        assert refused.value.code == f"verify refuses {arguments}: it takes only --shard K/N"
+        assert refused.value.code == (
+            f"verify refuses {arguments}: it takes only --shard K/N or --at-once N")
     assert calls == []
