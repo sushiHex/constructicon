@@ -53,8 +53,10 @@ _LOCATED_FAULTS: dict[str, tuple[AdmissionCode, str]] = {
     ),
     "unknown_connection_node": (
         AdmissionCode.GRAPH_CONTRACT_INVALID,
-        "name a declared node for each connection endpoint; repair the retained definition "
-        "or pin a compatible version when definition_path is present",
+        "name a declared node for each connection endpoint, without a port; an input or output "
+        "of the graph is no endpoint and binds by its name and type, or a map takes "
+        "'$input.port' as a source; repair the retained definition or pin a compatible version "
+        "when definition_path is present",
     ),
     "graph_cycle": (
         AdmissionCode.GRAPH_CYCLE,

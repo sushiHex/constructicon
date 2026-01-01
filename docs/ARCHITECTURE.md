@@ -459,11 +459,11 @@ not a guard.
 
 When the command after the `--` starts with `uv run`, the gate makes no environment from
 the developer's. uv makes the merge's own in the checkout, as in a new clone, so also a
-second project of the merge gets its own. No variable then names an environment of the
-developer or another project, or keeps uv from comparing `uv.lock` with the project, and
-`PATH` has no folder of an environment (`for_uv` in `gates/environment.py`). Settings
-such as an index still count, and the options for uv stay as they were typed, but a path
-into a working copy is refused as in any command.
+second project of the merge gets its own. Of the developer's variables for uv only those
+stay that say how it reaches packages and Pythons, such as an index, and `PATH` has no
+folder of an environment (`for_uv` in `gates/environment.py`). uv's configuration file
+counts, and its options stay as they were typed, but a path into a working copy is refused
+as in any command.
 Any other command of uv is refused, because it works in the developer's environment.
 What uv makes in every clone may stay without a rule of the merge. It is known by its
 name (`_BY_UV` in `git/checkout.py`): the environment, a `.uv-cache` in the project, a

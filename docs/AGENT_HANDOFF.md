@@ -16,6 +16,31 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Our own branches went through the command, and what refused them (#662)
+
+| Branch, with the whole suite | Answer | Seconds |
+| --- | --- | --- |
+| Graph hint, suite in one process | nothing decided, the hour was over | 3,611 |
+| Graph hint, in parts | refused wrongly, by the packages of the developer's environment | 1,452 |
+| Graph hint, in parts | refused: Git could not start its threads (#680) | 1,429 |
+| Lines for our agents | every test passed, refused for a folder that `.gitignore` did not name | 3,217 |
+| Lines for our agents, with the thread repair | landed | 1,493 |
+| Merge attributes | landed | 931 |
+| `uv run` | refused: a test found no Python in its own home folder | 1,675 |
+| `uv run` | refused: another test, for the same reason | 2,030 |
+| `uv run` | landed | 1,588 |
+| `--why` | landed | 2,008 |
+
+- The branch of this entry has the graph hint, the comparison and the repairs of the review. It
+  lands last, so its own result is not here. We or the computer stopped four other tries, and they
+  count for nothing.
+- No refusal was for two branches that break each other. The command is made for that case, and it
+  did not occur here. Only the `uv run` branch was refused for a mistake of its own. The threads and
+  the folder were gaps that `main` already had.
+- CI found a mistake of the `uv run` branch before the command did, and the review of the batch
+  found four that no test and no landing saw.
+- A folder that is not in `.gitignore` is reported only after the whole suite has run.
+
 ## A landing merges with the attributes of the project (#662)
 
 - Git merges two entries at the same place of one file by itself when `.gitattributes` says
@@ -56,6 +81,7 @@ contains the original freeze cited in the revision-unit decision.
 - The graph refuses a repair that touches `tests` or `pyproject.toml`, before anything runs. A
   control that deleted the failing test was refused there. The graph cannot see source code
   that is written to cheat a test, so a person still reads the repair.
+
 ## A refused branch can ask which change it fails with (#662)
 
 - `constructicon-land BRANCH --why -- COMMAND` runs the command on merges of the branch with a
@@ -70,14 +96,25 @@ contains the original freeze cited in the revision-unit decision.
 - "Alone" is an old state. If the command needs a file that came later, the branch fails alone for
   that reason, and only the output shows it.
 
+## A plain worktree gives the same verdict (#662)
+
+- `tests/e2e/traps/README.md` compares `constructicon-land` with the cheap ways, on the 20 rows of
+  the scoreboard. A new worktree with a new environment has no wrong answer there. With `uv run`
+  a worktree lands 2 broken merges and refuses 1 good one, and the command lands 1 and refuses 1.
+- So the command is not sold as a better test. It adds the order of several branches, and the
+  exact commit that passed. New work on the verdict should first show a case that a new clone
+  gets right and the command gets wrong.
+- Only Linux was measured with all 20 rows. No test repeats the comparison.
+
 ## With `uv run`, a landing is tested with the packages of the merge (#670, #662)
 
 - Every mistake that was left came from the packages and programs of the developer. When the
   command after the `--` starts with `uv run`, uv now makes the environment of the merge in the
-  checkout. The gate only takes away what would lead uv elsewhere: the variables that name an
-  environment, a project or a Python, and the folders of an environment on `PATH`. It takes
-  `UV_FROZEN` away too: with it, uv does not look whether `uv.lock` fits, and a merge that forgot
-  a package landed.
+  checkout. The gate takes away what would lead uv elsewhere: the folders of an environment on
+  `PATH`, and every variable of uv that does not say how it reaches packages and Pythons.
+  `_FOR_UV` in `gates/environment.py` names those that stay. A list of those that go was wrong
+  twice: with `UV_FROZEN` a merge that forgot a package landed, and `UV_ENV_FILE` could give the
+  command another `PYTHONPATH`.
 - One model wrote it, a rival model examined it, and cases that neither had seen chose it. Nothing
   changes for other commands or for other gates, and `git/authority.py` is not changed.
 - The scoreboard has six new rows, each with `uv run`, and none has a wrong answer. One is an
@@ -94,6 +131,17 @@ contains the original freeze cited in the revision-unit decision.
 - Not solved: with `uv run` nothing says which changed files ran. A generated file that only the
   project knows, such as a `_version.py` or a `.so`, needs its line in `.gitignore`. A program from
   `uv tool install` still counts, because its folder on `PATH` is not that of an environment.
+
+## A graph's author learns how its inputs and outputs bind (#662)
+
+- An agent that wrote its first graph named an input of the graph as an endpoint of a
+  connection. It got the fault `unknown_connection_node`, whose repair did not say what an
+  endpoint is. Now it does: a declared node without a port, and an input or output of the graph
+  binds by its name and type, or a map takes `$input.port` as a source.
+- Two agents, one on Haiku and one on Sonnet, built the same crew of seven nodes from the parts
+  that the system describes. Both graphs were right after four and two validations.
+- `system_describe` lists only components with a stable version. A part that was only registered
+  is not there, and nothing says so.
 
 ## The check of a landing runs in a real checkout (#670)
 

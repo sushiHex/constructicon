@@ -87,6 +87,8 @@ For one branch, do that. This command helps when several branches are ready at o
   Here the second one waits, and is tested on top of the first.
 - The tests run in a new checkout of the merge, also when your project is installed in
   editable mode. In your own folder, a file that you never committed can make them pass.
+- The verdict itself is no better than that of the same tests in a new Git worktree with a new
+  environment. [We compared them](tests/e2e/traps/README.md#the-same-merges-without-constructicon-land).
 - A merge queue on your Git host does this for pull requests. For a team on several
   computers it is the better choice. This command needs no pull request and no server.
 
@@ -106,9 +108,10 @@ So is one whose `uv.lock` does not fit: run `uv lock` in the branch and commit t
 writes nothing while `UV_FROZEN` is set. We tried 14 broken merges both ways: without `uv run` 5
 of them landed on Linux and 6 on Windows, and with it 1 on each.
 
-Your settings for uv still count, such as a cache or an index. When a setting makes uv change
+Of your variables for uv, only those count that say how it finds packages and Pythons, such as
+an index or a cache. Its own configuration file counts too. When one of them makes uv change
 `uv.lock`, as another index does, a good merge is refused. A program in another folder of your
-`PATH` still counts too, such as one from `uv tool install`.
+`PATH` still counts, such as one from `uv tool install`.
 
 Without `uv run`, the tests run with the packages of your active Python environment. When none is
 active, that is the `.venv` in your project's folder, or else the `python` on your `PATH`, which
@@ -172,6 +175,10 @@ them, and all 5 tests pass.
 An agent in another project of ours followed this README for
 [two repairs of its own](https://github.com/sushiHex/hardline-mcp/pull/152). Both landed,
 each tested with the whole suite of about 1,500 tests, the second on top of the first.
+
+The agents of this repository land their branches with it too, each with the whole suite of about
+14,000 tests. No two of these branches broke each other. The command refused one for a mistake of
+its own, a test that needed the Python of one computer, and others for gaps that `main` already had.
 
 ## What it does and does not do
 

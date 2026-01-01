@@ -1310,10 +1310,12 @@ def test_uv_takes_nothing_from_the_developer_or_another_project(shop: Shop) -> N
     (programs / ("only-there.exe" if os.name == "nt" else "only-there")).touch(0o755)
     other.mkdir()
     (other / "pyproject.toml").write_text(UV_PROJECT)
+    (other / "env").write_text(f"ONLY_THERE=1\nPYTHONPATH='{packages.as_posix()}'\n")
     ways = {
+        "UV_ENV_FILE": str(other / "env"), "UV_OF_NEXT_YEAR": "1",
         **dict.fromkeys(("CONDA_PREFIX", "UV_PYTHON", "UV_PROJECT_ENVIRONMENT"), str(theirs)),
         **dict.fromkeys(("UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"), str(other)),
-        **dict.fromkeys(("UV_NO_PROJECT", "UV_NO_SYNC", "UV_FROZEN"), "1")}
+        **dict.fromkeys(("UV_NO_PROJECT", "UV_NO_SYNC", "UV_FROZEN", "UV_NO_DEV"), "1")}
     shop.env.update(
         ways, VIRTUAL_ENV=str(theirs), UV_HTTP_TIMEOUT="77",
         PATH=os.pathsep.join((str(programs), shop.env["PATH"])),
@@ -1324,7 +1326,7 @@ def test_uv_takes_nothing_from_the_developer_or_another_project(shop: Shop) -> N
         "assert os.path.samefile(os.environ['VIRTUAL_ENV'], '.venv')",
         "assert not importlib.util.find_spec('only_there') and not shutil.which('only-there')",
         f"left = os.environ.keys() & {{'PYTHONPATH', *{list(ways)}}}",
-        "assert not left, left",
+        "assert not left and 'ONLY_THERE' not in os.environ, left",
         "assert os.environ['UV_HTTP_TIMEOUT'] == '77'")))
     assert done.returncode == 0, done.stdout + done.stderr
     assert "changed Python file" not in done.stdout, done.stdout  # Nobody has seen what ran.
@@ -1337,7 +1339,10 @@ def test_uv_keeps_its_settings_without_the_folders_of_an_environment(tmp_path: P
     def left(**given: str) -> dict[str, str]:
         return for_uv(("uv", "run"), given, tmp_path / "merge", shares_history=lambda _: False)
 
-    settings = {"UV_INDEX": "https://index.invalid", "HTTPS_PROXY": "proxy.invalid"}
+    settings = dict.fromkeys((
+        "HTTPS_PROXY", "UV_CACHE_DIR", "UV_CONFIG_FILE", "UV_EXCLUDE_NEWER", "UV_FIND_LINKS",
+        "UV_INDEX", "UV_INDEX_SHOP_PASSWORD", "UV_KEYRING_PROVIDER", "UV_NO_MANAGED_PYTHON",
+        "UV_OFFLINE", "UV_PYTHON_DOWNLOADS", "UV_PYTHON_INSTALL_MIRROR", "UV_SYSTEM_CERTS"), "x")
     places = str(conda), str(conda / "Library/bin"), str(tmp_path / "kept"), str(conda / "bin")
     assert left(PATH=os.pathsep.join(places), UV_PYTHON=str(conda / "bin/python"), **settings) == {
         "PATH": str(tmp_path / "kept"), **settings}
@@ -1373,9 +1378,10 @@ def test_only_what_uv_makes_needs_no_line_in_gitignore(shop: Shop) -> None:
     make = ("import os, pathlib\nfor file in map(pathlib.Path, {!r}.split()):\n"
             "    file.parent.mkdir(parents=True, exist_ok=True)\n    file.write_text('*')\n"
             "assert {{'.venv', '.uv-cache', 'uv.lock'}} <= {{*os.listdir()}}")
-    made = shop.land("cents", *run, make.format("hid/.gitignore hid/extra.py build/made.txt"))
+    made = shop.land("cents", *run, make.format(
+        "hid/.gitignore hid/extra.py build/library/made.txt"))
     assert made.returncode == 1, made.stdout + made.stderr
-    new = "'build/made.txt', 'hid/.gitignore', 'hid/extra.py'"
+    new = "'build/library/made.txt', 'hid/.gitignore', 'hid/extra.py'"
     assert f"the tree it tested: {new}\n" in made.stdout, made.stdout
     done = shop.land("cents", *run, make.format(
         "build/lib/shop.py src/shop.egg-info/PKG-INFO .pdm-build/.gitignore __pycache__/price.pyc"))

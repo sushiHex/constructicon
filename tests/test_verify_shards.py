@@ -127,7 +127,7 @@ def test_plain_verify_never_reports_a_shard_from_pytest_addopts_as_the_suite(
      "verify OK: lint, types, layer contract, tests\n"),
     ("tests/test_b.py", "from pathlib import Path\nfirst = Path(__file__ + '.ran')\n"
      "def test_case():\n    if not first.exists():\n        first.touch()\n        assert 0\n",
-     "verify OK: lint, types, layer contract, tests (shard 3/4 only in a second run, alone)"),
+     "verify OK, but shard 3/4 only alone: lint, types, layer contract, tests"),
     ("tests/test_c.py", "def test_case(): assert 6 == 600\n", "assert 6 == 600"),
     ("tests/conftest.py", "import os\ndef pytest_runtest_logfinish():\n    os._exit(0)\n",
      "The shards do not prove that they ran the whole suite."),
