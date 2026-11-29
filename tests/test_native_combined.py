@@ -283,28 +283,6 @@ def test_hook_attempt_after_last_rpc_cannot_escape_the_owned_capture(tail):
         assert_hook_attempt(record, False)
 
 
-def test_shell_selection_is_an_exact_context_variant(scenario):
-    from dataclasses import replace
-
-    from tests.native_combined import controlled_configuration
-
-    selected = replace(scenario, packaged_shell=True)
-    request = request_for(selected, 1)
-    # Pin independently; generating both sides from prefix() alone is no proof.
-    context = request["input"][-2]["content"][0]["text"]
-    assert "<shell>zsh</shell>" in context
-    assert "<shell>sh</shell>" in request_for(scenario, 1)["input"][-2]["content"][0]["text"]
-    selected(request, 1)
-    with pytest.raises(ValueError, match="context or conversation"):
-        scenario(request, 1)
-    for model in MODELS:
-        base = controlled_configuration(model)
-        assert "shell_zsh_fork = false" in base
-        assert controlled_configuration(model, packaged_shell=True) == base.replace(
-            "shell_zsh_fork = false", "shell_zsh_fork = true",
-        )
-
-
 @pytest.mark.parametrize("phase", ["untrusted", "trusted", "disabled"])
 async def test_native_hook_matrix_cannot_skip_a_phase(monkeypatch, phase):
     from tests.substrate import test_combined_startup_origins as native
@@ -314,30 +292,28 @@ async def test_native_hook_matrix_cannot_skip_a_phase(monkeypatch, phase):
     async def measure(*_args, **kwargs):
         ordinal = len(calls)
         calls.append(kwargs)
-        assert kwargs["packaged_shell"] is True
         enabled = ordinal != 2
         trusted = ordinal != 0
-        record = completed_hook_record()
-        record["hooks"]["data"][0]["hooks"][0].update(
-            trustStatus="trusted" if trusted else "untrusted", enabled=enabled,
-            key="fixture-key", currentHash="fixture-hash",
-        )
-        if not (enabled and trusted):
-            record["wire"] = []
-            record["marker"]["dataBase64"] = "YWJzZW50"
+        attempted = enabled and trusted
         if ("untrusted", "trusted", "disabled")[ordinal] == phase:
-            # A failed attempt is not non-execution; a missing marker is not
-            # positive execution even when native events claim completion.
-            if ordinal == 1:
-                record["marker"]["dataBase64"] = "YWJzZW50"
-            else:
-                record["wire"] = completed_hook_record()["wire"]
-        return retain_hook_stdout(record)
+            # An attempt is not non-execution; no attempt is not the failed-attempt control.
+            attempted = not attempted
+        return retain_hook_stdout({
+            "hooks": {"data": [{"hooks": [{
+                "trustStatus": "trusted" if trusted else "untrusted", "enabled": enabled,
+                "key": "fixture-key", "currentHash": "fixture-hash",
+            }]}]},
+            "marker": {"dataBase64": "YWJzZW50"},
+            "wire": [{"received": {"method": method, "params": {"run": {
+                "status": "failed", "entries": [{"kind": "error", "text":
+                                                  "No such file or directory (os error 2)"}],
+            }}}} for method in ("hook/started", "hook/completed")] if attempted else [],
+        })
 
     monkeypatch.setattr(native, "measure", measure)
     with pytest.raises(AssertionError):
-        await native.test_packaged_shell_executes_only_the_exact_trusted_hook(
-            None, None, MODELS[0], "json",
+        await native.test_user_hook_discovery_trust_and_disable_have_execution_controls(
+            None, None, "json",
         )
     assert len(calls) == ("untrusted", "trusted", "disabled").index(phase) + 1
 

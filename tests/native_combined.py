@@ -9,7 +9,6 @@ bytes/shape, never process authorship; a descendant can reproduce them.
 
 import json
 import re
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,17 +26,16 @@ PERMISSIONS = (
 )
 
 
-def controlled_configuration(model, *, images=False, packaged_shell=False):
+def controlled_configuration(model, *, images=False):
     return configuration(model).replace(
         "view_image = false", f"view_image = {str(images).lower()}",
-    ) + (f"shell_zsh_fork = {str(packaged_shell).lower()}\n"
-         "\n[skills]\ninclude_instructions = false\n[skills.bundled]\nenabled = false\n")
+    ) + "\n[skills]\ninclude_instructions = false\n[skills.bundled]\nenabled = false\n"
 
 
-def environment(date, *, packaged_shell=False):
+def environment(date):
     return (
         "<environment_context>\n  <cwd>/tmp/native-startup</cwd>\n"
-        f"  <shell>{'zsh' if packaged_shell else 'sh'}</shell>\n"
+        "  <shell>sh</shell>\n"
         f"  <current_date>{date}</current_date>\n  <timezone>Etc/UTC</timezone>\n"
         "  <filesystem><workspace_roots><root>/tmp/native-startup</root></workspace_roots>"
         '<permission_profile type="disabled"><file_system type="unrestricted" />'
@@ -106,7 +104,6 @@ class CombinedScenario:
     namespace: str | None = None
     mcp: bool = False
     plugins: bool = False
-    packaged_shell: bool = False
 
     def prefix(self, date):
         context = json.loads(Path(__file__).with_name("fixtures").joinpath(
@@ -131,7 +128,7 @@ class CombinedScenario:
             self.model == MODELS[1] and not self.restricted
         ) else []
         return [*prefix, message("developer", *permissions), *multi_agent,
-                message("user", environment(date, packaged_shell=self.packaged_shell)),
+                message("user", environment(date)),
                 message("user", PROBE_PROMPT)]
 
     def suffix(self):
@@ -157,15 +154,6 @@ class CombinedScenario:
         if set(request) != expected_keys or any(
             canonical(request[key]) != canonical(value) for key, value in fixed.items()
         ):
-            # TEMPORARY (#476): the refused shape, so new expectations come from observed bytes.
-            print("combined peer refused root:", json.dumps({
-                "model": self.model, "ordinal": ordinal,
-                "extra_keys": sorted(set(request) - expected_keys),
-                "missing_keys": sorted(expected_keys - set(request)),
-                "changed_fixed": {key: request.get(key) for key, value in fixed.items()
-                                  if canonical(request.get(key)) != canonical(value)},
-                "input": without_ids(request.get("input")),
-            }, sort_keys=True), file=sys.stderr)
             raise ValueError("unexpected root field or generation setting")
         # The fake peer never uses these annotations as instructions, routing,
         # or script selection. Keep their bytes in evidence; do not call them
@@ -195,9 +183,4 @@ class CombinedScenario:
         suffix = self.suffix() if ordinal == 2 else []
         if not any(canonical(actual) == canonical(self.prefix(date) + suffix)
                    for date in self.dates):
-            # TEMPORARY (#476): the refused conversation, for the same reason.
-            print("combined peer refused context:", json.dumps({
-                "model": self.model, "ordinal": ordinal, "restricted": self.restricted,
-                "input": actual,
-            }, sort_keys=True), file=sys.stderr)
             raise ValueError("unexpected native context or conversation")

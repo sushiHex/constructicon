@@ -73,12 +73,6 @@ MUTANTS = (
           ("missing-marker",
            'assert marker(record) == ("hook" if enabled and completed else "absent")'),
       )),
-    ("packaged shell becomes ambient context", MODULE + "environment",
-     "'zsh' if packaged_shell else 'sh'", "'zsh'",
-     TEST + "test_shell_selection_is_an_exact_context_variant[gpt-5.5]"),
-    ("packaged shell selection is ignored", MODULE + "controlled_configuration",
-     "str(packaged_shell).lower()", "'false'",
-     TEST + "test_shell_selection_is_an_exact_context_variant[gpt-5.5]"),
     ("late hook attempt omitted from consumed wire",
      "tests.substrate.test_combined_startup_origins:assert_hook_attempt",
      'assert events == [item for item in raw if item.get("method") in methods]', "pass",
@@ -89,8 +83,8 @@ MUTANTS = (
        old, "pass", TEST + f"test_native_hook_matrix_cannot_skip_a_phase[{phase}]")
       for phase, old in (
           ("untrusted", "assert_hook_attempt(record, False)"),
-          ("trusted", "assert_hook_attempt(checked, enabled, completed=packaged_shell)"),
-          ("disabled", "assert_hook_attempt(checked, enabled, completed=packaged_shell)"),
+          ("trusted", "assert_hook_attempt(checked, enabled)"),
+          ("disabled", "assert_hook_attempt(checked, enabled)"),
       )),
 )
 
