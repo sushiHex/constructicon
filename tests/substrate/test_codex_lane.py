@@ -465,7 +465,7 @@ async def test_cancelled_refresh_publishes_no_measured_record(tmp_path):
     replaced=True, durable=False, changed=True,
 ), CredentialPublication(
     replaced=False, durable=True, changed=False, failure_stage=CredentialFailureStage.CLEANUP,
-)])
+)], ids=["missing", "nondurable", "cleanup-failed"])
 async def test_missing_or_nondurable_publication_never_qualifies_refresh(tmp_path, publication):
     def connected(lane):
         FakeRelay.instances[-1].destinations["accepted:auth.openai.com:443"] += 1
