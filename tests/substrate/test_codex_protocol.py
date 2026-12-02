@@ -1023,6 +1023,29 @@ def test_an_ordinary_notification_is_not_an_account_record(record_value):
     assert account_notice_faults(record_value, EXPECTED) == ()
 
 
+@pytest.mark.parametrize("reason", [None, "workspaceRoutingReady"])
+def test_the_pinned_account_update_reasons_pass_without_becoming_turn_evidence(reason):
+    notice = {"method": "account/updated", "params": {
+        "authMode": "chatgpt", "planType": "pro", "reason": reason,
+    }}
+    assert account_notice_faults(notice, EXPECTED) == ()
+    assert "account/updated" not in folded([record(notice), record(completed())]).raw
+
+
+@pytest.mark.parametrize("changes", [
+    {"reason": "unknown"}, {"reason": "other"}, {"reason": False},
+    {"reason": 0}, {"reason": []}, {"reason": {}},
+    {"reason": "workspaceRoutingReady", "extra": None},
+    {"reason": "workspaceRoutingReady", "authMode": None},
+    {"reason": "workspaceRoutingReady", "planType": "free"},
+])
+def test_new_account_update_reasons_never_widen_the_existing_gate(changes):
+    notice = {"method": "account/updated", "params": {
+        "authMode": "chatgpt", "planType": "pro", **changes,
+    }}
+    assert account_notice_faults(notice, EXPECTED)
+
+
 def test_the_account_fault_names_the_method_and_nothing_from_its_params():
     detail = ACCOUNT_NOTICE_FAULT.format(method="account/updated")
     assert "account/updated" in detail

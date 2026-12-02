@@ -873,6 +873,10 @@ UNAUTHORIZED = "workspace routing discovery unauthorized (401)"
 ACCOUNT_CHANGED = "account changed during workspace routing discovery"
 DISCOVERY_FAILED = "workspace routing discovery failed"
 """The vendor's messages (``workspace_routing.rs:66-71`` at rust-v0.160.1)."""
+REFRESH_REJECTED = (
+    "Your access token could not be refreshed. Please log out and sign in again."
+)
+"""0.172.0 exposes the cached permanent refresh failure through routing discovery."""
 
 
 def step(entry: dict) -> tuple[str, str | None, int]:
@@ -1021,7 +1025,7 @@ def judge(case, run, peer, errors, policy, credential, seeded, inode) -> None:
         # is answered with no account: both are refusals, and nothing else is.
         assert not denied and len(posts) == 1 and set(after) <= {OLD_CHECK}, steps
         assert (set(run["faults"]), errors) in (
-            (STOPPED | {NO_RESULT_FAULT}, [UNAUTHORIZED]), (STOPPED | {NO_ACCOUNT_FAULT}, []),
+            (STOPPED | {NO_RESULT_FAULT}, [REFRESH_REJECTED]), (STOPPED | {NO_ACCOUNT_FAULT}, []),
         ), (run["faults"], errors)
         assert credential.read_bytes() == seeded
     elif case in ("unauthorized", "bounded"):

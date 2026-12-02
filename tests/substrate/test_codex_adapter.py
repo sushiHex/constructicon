@@ -877,6 +877,26 @@ async def test_an_account_email_in_the_stream_never_reaches_the_outcome():
     assert EMAIL not in json.dumps(outcome.model_dump(mode="json"))
 
 
+@pytest.mark.parametrize("refused", [False, True])
+async def test_an_account_user_id_never_reaches_an_accepting_or_refused_outcome(refused):
+    sentinel = "synthetic-user-id-do-not-persist-476"
+    before = {**managed(), "userId": sentinel}
+    after = {**managed(**({"email": "other@example.invalid"} if refused else {})),
+             "userId": sentinel}
+    native = clean_native(accounts=[{"result": before}, {"result": after}])
+    conversation = await converse(native)
+    assert sentinel in b"".join(native.emitted).decode()
+    assert conversation.gate_completed and bool(conversation.faults) is refused
+    outcome = unavailable_outcome(
+        conversation.faults, conversation.observation, FINISHED, requested_model="gpt-5.6-sol",
+    ) if refused else decode_turn(
+        conversation.observation, FINISHED, requested_model="gpt-5.6-sol",
+    )
+    assert outcome.status == ("failure" if refused else "success")
+    assert sentinel not in conversation.observation.raw
+    assert sentinel not in json.dumps(outcome.model_dump(mode="json"))
+
+
 async def test_an_account_notification_mid_turn_discards_the_turn():
     """The only in-band signal for the window the two readings cannot cover."""
     native = clean_native(records=[ACCOUNT_NOTICE, completed(answer="done")])
@@ -1460,6 +1480,19 @@ async def test_an_exact_account_update_passes_before_during_and_after_the_turn()
         records=[exact_update(), completed()], trailing=[exact_update()],
     )
     conversation = await converse(native, expected=QUALIFYING)
+    assert conversation.faults == () and conversation.gate_completed
+    assert "account/updated" not in conversation.observation.raw
+
+
+@pytest.mark.parametrize("reason", [None, "workspaceRoutingReady"])
+async def test_pinned_account_update_reasons_pass_at_every_conversation_boundary(reason):
+    notice = exact_update()
+    notice["params"]["reason"] = reason
+    native = clean_native(
+        early=[notice], before_turn_reply=[notice],
+        records=[notice, completed()], trailing=[notice],
+    )
+    conversation = await converse(native)
     assert conversation.faults == () and conversation.gate_completed
     assert "account/updated" not in conversation.observation.raw
 
