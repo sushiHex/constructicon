@@ -28,16 +28,17 @@ def platform_facts(monkeypatch):
         lambda cls, vendor: cls(os.open(os.devnull, os.O_RDONLY), None)))
 
 
-CONFIGURATION_FD, CREDENTIAL_FD, ENVIRONMENTS_FD = 741, 742, 743
+CONFIGURATION_FD, CREDENTIAL_FD, ENVIRONMENTS_FD, STAGE_FD, STORE_FD = range(741, 746)
 LAYOUT = linux.NativeLayout(environments_fd=ENVIRONMENTS_FD, catalog_fd=None)
 
 
-def mount(check, lock_fd=731, *, configuration_fd=CONFIGURATION_FD, credential_fd=CREDENTIAL_FD):
+def mount(check, lock_fd=731, *, configuration_fd=CONFIGURATION_FD, credential_fd=CREDENTIAL_FD,
+          stage_fd=STAGE_FD):
     factory = getattr(linux, "NativeStoreMount", None)
     assert factory is not None, "the launcher has no native-store boundary"
     return factory(
         lock_fd=lock_fd, configuration_fd=configuration_fd, credential_fd=credential_fd,
-        before_spawn=check,
+        before_spawn=check, stage_fd=stage_fd, store_fd=STORE_FD,
     )
 
 
@@ -58,8 +59,7 @@ def launcher(tmp_path):
 def test_the_native_layout_binds_its_descriptors_into_a_disposable_codex_home(
     tmp_path, monkeypatch,
 ):
-    """M8-N4-state-review.md, section 1: two host objects, both by descriptor,
-    beside the launcher's own sealed environment file (M8-N5-native-tool-inventory.md)."""
+    """Only the disposable stage and sealed inputs cross into the native home."""
 
     monkeypatch.setattr(linux, "sys", SimpleNamespace(platform="linux"))
     argv = launcher(tmp_path).argv(
@@ -67,18 +67,18 @@ def test_the_native_layout_binds_its_descriptors_into_a_disposable_codex_home(
         layout=LAYOUT,
     )
     assert "/tmp/home/.codex" in argv, "the native layout is missing"
-    start = argv.index("/tmp/home/.codex") - 1
-    assert argv[start:start + 17] == [
-        "--dir", "/tmp/home/.codex",
+    start = argv.index("--bind-fd")
+    assert argv[start:start + 15] == [
+        "--bind-fd", str(STAGE_FD), "/tmp/home/.codex",
         "--ro-bind-data", str(CONFIGURATION_FD), "/tmp/home/.codex/config.toml",
         "--ro-bind-data", str(ENVIRONMENTS_FD), "/tmp/home/.codex/environments.toml",
-        "--bind-fd", str(CREDENTIAL_FD), "/tmp/home/.codex/auth.json",
         "--setenv", "CODEX_HOME", "/tmp/home/.codex",
         # The zone's one trust store, admitted with the runtime image (#77, S3).
         "--setenv", "CODEX_CA_CERTIFICATE", "/etc/ssl/certs/ca-certificates.crt",
     ]
     # No path-based store mount remains, and the home itself stays disposable.
     assert "--bind" not in argv and "/vendor-store" not in argv
+    assert {str(CREDENTIAL_FD), str(STORE_FD)}.isdisjoint(argv)
     assert argv.count("--bind-fd") == 1 and argv.count("--ro-bind-data") == 2
     assert argv[argv.index("HOME") + 1] == "/tmp/home"
     assert argv.index("--tmpfs") < start, "the codex home must sit inside the fresh tmpfs"
@@ -118,7 +118,7 @@ def test_the_native_layout_requires_three_distinct_descriptors(fds):
 
 
 def test_distinct_descriptors_are_the_accepting_twin():
-    assert mount(positive).mount_fds == (CONFIGURATION_FD, CREDENTIAL_FD)
+    assert mount(positive).mount_fds == (CONFIGURATION_FD, STAGE_FD)
 
 
 @pytest.mark.parametrize("result", ["positive", "missing", "refused"])
@@ -147,6 +147,9 @@ async def test_only_a_positive_post_probe_check_reaches_spawn(tmp_path, monkeypa
         pytest.fail("the spawn observation never creates a channel")
 
     monkeypatch.setattr(linux.LinuxLauncher, "probe", probe)
+    monkeypatch.setattr(linux, "CredentialStage", lambda fd: SimpleNamespace(
+        fd=STAGE_FD, guard_fd=7441, close=lambda **kwargs: None,
+    ))
     monkeypatch.setattr(linux.asyncio, "create_subprocess_exec", spawn)
     with (tmp_path / "guard").open("wb") as guard:
         caught = None
@@ -161,7 +164,7 @@ async def test_only_a_positive_post_probe_check_reaches_spawn(tmp_path, monkeypa
         assert caught
         assert os.fstat(guard.fileno())
     assert events == ["probe", "probe-complete", "binding-check"] + (
-        ["spawn"] if result == "positive" else []
+        ["binding-check", "spawn"] if result == "positive" else []
     )
 
 
@@ -212,7 +215,7 @@ async def test_a_mount_descriptor_that_is_also_a_guard_never_reaches_the_check(
     monkeypatch.setattr(linux.asyncio, "create_subprocess_exec", spawn)
     caught = None
     with (tmp_path / "guard").open("wb") as guard:
-        store = mount(verify, guard.fileno(), credential_fd=guard.fileno() + 1)
+        store = mount(verify, guard.fileno(), stage_fd=guard.fileno() + 1)
         try:
             await launcher(tmp_path)._run(
                 ("/usr/bin/python3",), workspace=None, posture=Posture.READ,
@@ -245,13 +248,14 @@ async def test_the_supervisor_alone_is_told_which_descriptors_bwrap_receives(
             layout=LAYOUT if native else None,
         )
     ((args, kwargs),) = spawned
-    marker = f"--mount-fds={CONFIGURATION_FD},{CREDENTIAL_FD},{ENVIRONMENTS_FD}"
+    marker = f"--mount-fds={CONFIGURATION_FD},{STAGE_FD},{ENVIRONMENTS_FD}"
     if native:
         # The flag follows the report descriptor and precedes bwrap's own argv.
         report = next(index for index, item in enumerate(args) if item.startswith("--report-fd="))
         assert args[report + 1] == marker
         assert args[report + 2].endswith("bwrap")
-        assert {CONFIGURATION_FD, CREDENTIAL_FD, ENVIRONMENTS_FD} <= set(kwargs["pass_fds"])
+        assert {CONFIGURATION_FD, STAGE_FD, ENVIRONMENTS_FD} <= set(kwargs["pass_fds"])
+        assert {CREDENTIAL_FD, STORE_FD}.isdisjoint(kwargs["pass_fds"])
     else:
         assert not any(str(item).startswith("--mount-fds=") for item in args)
         assert CONFIGURATION_FD not in kwargs["pass_fds"]
@@ -261,3 +265,44 @@ def test_sealed_native_data_refuses_off_linux(monkeypatch):
     monkeypatch.setattr(linux, "sys", SimpleNamespace(platform="win32"))
     with pytest.raises(ContractViolation, match="requires Linux"):
         linux.sealed_data_fd(b"model = 'x'\n")
+
+
+@pytest.mark.parametrize("completion", ["normal", "protocol", "cancelled", "teardown-error"])
+async def test_stage_publication_follows_process_teardown(tmp_path, monkeypatch, completion):
+    events = []
+    store = mount(positive)
+    result = linux.ProcessResult(0, b"", b"", 0)
+
+    async def probe(self, **kwargs):
+        pass
+
+    async def run(self, *args, **kwargs):
+        events.append("run")
+        if completion == "teardown-error":
+            raise OSError("reap failed")
+        if completion == "protocol":
+            raise linux.ProcessExchangeError(result)
+        if completion == "cancelled":
+            raise asyncio.CancelledError
+        return result
+
+    monkeypatch.setattr(linux.LinuxLauncher, "probe", probe)
+    monkeypatch.setattr(linux.LinuxLauncher, "_run", run)
+    monkeypatch.setattr(linux, "CredentialStage", lambda fd: SimpleNamespace(
+        fd=STAGE_FD, guard_fd=7441, close=lambda *, remove: events.append(("remove", remove)),
+    ))
+    monkeypatch.setattr(linux, "_publish_stage", lambda stage, mount: events.append("publish"))
+    launch = launcher(tmp_path)._launch(
+        ("fixture",), workspace=None, posture=Posture.READ, guard_fds=(store.lock_fd,),
+        stdin=b"", input_limit=1, conversation=None, timeout_s=5, native_store=store,
+    )
+    if completion == "normal":
+        assert (await launch).returncode == 0
+    else:
+        error = {"teardown-error": OSError, "protocol": linux.ProcessExchangeError,
+                 "cancelled": asyncio.CancelledError}[completion]
+        with pytest.raises(error):
+            await launch
+    assert events == (["run", ("remove", False)] if completion == "teardown-error"
+                      else ["run", "publish", ("remove", True)])
+    assert store.stage_fd is None and not store.in_use
