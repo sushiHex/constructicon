@@ -4,13 +4,76 @@ from __future__ import annotations
 
 import os
 import secrets
-import shutil
+import stat
 import sys
 from contextlib import suppress
 from pathlib import Path
 
 from constructicon.core.errors import ContractViolation
 from constructicon.substrate.executors.credential_stage import MAX_CREDENTIAL_BYTES
+
+
+def _writable_directory(parent_fd: int, name: str) -> int:
+    """Repair only a pinned directory, never a symlink's target."""
+
+    if sys.platform != "linux":
+        raise ContractViolation("Codex stage disposal requires Linux")
+    pinned = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    try:
+        if os.fstat(pinned).st_uid != os.getuid():
+            raise ContractViolation("the Codex stage directory has a different owner")
+        locator = f"/proc/self/fd/{pinned}"
+        os.chmod(locator, 0o700)
+        return os.open(locator, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    finally:
+        os.close(pinned)
+
+
+def _remove_directory(parent_fd: int, name: str, directory_fd: int | None = None) -> None:
+    """Remove a quiescent owned tree with constant fd depth and no link traversal."""
+
+    if sys.platform != "linux":
+        raise ContractViolation("Codex stage disposal requires Linux")
+    current = (os.dup(directory_fd) if directory_fd is not None
+               else _writable_directory(parent_fd, name))
+    original = os.fstat(current)
+    stack: list[tuple[str, tuple[int, int], list[str]]] = []
+    try:
+        os.fchmod(current, 0o700)
+        pending = os.listdir(current)
+        while True:
+            if pending:
+                entry = pending.pop()
+                info = os.stat(entry, dir_fd=current, follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    child = _writable_directory(current, entry)
+                    parent = os.fstat(current)
+                    stack.append((entry, (parent.st_dev, parent.st_ino), pending))
+                    os.close(current)
+                    current = child
+                    pending = os.listdir(current)
+                else:
+                    os.unlink(entry, dir_fd=current)
+            elif stack:
+                entry, expected_parent, pending = stack.pop()
+                parent_fd_opened = os.open(
+                    "..", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current,
+                )
+                parent = os.fstat(parent_fd_opened)
+                if (parent.st_dev, parent.st_ino) != expected_parent:
+                    os.close(parent_fd_opened)
+                    raise ContractViolation("the Codex stage moved during disposal")
+                os.close(current)
+                current = parent_fd_opened
+                os.rmdir(entry, dir_fd=current)
+            else:
+                break
+        selected = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if (selected.st_dev, selected.st_ino) != (original.st_dev, original.st_ino):
+            raise ContractViolation("the Codex stage moved during disposal")
+        os.rmdir(name, dir_fd=parent_fd)
+    finally:
+        os.close(current)
 
 
 class CredentialStage:
@@ -23,6 +86,7 @@ class CredentialStage:
     fd: int
     guard_fd: int
     root_fd: int
+    container_fd: int
     name: str
 
     def __init__(self, credential_fd: int) -> None:
@@ -37,7 +101,7 @@ class CredentialStage:
             raise ContractViolation("the Codex stage requires /dev/shm on tmpfs")
         root.mkdir(mode=0o700, exist_ok=True)
         self.root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        self.fd = self.guard_fd = -1
+        self.fd = self.guard_fd = self.container_fd = -1
         self.name = ""
         try:
             fcntl.flock(self.root_fd, fcntl.LOCK_EX)
@@ -54,17 +118,22 @@ class CredentialStage:
                         fcntl.flock(stale, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         continue
-                    shutil.rmtree(name, dir_fd=self.root_fd)
+                    _remove_directory(self.root_fd, name, stale)
                 finally:
                     os.close(stale)
             candidate = "stage-" + secrets.token_hex(16)
             os.mkdir(candidate, mode=0o700, dir_fd=self.root_fd)
             self.name = candidate
-            self.fd = os.open(self.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                              dir_fd=self.root_fd)
+            self.container_fd = os.open(
+                self.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.root_fd,
+            )
+            os.fchmod(self.container_fd, 0o700)
+            fcntl.flock(self.container_fd, fcntl.LOCK_EX)
+            self.guard_fd = os.dup(self.container_fd)
+            os.mkdir("home", mode=0o700, dir_fd=self.container_fd)
+            self.fd = os.open("home", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                              dir_fd=self.container_fd)
             os.fchmod(self.fd, 0o700)
-            fcntl.flock(self.fd, fcntl.LOCK_EX)
-            self.guard_fd = os.dup(self.fd)
             source = os.open(f"/proc/self/fd/{credential_fd}", os.O_RDONLY | os.O_CLOEXEC
                              | getattr(os, "O_NOATIME", 0))
             try:
@@ -103,10 +172,13 @@ class CredentialStage:
             if self.root_fd >= 0:
                 fcntl.flock(self.root_fd, fcntl.LOCK_EX)
             if self.name and remove:
-                shutil.rmtree(self.name, dir_fd=self.root_fd)
+                _remove_directory(
+                    self.root_fd, self.name,
+                    self.container_fd if self.container_fd >= 0 else None,
+                )
                 self.name = ""
         finally:
-            for name in ("guard_fd", "fd", "root_fd"):
+            for name in ("guard_fd", "fd", "container_fd", "root_fd"):
                 fd = getattr(self, name)
                 if fd >= 0:
                     with suppress(OSError):
