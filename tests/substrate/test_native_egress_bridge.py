@@ -803,7 +803,9 @@ async def test_the_zone_trust_store_decides_what_the_device_login_trusts(
     for run in (refused, accepted, stranger):
         assert run["accepted"] >= 1 and run["sessions"], run
         assert run["returncode"] != 0 and run["credential_changed"] is False, run
-        assert run["publication"] == {"replaced": False, "durable": False, "changed": None}, run
+        assert run["publication"] == {
+            "replaced": False, "durable": False, "changed": None, "failure_stage": "source-open",
+        }, run
         assert all(session["error"] is None for session in run["sessions"]), run
     assert {s["alert"] for s in refused["sessions"]} == {"TLSV1_ALERT_UNKNOWN_CA"}, refused
     assert all(s["request"] is None for s in refused["sessions"]), refused
@@ -977,7 +979,9 @@ def judge(case, run, peer, errors, policy, credential, seeded, inode) -> None:
     assert all(entry["grant"] for entry in posts), log
     assert sorted(os.listdir(credential.parent)) == ["auth.json"]
     changed = case not in {"refused", "unrouted"}
-    assert run["publication"] == {"replaced": changed, "durable": True, "changed": changed}
+    assert run["publication"] == {
+        "replaced": changed, "durable": True, "changed": changed, "failure_stage": None,
+    }
     assert (credential.stat().st_ino != inode) is changed
     assert run["credential"]["regular_0600"], run
     stored = json.loads(credential.read_bytes())["tokens"]
@@ -1182,7 +1186,9 @@ async def test_explicit_refresh_of_a_nonexpired_managed_token_is_measured_only_w
     assert {s["sni"] for s in peer.sessions} <= {native_account.BACKEND, native_account.ISSUER}
     assert sorted(os.listdir(credential.parent)) == ["auth.json"]
     changed = case in {"clean", "unauthorized"}
-    assert run["publication"] == {"replaced": changed, "durable": True, "changed": changed}
+    assert run["publication"] == {
+        "replaced": changed, "durable": True, "changed": changed, "failure_stage": None,
+    }
     assert (credential.stat().st_ino != inode) is changed
     assert run["credential"]["regular_0600"] is True
     account_requests = [request for request in requests if request["method"] == "account/read"]
