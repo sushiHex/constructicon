@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import sys
+import traceback
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -109,6 +110,8 @@ def test_unpublishable_source_preserves_canonical_bytes(tmp_path, bad):
             failure = exc
         assert isinstance(failure, stage.CredentialPublicationError), failure
         assert failure.replaced is False and failure.durable is False
+        expected_stage = "source-open" if bad in {"missing", "symlink"} else "source-check"
+        assert failure.stage.value == expected_stage
         assert (canonical / "auth.json").read_bytes() == OLD
         assert (canonical / "auth.json").stat().st_ino == inode
         assert sorted(path.name for path in canonical.iterdir()) == ["auth.json"]
@@ -133,6 +136,7 @@ def test_custody_refusal_before_open_or_before_replace_never_publishes(tmp_path,
             failure = exc
         assert isinstance(failure, stage.CredentialPublicationError), failure
         assert failure.replaced is False
+        assert failure.stage is stage.CredentialFailureStage.CUSTODY
         assert len(checks) == refusal
         assert (canonical / "auth.json").read_bytes() == OLD
         assert sorted(path.name for path in canonical.iterdir()) == ["auth.json"]
@@ -162,6 +166,7 @@ def test_sync_failure_reports_whether_replacement_already_happened(
             failure = exc
         assert isinstance(failure, stage.CredentialPublicationError), failure
         assert failure.replaced is directory_sync and failure.durable is False
+        assert failure.stage.value == ("directory-sync" if directory_sync else "file-sync")
         assert observed == ([False, True] if directory_sync else [False])
         assert (canonical / "auth.json").read_bytes() == (NEW if directory_sync else OLD)
         assert sorted(path.name for path in canonical.iterdir()) == ["auth.json"]
@@ -195,10 +200,54 @@ def test_unchanged_credential_is_synced_without_replacement(tmp_path, monkeypatc
         else:
             assert isinstance(failure, stage.CredentialPublicationError), failure
             assert failure.replaced is False and failure.durable is False
+            assert failure.stage.value == ("file-sync" if refusal is False else "directory-sync")
             assert observed == ([False] if refusal is False else [False, True])
         assert (canonical / "auth.json").read_bytes() == OLD
         assert (canonical / "auth.json").stat().st_ino == inode
         assert sorted(path.name for path in canonical.iterdir()) == ["auth.json"]
+
+
+@pytest.mark.parametrize("phase", ["copy", "canonical-open", "compare", "replace", "cleanup"])
+def test_publication_failure_stage_is_closed_path_free_and_preserves_durability(
+    tmp_path, monkeypatch, phase,
+):
+    with directories(tmp_path, OLD if phase in {"compare", "cleanup"} else NEW) as (
+        _, canonical, stage_fd, store_fd,
+    ):
+        private = "/private-fixture/operator-store/opaque-secret-value"
+
+        def refuse(*args, **kwargs):
+            raise OSError(5, private, private)
+
+        if phase == "canonical-open":
+            real_open = os.open
+
+            def opening(path, *args, **kwargs):
+                if path == "auth.json" and kwargs.get("dir_fd") == store_fd:
+                    refuse()
+                return real_open(path, *args, **kwargs)
+
+            monkeypatch.setattr(stage.os, "open", opening)
+        elif phase == "compare":
+            monkeypatch.setattr(stage, "_read_exact", refuse)
+        else:
+            monkeypatch.setattr(stage.os, {"copy": "write", "replace": "replace",
+                                          "cleanup": "unlink"}[phase], refuse)
+        failure = None
+        try:
+            stage.publish_credential(stage_fd, store_fd, owner_uid=os.getuid(),
+                                     check_custody=lambda: None)
+        except Exception as exc:
+            failure = exc
+        assert isinstance(failure, stage.CredentialPublicationError), failure
+        assert failure.stage.value == phase
+        assert failure.replaced is False
+        assert failure.durable is (phase == "cleanup")
+        if phase == "cleanup":
+            assert failure.changed is False
+        assert (canonical / "auth.json").read_bytes() == OLD
+        displayed = "".join(traceback.format_exception(failure))
+        assert private not in str(failure) and private not in displayed
 
 
 def test_pinned_directory_fds_survive_path_replacement(tmp_path):
@@ -233,6 +282,21 @@ def test_canonical_symlink_refuses_without_touching_its_target(tmp_path):
         assert failure.replaced is False
         assert (canonical / "auth.json").is_symlink()
         assert outside.read_bytes() == OLD
+
+
+def test_invalid_canonical_metadata_reports_canonical_check(tmp_path):
+    with directories(tmp_path) as (_, canonical, stage_fd, store_fd):
+        (canonical / "auth.json").chmod(0o640)
+        failure = None
+        try:
+            stage.publish_credential(stage_fd, store_fd, owner_uid=os.getuid(),
+                                     check_custody=lambda: None)
+        except Exception as exc:
+            failure = exc
+        assert isinstance(failure, stage.CredentialPublicationError), failure
+        assert failure.stage is stage.CredentialFailureStage.CANONICAL_CHECK
+        assert failure.replaced is False and failure.durable is False
+        assert (canonical / "auth.json").read_bytes() == OLD
 
 
 def test_source_open_uses_nofollow_and_nonblocking_flags(tmp_path, monkeypatch):

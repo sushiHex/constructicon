@@ -11,8 +11,8 @@ import secrets
 import stat
 import sys
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass
+from enum import StrEnum
 
 from constructicon.core.errors import ContractViolation
 
@@ -23,6 +23,22 @@ _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 
 
+class CredentialFailureStage(StrEnum):
+    """Closed path-free diagnostics; never derived from an exception message."""
+
+    CUSTODY = "custody"
+    SOURCE_OPEN = "source-open"
+    SOURCE_CHECK = "source-check"
+    COPY = "copy"
+    CANONICAL_OPEN = "canonical-open"
+    CANONICAL_CHECK = "canonical-check"
+    COMPARE = "compare"
+    FILE_SYNC = "file-sync"
+    REPLACE = "replace"
+    DIRECTORY_SYNC = "directory-sync"
+    CLEANUP = "cleanup"
+
+
 @dataclass(frozen=True)
 class CredentialPublication:
     """Publication facts, independent of the native process's success."""
@@ -30,15 +46,21 @@ class CredentialPublication:
     replaced: bool
     durable: bool
     changed: bool | None
+    failure_stage: CredentialFailureStage | None = None
 
 
 class CredentialPublicationError(ContractViolation):
     """A failed publication; replacement may already have happened before sync."""
 
-    def __init__(self, *, replaced: bool) -> None:
-        super().__init__("the staged credential could not be durably published")
+    def __init__(
+        self, *, replaced: bool, stage: CredentialFailureStage,
+        durable: bool = False, changed: bool | None = None,
+    ) -> None:
+        super().__init__(f"the staged credential publication failed at {stage.value}")
         self.replaced = replaced
-        self.durable = False
+        self.durable = durable
+        self.changed = changed
+        self.stage = stage
 
 
 def _checked(info: os.stat_result, owner_uid: int) -> None:
@@ -79,6 +101,9 @@ def publish_credential(
     source = target = -1
     temporary: str | None = None
     replaced = False
+    durable = False
+    changed: bool | None = None
+    stage = CredentialFailureStage.CUSTODY
     try:
         if sys.platform != "linux":
             raise ContractViolation("credential publication requires Linux")
@@ -88,14 +113,17 @@ def publish_credential(
             if not stat.S_ISDIR(os.fstat(directory).st_mode):
                 raise ContractViolation("credential publication requires pinned directories")
         check_custody()
+        stage = CredentialFailureStage.SOURCE_OPEN
         source = os.open(
             CREDENTIAL_FILE,
             os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK | _O_CLOEXEC,
             dir_fd=stage_fd,
         )
+        stage = CredentialFailureStage.SOURCE_CHECK
         initial = os.fstat(source)
         _checked(initial, owner_uid)
         # The temporary is host-created and never selected by zone input.
+        stage = CredentialFailureStage.COPY
         candidate = f".auth.{secrets.token_hex(16)}.pending"
         target = os.open(
             candidate, os.O_RDWR | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW | _O_CLOEXEC,
@@ -119,6 +147,7 @@ def publish_credential(
                 if written <= 0:
                     raise ContractViolation("the staged credential copy stopped")
                 remaining = remaining[written:]
+        stage = CredentialFailureStage.SOURCE_CHECK
         final = os.fstat(source)
         _checked(final, owner_uid)
         selected = os.stat(CREDENTIAL_FILE, dir_fd=stage_fd, follow_symlinks=False)
@@ -128,15 +157,18 @@ def publish_credential(
                 or any(getattr(final, name) != getattr(initial, name) for name in unchanged_fields)
                 or (selected.st_dev, selected.st_ino) != (initial.st_dev, initial.st_ino)):
             raise ContractViolation("the staged credential changed during publication")
+        stage = CredentialFailureStage.CANONICAL_OPEN
         old = os.open(CREDENTIAL_FILE, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK | _O_CLOEXEC
                       | getattr(os, "O_NOATIME", 0), dir_fd=store_fd)
         try:
+            stage = CredentialFailureStage.CANONICAL_CHECK
             old_info = os.fstat(old)
             if not (stat.S_ISREG(old_info.st_mode) and old_info.st_nlink == 1
                     and stat.S_IMODE(old_info.st_mode) == 0o600
                     and old_info.st_uid == owner_uid
                     and 0 <= old_info.st_size <= MAX_CREDENTIAL_BYTES):
                 raise ContractViolation("the canonical credential has invalid metadata")
+            stage = CredentialFailureStage.COMPARE
             os.lseek(target, 0, os.SEEK_SET)
             same = old_info.st_size == copied
             if same:
@@ -147,6 +179,7 @@ def publish_credential(
                         same = False
                         break
                     remaining_bytes -= length
+            stage = CredentialFailureStage.CANONICAL_CHECK
             old_final = os.fstat(old)
             old_selected = os.stat(CREDENTIAL_FILE, dir_fd=store_fd, follow_symlinks=False)
             if (any(getattr(old_final, name) != getattr(old_info, name)
@@ -155,33 +188,58 @@ def publish_credential(
                     != (old_info.st_dev, old_info.st_ino)):
                 raise ContractViolation("the canonical credential changed during publication")
             if same:
+                changed = False
+                stage = CredentialFailureStage.CUSTODY
                 check_custody()
+                stage = CredentialFailureStage.FILE_SYNC
                 os.fsync(old)
+                stage = CredentialFailureStage.DIRECTORY_SYNC
                 os.fsync(store_fd)
+                durable = True
                 return CredentialPublication(replaced=False, durable=True, changed=False)
         finally:
+            prior_stage = stage
+            stage = CredentialFailureStage.CLEANUP
             os.close(old)
+            stage = prior_stage
+        stage = CredentialFailureStage.FILE_SYNC
         os.fsync(target)
+        stage = CredentialFailureStage.CLEANUP
         os.close(target)
         target = -1
+        stage = CredentialFailureStage.CUSTODY
         check_custody()
+        stage = CredentialFailureStage.REPLACE
         os.replace(temporary, CREDENTIAL_FILE, src_dir_fd=store_fd, dst_dir_fd=store_fd)
         replaced = True
+        changed = True
         temporary = None
+        stage = CredentialFailureStage.DIRECTORY_SYNC
         os.fsync(store_fd)
+        durable = True
         return CredentialPublication(replaced=True, durable=True, changed=True)
-    except Exception as exc:
-        # The original exception can contain paths, but never the opaque bytes.
-        raise CredentialPublicationError(replaced=replaced) from exc
+    except Exception:
+        # The underlying exception may contain a private path or vendor text.
+        raise CredentialPublicationError(
+            replaced=replaced, stage=stage, durable=durable, changed=changed,
+        ) from None
     finally:
+        cleanup_error: OSError | None = None
         for fd in (source, target):
             if fd >= 0:
-                with suppress(OSError):
+                try:
                     os.close(fd)
+                except OSError as exc:
+                    cleanup_error = cleanup_error or exc
         if temporary is not None:
             try:
                 os.unlink(temporary, dir_fd=store_fd)
             except FileNotFoundError:
                 pass
             except OSError as exc:
-                raise CredentialPublicationError(replaced=replaced) from exc
+                cleanup_error = cleanup_error or exc
+        if cleanup_error is not None:
+            raise CredentialPublicationError(
+                replaced=replaced, stage=CredentialFailureStage.CLEANUP,
+                durable=durable, changed=changed,
+            ) from None
