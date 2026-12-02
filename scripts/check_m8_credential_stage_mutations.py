@@ -63,8 +63,8 @@ MUTANTS = (
      "                durable=durable, changed=None,",
      T + "test_publication_failure_stage_is_closed_path_free_and_preserves_durability[cleanup]"),
     ("20 failed cleanup never qualifies a lane",
-     "constructicon.substrate.executors.codex_lane:launch_faults",
-     'and launched.publication.get("failure_stage") is None', "and True",
+     "constructicon.substrate.executors.codex_lane:accepted_publication",
+     'and value["failure_stage"] is None', "and True",
      "tests/substrate/test_codex_lane.py::"
      "test_missing_or_nondurable_publication_never_qualifies_refresh[cleanup-failed]"),
 )

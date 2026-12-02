@@ -349,6 +349,18 @@ def _process(launched: Launched) -> dict[str, Any]:
     }
 
 
+def accepted_publication(value: object) -> bool:
+    """The shared closed acceptance rule for current operator evidence."""
+
+    return (
+        type(value) is dict
+        and set(value) == {"replaced", "durable", "changed", "failure_stage"}
+        and all(type(value[key]) is bool for key in ("replaced", "durable", "changed"))
+        and value["durable"] is True and value["failure_stage"] is None
+        and value["replaced"] is value["changed"]
+    )
+
+
 def launch_faults(launched: Launched) -> list[str]:
     """The facts every lane must show affirmatively; each absent one is named."""
 
@@ -360,8 +372,7 @@ def launch_faults(launched: Launched) -> list[str]:
         (result.returncode == 0 and result.payload_returncode == 0,
          "the native client did not exit cleanly"),
         (launched.relay_closed, "the relay did not close cleanly"),
-        (launched.publication is not None and launched.publication.get("durable") is True
-         and launched.publication.get("failure_stage") is None,
+        (accepted_publication(launched.publication),
          "the staged credential was not durably published"),
         (launched.credential["checked"], "the terminal custody check failed"),
         (launched.credential["present"] and launched.credential["regular_0600"],

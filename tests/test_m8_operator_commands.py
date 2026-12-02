@@ -44,6 +44,7 @@ from tests.substrate.test_codex_refusal import (
 
 ROOT = Path(__file__).parents[1]
 RUNBOOK = ROOT / "docs" / "plans" / "handoffs" / "M8-N4-operator-commands.md"
+CURRENT_CHECKER = ROOT / "docs" / "codex-operator-checker.md"
 PY_FENCE = re.compile(r"```bash\n(?P<body>.*?)^```", re.MULTILINE | re.DOTALL)
 PYTHON_PROGRAM = re.compile(
     r"(?:/usr/bin/)?python3\s+-I\s+-S\s+-B\s+-c\s+'(?P<body>.*?)'", re.DOTALL,
@@ -185,7 +186,15 @@ def _evidence_program() -> str:
     """Extract the exact Python body run by the documented shell function."""
 
     section = _runbook().split("check_evidence() {\n", 1)[1].split("\ncheck_sealed() {", 1)[0]
-    return section.split("-c '", 1)[1].split("' \\\n    \"$1\"", 1)[0]
+    program = section.split("-c '", 1)[1].split("' \\\n    \"$1\"", 1)[0]
+    supplement = CURRENT_CHECKER.read_text(encoding="utf-8")
+    addition = supplement.split("```python\n", 1)[1].split("\n```", 1)[0]
+    anchor = "print(digest(EVIDENCE_DOMAIN, 1, json.loads(canonical_json(e))))"
+    assert program.count(anchor) == 1
+    assert program.count('e["credential"]["mtime_changed"]') == 3
+    return program.replace(anchor, addition + "\n" + anchor).replace(
+        'e["credential"]["mtime_changed"]', 'e["publication"]["changed"]',
+    )
 
 
 def _binding_program() -> str:
@@ -372,8 +381,9 @@ async def test_documented_checker_refuses_missing_completion_and_new_fault(
     assert _check_evidence("initial", path, "maintenance", "-", policy, directory).returncode != 0
 
 
+@pytest.mark.parametrize("earlier_schema", [2, 4, 5])
 async def test_documented_checker_refuses_evidence_of_an_earlier_schema(
-    evidence_world: tuple[Path, Path],
+    evidence_world: tuple[Path, Path], earlier_schema: int,
 ) -> None:
     """A shape change bumps the version, and the checker reads only the current one."""
     directory, policy = evidence_world
@@ -382,9 +392,32 @@ async def test_documented_checker_refuses_evidence_of_an_earlier_schema(
     write_evidence(path, evidence)
     assert _check_evidence("initial", path, "maintenance", "-", policy, directory).returncode == 0
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["schema_version"] == codex_lane.LANE_SCHEMA == 4
-    raw["schema_version"] = 2
+    assert raw["schema_version"] == codex_lane.LANE_SCHEMA == 6
+    raw["schema_version"] = earlier_schema
     path.write_text(json.dumps(raw), encoding="utf-8")
+    assert _check_evidence("initial", path, "maintenance", "-", policy, directory).returncode != 0
+
+
+@pytest.mark.parametrize("publication", [
+    None,
+    {"replaced": False, "durable": False, "changed": False, "failure_stage": None},
+    {"replaced": True, "durable": True, "changed": True, "failure_stage": "cleanup"},
+    {"replaced": True, "durable": True, "changed": False, "failure_stage": None},
+    {"replaced": 0, "durable": True, "changed": False, "failure_stage": None},
+    {"replaced": False, "durable": True, "changed": False},
+])
+async def test_current_checker_refuses_unaccepted_publication_even_with_clean_process_and_faults(
+    evidence_world: tuple[Path, Path], publication: object,
+) -> None:
+    directory, policy = evidence_world
+    _, evidence = await fake_lane.startup(directory, fake_lane.startup_native())
+    path = directory / "publication.json"
+    write_evidence(path, evidence)
+    assert _check_evidence("initial", path, "maintenance", "-", policy, directory).returncode == 0
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["faults"] == [] and record["process"]["returncode"] == 0
+    record["publication"] = publication
+    path.write_text(json.dumps(record), encoding="utf-8")
     assert _check_evidence("initial", path, "maintenance", "-", policy, directory).returncode != 0
 
 
@@ -632,8 +665,12 @@ async def test_documented_checker_accepts_actual_unrouted_account_denial(
     # Nothing may have been refreshed or reached: a rewritten credential, or any
     # accepted connection, refuses the denial however clean the rest is.
     raw = json.loads(path.read_text(encoding="utf-8"))
+    # Timestamp telemetry alone is not evidence that credential bytes changed.
+    timestamp_only = {**raw, "credential": {**raw["credential"], "mtime_changed": True}}
+    path.write_text(json.dumps(timestamp_only), encoding="utf-8")
+    assert _check_evidence("denial", path, "active", seal("pro"), policy, directory).returncode == 0
     for changed in (
-        {**raw, "credential": {**raw["credential"], "mtime_changed": True}},
+        {**raw, "publication": {**raw["publication"], "replaced": True, "changed": True}},
         {**raw, "relay": {**raw["relay"], "destinations": {"accepted:auth.openai.com:443": 1}}},
     ):
         path.write_text(json.dumps(changed), encoding="utf-8")

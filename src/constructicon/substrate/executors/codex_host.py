@@ -152,11 +152,7 @@ def sealed_account(
         for key, fields in NESTED_FIELDS.items()
     ):
         raise ContractViolation("the sealed qualification is not a closed startup record")
-    if (type(record["publication"]) is not dict
-            or set(record["publication"]) != {"replaced", "durable", "changed", "failure_stage"}
-            or any(type(record["publication"][key]) is not bool
-                   for key in ("replaced", "durable", "changed"))
-            or record["publication"]["failure_stage"] is not None):
+    if not codex_lane.accepted_publication(record["publication"]):
         raise ContractViolation("the sealed qualification has invalid publication evidence")
     custody, gate, process, relay, credential, readback, observation = (
         record[key] for key in NESTED_FIELDS
@@ -176,12 +172,6 @@ def sealed_account(
         all(process[key] is False for key in ("timed_out", "bound_exceeded", "exchange_failed")),
         relay["closed"] is True and relay["denied"] == {},
         all(credential[key] is True for key in ("present", "regular_0600", "checked")),
-        type(record["publication"]) is dict,
-        set(record["publication"]) == {"replaced", "durable", "changed", "failure_stage"},
-        record["publication"]["durable"] is True,
-        type(record["publication"]["replaced"]) is bool,
-        type(record["publication"]["changed"]) is bool,
-        record["publication"]["replaced"] == record["publication"]["changed"],
     )
     if not all(passing):
         raise ContractViolation("the sealed qualification is not a passing startup")

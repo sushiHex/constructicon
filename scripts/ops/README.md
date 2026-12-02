@@ -2,6 +2,10 @@
 
 ## M9 Codex READ
 
+For staged Codex credentials, use the [current operator evidence checker](../../docs/codex-operator-checker.md).
+It supersedes the frozen N4 checker's publication rule; selecting it does not
+authorize installation, qualification or a live window.
+
 `m9_native_read.py` composes one selected qualification with one slot of the
 owner's standing approval
 ([ADR 0026](../../docs/adr/0026-consumer-reads-spend-a-standing-approval.md)),
