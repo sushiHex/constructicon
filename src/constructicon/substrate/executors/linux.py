@@ -437,6 +437,10 @@ class ProcessExchangeError(Exception):
 class ProcessPublicationError(ProcessExchangeError):
     """Reaped native result whose staged credential failed publication."""
 
+    def __init__(self, result: ProcessResult, publication: CredentialPublication) -> None:
+        super().__init__(result)
+        self.publication = publication
+
 
 def _publish_stage(stage: CredentialStage, mount: NativeStoreMount) -> None:
     assert mount.store_fd is not None
@@ -880,13 +884,17 @@ class LinuxLauncher:
                     except CredentialPublicationError as publication_error:
                         if isinstance(exc, asyncio.CancelledError):
                             raise exc from publication_error
-                        raise ProcessPublicationError(exc.result) from publication_error
+                        assert native_store.publication is not None
+                        raise ProcessPublicationError(
+                            exc.result, native_store.publication,
+                        ) from publication_error
                 raise
             if stage is not None and isinstance(native_store, NativeStoreMount):
                 try:
                     _publish_stage(stage, native_store)
                 except CredentialPublicationError as exc:
-                    raise ProcessPublicationError(result) from exc
+                    assert native_store.publication is not None
+                    raise ProcessPublicationError(result, native_store.publication) from exc
         except ProcessExchangeError as exc:
             exc.result = replace(exc.result, elapsed_s=time.monotonic() - started)
             raise

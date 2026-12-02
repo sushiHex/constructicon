@@ -59,6 +59,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
+import json
 import math
 import os
 import sys
@@ -162,6 +163,10 @@ from constructicon.substrate.executors.codex_protocol import (
     unavailable_outcome,
     updated_plan,
 )
+from constructicon.substrate.executors.credential_stage import (
+    CredentialFailureStage,
+    CredentialPublication,
+)
 from constructicon.substrate.executors.egress import (
     MAX_SOCKET_PATH_BYTES,
     SOCKET_NAME,
@@ -175,6 +180,7 @@ from constructicon.substrate.executors.linux import (
     NativeStoreMount,
     ProcessExchangeError,
     ProcessLimits,
+    ProcessPublicationError,
     ProcessResult,
     sealed_data_fd,
 )
@@ -2097,12 +2103,15 @@ class CodexOperatorHandle:
                 deadline=deadline,
             ))
             exchange_failed = False
+            publication_faults: tuple[str, ...] = ()
             try:
                 result = await self.active
             except ProcessExchangeError as exc:
                 # Something escaped the callback; the evidence survives, but
                 # never as a success (below): the exchange itself failed.
                 result, exchange_failed = exc.result, True
+                if isinstance(exc, ProcessPublicationError):
+                    publication_faults = (_publication_detail(exc.publication),)
                 # LinuxLauncher.exchange wraps only its own observed primary failure.
                 # Do not inspect groups, arbitrary causes or timed-out exchanges.
                 cause = exc.__cause__
@@ -2137,7 +2146,8 @@ class CodexOperatorHandle:
             self.terminal_check = terminal
         except (OSError, ContractViolation) as exc:
             return unavailable_outcome(
-                (f"operator binding terminal check failed: {bounded_detail(str(exc))}",),
+                (*publication_faults,
+                 f"operator binding terminal check failed: {bounded_detail(str(exc))}"),
                 conversation.observation,
                 result,
                 requested_model=requested,
@@ -2148,15 +2158,22 @@ class CodexOperatorHandle:
         faults = conversation.faults + relay_faults(self.relay_denied)
         if faults:
             return unavailable_outcome(
-                faults, conversation.observation, result, requested_model=requested,
+                (*publication_faults, *faults), conversation.observation, result,
+                requested_model=requested,
                 refusal=conversation.refusal,
             )
         outcome = decode_turn(conversation.observation, result, requested_model=requested)
-        if exchange_failed and isinstance(outcome, ExecutorSuccess):
+        if ((exchange_failed and isinstance(outcome, ExecutorSuccess))
+                or (publication_faults and not isinstance(outcome, ExecutorFailure))):
             # A clean result salvaged from a failed exchange is not an answer.
             return unavailable_outcome(
-                (EXCHANGE_FAULT,), conversation.observation, result, requested_model=requested,
+                (*publication_faults, EXCHANGE_FAULT), conversation.observation, result,
+                requested_model=requested,
             )
+        if publication_faults and isinstance(outcome, ExecutorFailure):
+            return outcome.model_copy(update={"error": outcome.error.model_copy(update={
+                "detail": bounded_detail("; ".join((*publication_faults, outcome.error.detail))),
+            })})
         return outcome
 
     async def _exchange(
@@ -2430,6 +2447,20 @@ def _hashable(value: Any) -> bool:
     except TypeError:
         return False
     return True
+
+
+def _publication_detail(publication: CredentialPublication) -> str:
+    """A closed bounded diagnostic, independent of vendor text and error causes."""
+
+    if (not isinstance(publication.failure_stage, CredentialFailureStage)
+            or type(publication.replaced) is not bool or type(publication.durable) is not bool
+            or (publication.changed is not None and type(publication.changed) is not bool)):
+        return "credential publication failed; diagnostic unavailable"
+    return json.dumps({"credential_publication": {
+        "failure_stage": publication.failure_stage.value,
+        "replaced": publication.replaced, "durable": publication.durable,
+        "changed": publication.changed,
+    }}, sort_keys=True, separators=(",", ":"))
 
 
 def _unavailable(detail: str, grants: EffectiveGrants, *,
