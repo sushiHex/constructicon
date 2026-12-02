@@ -41,6 +41,7 @@ from constructicon.substrate.executors.codex_lane import (
 )
 from constructicon.substrate.executors.codex_protocol import ExpectedAccount
 from constructicon.substrate.executors.credential_stage import (
+    CredentialFailureStage,
     CredentialPublication,
     CredentialPublicationError,
 )
@@ -234,7 +235,9 @@ async def test_the_login_code_reaches_the_operator_and_never_the_evidence(tmp_pa
     assert mount.credential_fd == lane.opened[0] and lane.checks == 2
     assert all(closed(fd) for fd in (mount.credential_fd, mount.configuration_fd))
     assert mount.store_fd == lane.lock and not closed(mount.store_fd)
-    assert evidence["publication"] == {"replaced": True, "durable": True, "changed": True}
+    assert evidence["publication"] == {
+        "replaced": True, "durable": True, "changed": True, "failure_stage": None,
+    }
     assert not (tmp_path / "lane").exists()
 
 
@@ -327,7 +330,9 @@ async def test_a_clean_startup_records_the_four_methods_and_nothing_identifying(
     assert evidence["vendor_identity"] == "unverified"
     assert evidence["vendor_conformance_qualified"] is False
     assert evidence["schema_version"] == 6 and "request_refresh" not in evidence
-    assert evidence["publication"] == {"replaced": False, "durable": True, "changed": False}
+    assert evidence["publication"] == {
+        "replaced": False, "durable": True, "changed": False, "failure_stage": None,
+    }
     assert [record["params"] for record in lane.native.received
             if record.get("method") == "account/read"] == [{"refreshToken": False}]
     assert evidence["executable"] == {
@@ -458,6 +463,8 @@ async def test_cancelled_refresh_publishes_no_measured_record(tmp_path):
 
 @pytest.mark.parametrize("publication", [None, CredentialPublication(
     replaced=True, durable=False, changed=True,
+), CredentialPublication(
+    replaced=False, durable=True, changed=False, failure_stage=CredentialFailureStage.CLEANUP,
 )])
 async def test_missing_or_nondurable_publication_never_qualifies_refresh(tmp_path, publication):
     def connected(lane):
@@ -473,7 +480,9 @@ async def test_missing_or_nondurable_publication_never_qualifies_refresh(tmp_pat
 @pytest.mark.parametrize("replaced", [False, True])
 async def test_failed_publication_produces_no_refresh_evidence(tmp_path, replaced):
     lane = Lane(tmp_path, startup_native(), kind="active", writes=True)
-    lane.raises = CredentialPublicationError(replaced=replaced)
+    lane.raises = CredentialPublicationError(
+        replaced=replaced, stage=CredentialFailureStage.REPLACE,
+    )
     with pytest.raises(CredentialPublicationError) as caught:
         await startup(tmp_path, lane=lane, request_refresh=True)
     assert caught.value.replaced is replaced

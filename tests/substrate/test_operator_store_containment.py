@@ -54,7 +54,8 @@ async def hold(binding):
 
 
 @contextmanager
-def native_mount(binding, held, *, before_spawn=None, egress=None, configuration=CONFIGURATION):
+def native_mount(binding, held, *, before_spawn=None, after_reap=None, egress=None,
+                 configuration=CONFIGURATION):
     """The production layout's two descriptors for one launch, then closed.
 
     The same calls the Codex handle makes: the credential opened relative to
@@ -73,6 +74,7 @@ def native_mount(binding, held, *, before_spawn=None, egress=None, configuration
             lock_fd=held.lock_fd, configuration_fd=sealed, credential_fd=credential,
             store_fd=directory,
             before_spawn=before_spawn or (lambda: binding.check_held(held)), egress=egress,
+            after_reap=after_reap,
         )
     finally:
         os.close(credential)
@@ -221,18 +223,26 @@ async def test_the_zone_receives_the_checked_object_not_whatever_the_path_names(
     store = held.store_path
     original, substitute = store / "auth.json.checked", store / "auth.json.substitute"
     swapped: list[bool] = []
+    phases: set[str] = set()
 
     def swap_then_check():
-        substitute.write_bytes(b"substituted\n")
-        substitute.chmod(0o600)
-        os.rename(store / "auth.json", original)
-        os.rename(substitute, store / "auth.json")
-        swapped.append(True)
+        phases.add("before-spawn")
+        if not swapped:
+            substitute.write_bytes(b"substituted\n")
+            substitute.chmod(0o600)
+            os.rename(store / "auth.json", original)
+            os.rename(substitute, store / "auth.json")
+            swapped.append(True)
+        return binding.check_held(held)
+
+    def after_reap():
+        phases.add("after-reap")
         return binding.check_held(held)
 
     try:
         async with acquisition_guard(paths) as guard:
-            with native_mount(binding, held, before_spawn=swap_then_check) as mount:
+            with native_mount(binding, held, before_spawn=swap_then_check,
+                              after_reap=after_reap) as mount:
                 result = await launcher.exchange(
                     ("/usr/bin/python3", "-I", "-c",
                      "print(open('/tmp/home/.codex/auth.json', 'rb').read().decode(), end='')"),
@@ -240,6 +250,7 @@ async def test_the_zone_receives_the_checked_object_not_whatever_the_path_names(
                     timeout_s=10, conversation=collect, native_store=mount,
                 )
         assert swapped == [True]
+        assert phases == {"before-spawn", "after-reap"}
         assert result.returncode == result.payload_returncode == 0, result
         assert result.stdout == CREDENTIAL, "the zone saw the path's object, not the checked one"
         write_evidence("n3a-native-layout-descriptor.json", {

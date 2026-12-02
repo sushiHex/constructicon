@@ -261,7 +261,7 @@ class Launched:
     denied: dict[str, int]
     relay_closed: bool
     credential: dict[str, bool]
-    publication: dict[str, bool | None] | None = None
+    publication: dict[str, bool | str | None] | None = None
 
 
 async def launch(
@@ -327,7 +327,8 @@ async def launch(
             },
             publication=({"replaced": mount.publication.replaced,
                           "durable": mount.publication.durable,
-                          "changed": mount.publication.changed}
+                          "changed": mount.publication.changed,
+                          "failure_stage": mount.publication.failure_stage}
                          if mount.publication is not None else None),
         )
     finally:
@@ -359,7 +360,8 @@ def launch_faults(launched: Launched) -> list[str]:
         (result.returncode == 0 and result.payload_returncode == 0,
          "the native client did not exit cleanly"),
         (launched.relay_closed, "the relay did not close cleanly"),
-        (launched.publication is not None and launched.publication.get("durable") is True,
+        (launched.publication is not None and launched.publication.get("durable") is True
+         and launched.publication.get("failure_stage") is None,
          "the staged credential was not durably published"),
         (launched.credential["checked"], "the terminal custody check failed"),
         (launched.credential["present"] and launched.credential["regular_0600"],

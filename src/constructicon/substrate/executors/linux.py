@@ -447,7 +447,8 @@ def _publish_stage(stage: CredentialStage, mount: NativeStoreMount) -> None:
         )
     except CredentialPublicationError as exc:
         object.__setattr__(mount, "publication", CredentialPublication(
-            replaced=exc.replaced, durable=False, changed=True if exc.replaced else None,
+            replaced=exc.replaced, durable=exc.durable, changed=exc.changed,
+            failure_stage=exc.stage,
         ))
         raise
     object.__setattr__(mount, "publication", publication)

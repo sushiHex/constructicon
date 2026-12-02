@@ -294,6 +294,12 @@ new subscription login. See [ADR 0028](adr/0028-the-launcher-publishes-a-staged-
 
 The login and startup records carry a separate `publication` field. Its
 `replaced`, `durable` and `changed` fields describe the credential operation.
+`failure_stage` is null on success, or one closed, path-free diagnostic:
+`custody`, `source-open`, `source-check`, `copy`, `canonical-open`,
+`canonical-check`, `compare`, `file-sync`, `replace`, `directory-sync`, or
+`cleanup`. Exception messages and credential paths never enter that field.
+Cleanup failure remains a run failure even when the credential is already
+durable; its publication facts retain that measured durability and change.
 Process status and qualification faults describe the run. A null publication
 means there is no affirmative publication result.
 

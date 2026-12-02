@@ -56,7 +56,8 @@ def evidence(installed=INSTALLED, **changes) -> dict:
         "custody": {"kind": "maintenance", "generation_floor": 3},
         **installed,
         "relay": {"destinations": {"accepted:chatgpt.com:443": 2}, "denied": {}, "closed": True},
-        "publication": {"replaced": False, "durable": True, "changed": False},
+        "publication": {"replaced": False, "durable": True, "changed": False,
+                        "failure_stage": None},
         "credential": {
             "present": True, "regular_0600": True, "mtime_changed": False, "checked": True,
         },
@@ -197,6 +198,8 @@ def test_a_qualification_of_other_artifacts_is_refused(tmp_path, key):
     {"replaced": False, "durable": False, "changed": False},
     {"replaced": True, "durable": True, "changed": False},
     {"replaced": 1, "durable": True, "changed": True},
+    {"replaced": False, "durable": True, "changed": False, "failure_stage": "cleanup"},
+    {"replaced": False, "durable": True, "changed": False, "failure_stage": "private/path"},
 ])
 def test_publication_must_be_affirmative_and_consistent(tmp_path, publication):
     record = evidence(publication=publication)
