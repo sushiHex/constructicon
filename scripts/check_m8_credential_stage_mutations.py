@@ -5,7 +5,6 @@ from _mutations import run
 MODULE = "constructicon.substrate.executors.credential_stage:"
 PUBLISH = MODULE + "publish_credential"
 CHECK = MODULE + "_checked"
-ERROR = MODULE + "CredentialPublicationError.__init__"
 T = "tests/substrate/test_credential_stage.py::"
 
 MUTANTS = (
@@ -48,12 +47,20 @@ MUTANTS = (
      "stage = CredentialFailureStage.DIRECTORY_SYNC\n                os.fsync(store_fd)",
      "stage = CredentialFailureStage.DIRECTORY_SYNC\n                pass",
      T + "test_unchanged_credential_is_synced_without_replacement[True]"),
-    ("17 bounded failure phase", ERROR, "self.stage = stage",
-     "self.stage = CredentialFailureStage.COPY",
+    ("17 bounded failure phase", PUBLISH, "stage = CredentialFailureStage.REPLACE",
+     "stage = CredentialFailureStage.COPY",
      T + "test_publication_failure_stage_is_closed_path_free_and_preserves_durability[replace]"),
-    ("18 cleanup preserves durable fact", ERROR, "self.durable = durable", "self.durable = False",
+    ("18 cleanup preserves durable fact", PUBLISH,
+     "replaced=replaced, stage=CredentialFailureStage.CLEANUP,\n"
+     "                durable=durable, changed=changed,",
+     "replaced=replaced, stage=CredentialFailureStage.CLEANUP,\n"
+     "                durable=False, changed=changed,",
      T + "test_publication_failure_stage_is_closed_path_free_and_preserves_durability[cleanup]"),
-    ("19 cleanup preserves unchanged fact", ERROR, "self.changed = changed", "self.changed = None",
+    ("19 cleanup preserves unchanged fact", PUBLISH,
+     "replaced=replaced, stage=CredentialFailureStage.CLEANUP,\n"
+     "                durable=durable, changed=changed,",
+     "replaced=replaced, stage=CredentialFailureStage.CLEANUP,\n"
+     "                durable=durable, changed=None,",
      T + "test_publication_failure_stage_is_closed_path_free_and_preserves_durability[cleanup]"),
     ("20 failed cleanup never qualifies a lane",
      "constructicon.substrate.executors.codex_lane:launch_faults",

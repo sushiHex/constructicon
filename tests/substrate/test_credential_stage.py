@@ -266,6 +266,24 @@ def test_pinned_directory_fds_survive_path_replacement(tmp_path):
         assert (canonical / "auth.json").read_bytes() == b"wrong canonical path"
 
 
+def test_short_reads_compare_the_complete_snapshot_without_false_replacement(tmp_path, monkeypatch):
+    content = OLD * 5_000
+    with directories(tmp_path, content) as (_, canonical, stage_fd, store_fd):
+        (canonical / "auth.json").write_bytes(content)
+        inode = (canonical / "auth.json").stat().st_ino
+        real_read = os.read
+
+        def short_read(fd, count):
+            return real_read(fd, min(count, 7))
+
+        monkeypatch.setattr(stage.os, "read", short_read)
+        result = stage.publish_credential(stage_fd, store_fd, owner_uid=os.getuid(),
+                                          check_custody=lambda: None)
+        assert result.replaced is False and result.changed is False and result.durable is True
+        assert (canonical / "auth.json").read_bytes() == content
+        assert (canonical / "auth.json").stat().st_ino == inode
+
+
 def test_canonical_symlink_refuses_without_touching_its_target(tmp_path):
     with directories(tmp_path) as (_, canonical, stage_fd, store_fd):
         outside = tmp_path / "outside"
