@@ -62,9 +62,11 @@ class CredentialStage:
             self.name = candidate
             self.fd = os.open(self.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                               dir_fd=self.root_fd)
+            os.fchmod(self.fd, 0o700)
             fcntl.flock(self.fd, fcntl.LOCK_EX)
             self.guard_fd = os.dup(self.fd)
-            source = os.open(f"/proc/self/fd/{credential_fd}", os.O_RDONLY | os.O_CLOEXEC)
+            source = os.open(f"/proc/self/fd/{credential_fd}", os.O_RDONLY | os.O_CLOEXEC
+                             | getattr(os, "O_NOATIME", 0))
             try:
                 target = os.open("auth.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL,
                                  0o600, dir_fd=self.fd)

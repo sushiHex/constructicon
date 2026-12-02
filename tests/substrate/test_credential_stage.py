@@ -57,7 +57,8 @@ def directories(tmp_path, content=NEW):
         os.close(store_fd)
 
 
-@pytest.mark.parametrize("content", [NEW, OLD, b"x" * stage.MAX_CREDENTIAL_BYTES])
+@pytest.mark.parametrize("content", [NEW, OLD, b"x" * stage.MAX_CREDENTIAL_BYTES],
+                         ids=["changed", "unchanged", "maximum"])
 def test_publication_accepts_opaque_bytes_and_durably_replaces_only_auth(tmp_path, content):
     with directories(tmp_path, content) as (staged, canonical, stage_fd, store_fd):
         inode = (canonical / "auth.json").stat().st_ino
