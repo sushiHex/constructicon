@@ -67,6 +67,7 @@ def test_the_native_layout_binds_its_descriptors_into_a_disposable_codex_home(
         layout=LAYOUT,
     )
     assert "/tmp/home/.codex" in argv, "the native layout is missing"
+    assert "--bind-fd" in argv, "the staged home descriptor bind is missing"
     start = argv.index("--bind-fd")
     assert argv[start:start + 15] == [
         "--bind-fd", str(STAGE_FD), "/tmp/home/.codex",
@@ -121,7 +122,7 @@ def test_distinct_descriptors_are_the_accepting_twin():
     assert mount(positive).mount_fds == (CONFIGURATION_FD, STAGE_FD)
 
 
-@pytest.mark.parametrize("result", ["positive", "missing", "refused"])
+@pytest.mark.parametrize("result", ["positive", "missing", "refused", "missing-after-stage"])
 async def test_only_a_positive_post_probe_check_reaches_spawn(tmp_path, monkeypatch, result):
     events = []
     instance = launcher(tmp_path)
@@ -137,7 +138,9 @@ async def test_only_a_positive_post_probe_check_reaches_spawn(tmp_path, monkeypa
         assert events[:2] == ["probe", "probe-complete"]
         if result == "refused":
             raise ContractViolation("binding changed")
-        return positive() if result == "positive" else None
+        return (positive() if result == "positive" or (
+            result == "missing-after-stage" and events.count("binding-check") == 1
+        ) else None)
 
     async def spawn(*args, **kwargs):
         events.append("spawn")
@@ -163,9 +166,12 @@ async def test_only_a_positive_post_probe_check_reaches_spawn(tmp_path, monkeypa
             caught = True
         assert caught
         assert os.fstat(guard.fileno())
-    assert events == ["probe", "probe-complete", "binding-check"] + (
-        ["binding-check", "spawn"] if result == "positive" else []
-    )
+    expected = ["probe", "probe-complete", "binding-check"]
+    if result == "positive":
+        expected += ["binding-check", "spawn"]
+    elif result == "missing-after-stage":
+        expected += ["binding-check"]
+    assert events == expected
 
 
 async def test_a_native_mount_without_its_retained_lock_never_reaches_the_check(

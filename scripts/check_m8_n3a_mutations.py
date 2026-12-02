@@ -38,7 +38,7 @@ MUTANTS = (
         LAUNCHER + "LinuxLauncher._run",
         "if not isinstance(checked, BindingCheck):",
         "if False:",
-        TEST + "test_only_a_positive_post_probe_check_reaches_spawn[missing]",
+        TEST + "test_only_a_positive_post_probe_check_reaches_spawn[missing-after-stage]",
     ),
     (
         "native store lock is one of the supervisor guards",

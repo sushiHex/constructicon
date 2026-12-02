@@ -258,12 +258,12 @@ async def test_materialization_retains_one_store_lock_and_records_three_checks(
     assert call["guard_fds"] == (guard_fds[0], held.lock_fd)
     mount = call["native_store"]
     assert mount.lock_fd == held.lock_fd
-    # The zone receives exactly the credential descriptor opened relative to the
-    # held store, and the configuration as this provider's own sealed bytes.
+    # The launcher receives the checked credential as its stage-copy source,
+    # and the configuration as this provider's own sealed bytes.
     assert world.credential_opens == [mount.credential_fd]
     assert world.configurations == [provider.configuration.encode("utf-8")]
     assert provider.configuration == CONFIGURATION
-    for descriptor in mount.mount_fds:
+    for descriptor in (mount.credential_fd, mount.configuration_fd):
         with pytest.raises(OSError):
             os.fstat(descriptor)  # released once the launcher returned
     expected = BindingCheck(world.sealed.operator_binding_digest)
@@ -570,12 +570,12 @@ async def test_a_cancelled_callers_mount_descriptors_close_only_after_its_exchan
     @dataclass(frozen=True, kw_only=True)
     class Holding(ScriptedLauncher):
         async def exchange(self, *args, native_store=None, **kwargs):
-            seen["fds"] = native_store.mount_fds
+            seen["fds"] = (native_store.credential_fd, native_store.configuration_fd)
             entered.set()
             try:
                 await asyncio.shield(release.wait())
             except asyncio.CancelledError:
-                for descriptor in native_store.mount_fds:
+                for descriptor in seen["fds"]:
                     os.fstat(descriptor)  # still ours while the exchange runs
                 await release.wait()
                 raise
