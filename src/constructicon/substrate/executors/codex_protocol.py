@@ -829,8 +829,13 @@ def _exact_updated_plan(record: Mapping[str, Any]) -> str | None:
         or params["authMode"] != "chatgpt" or type(params[PLAN_TYPE_KEY]) is not str
     ):
         return None
-    # 0.172.0 serializes ordinary notices with null and same-owner routing
-    # completion with this literal (account_processor/workspace_routing.rs).
+    # rust-v0.172.0, commit 3d86e43b075adeba2193ec5c22ac92f55afd82e6:
+    # codex-rs/app-server/src/request_processors/account_processor/workspace_routing.rs:242-258
+    # checks routing present and unchanged owner_generation (:245-246), then
+    # sets WorkspaceRoutingReady (:249) and sends AccountNotification::Updated (:252-256).
+    # codex-rs/app-server-protocol/src/protocol/v2/account.rs:638-645 serializes
+    # that enum as camelCase. Ordinary reason=None is produced at
+    # codex-rs/app-server/src/request_processors/account_processor.rs:259-268.
     # Unknown reasons carry no reviewed meaning and remain refusals.
     if "reason" in params and params["reason"] is not None and (
         type(params["reason"]) is not str or params["reason"] != "workspaceRoutingReady"
