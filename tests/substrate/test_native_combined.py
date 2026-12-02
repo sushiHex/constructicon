@@ -91,7 +91,8 @@ async def test_combined_native_dispatch_and_refusal(
         output = [{"type": "input_image", "image_url":
                    "data:image/png;base64," + base64.b64encode(CANARY_PNG).decode()}]
         if model == MODELS[0]:
-            output[0]["detail"] = "high"
+            # Since 0.172.0 the image budget is on by default and returns the original (#476).
+            output[0]["detail"] = "original"
     if positive and operation == "apply_patch":
         config = config.replace('model_catalog_json = "/opt/native-startup/catalog.json"',
                                 'model_catalog_json = "/opt/native-startup/source-catalog.json"')

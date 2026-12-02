@@ -51,8 +51,14 @@ from constructicon.substrate.executors.claude_native import (
     native_environment,
 )
 from constructicon.substrate.executors.claude_native import VENDOR_MOUNT as CLAUDE_VENDOR_MOUNT
+from constructicon.substrate.executors.codex_stage import CredentialStage
+from constructicon.substrate.executors.credential_stage import (
+    CredentialPublication,
+    CredentialPublicationError,
+    publish_credential,
+)
 from constructicon.substrate.executors.egress import ZONE_SOCKET, EgressSocket
-from constructicon.substrate.executors.operator_store import CREDENTIAL_FILE, BindingCheck
+from constructicon.substrate.executors.operator_store import BindingCheck
 from constructicon.substrate.executors.pi_peer import PiPeerRoute
 
 SUPERVISOR_PATH = Path(NAMESPACE_SCRIPT.removeprefix("/"))
@@ -268,12 +274,10 @@ class NativeVendor:
 class NativeStoreMount:
     """One trusted native-only layout, never a caller-selected mount catalogue.
 
-    Exactly two host objects reach the zone, both by descriptor so the object
-    mounted is the object checked (M8-N4-state-review.md, section 1): the sealed
-    configuration, read-only, and the store's one credential file, read/write
-    for the vendor's in-place refresh. The binding owns its retained lock; the
-    launcher rechecks it after its asynchronous probe. The egress leaf travels
-    only with the native store, so no worker launch can carry it.
+    The zone receives a disposable staged home and sealed configuration by
+    descriptor. The canonical store stays outside it. The binding owns its
+    retained lock through reap and opaque publication (ADR 0028). The egress
+    leaf travels only with the native store, so no worker launch can carry it.
     """
 
     lock_fd: int
@@ -281,6 +285,11 @@ class NativeStoreMount:
     credential_fd: int
     before_spawn: Callable[[], BindingCheck]
     egress: EgressSocket | None = None
+    store_fd: int | None = None
+    stage_fd: int | None = None
+    publication: CredentialPublication | None = None
+    after_reap: Callable[[], BindingCheck] | None = None
+    in_use: bool = False
 
     def __post_init__(self) -> None:
         fds = (self.lock_fd, self.configuration_fd, self.credential_fd)
@@ -291,7 +300,15 @@ class NativeStoreMount:
     def mount_fds(self) -> tuple[int, int]:
         """The descriptors bubblewrap itself must receive, in argv order."""
 
-        return (self.configuration_fd, self.credential_fd)
+        if self.stage_fd is None:
+            raise ContractViolation("the Codex credential stage has not been prepared")
+        return (self.configuration_fd, self.stage_fd)
+
+    def check_publication(self) -> BindingCheck:
+        checked = (self.after_reap or self.before_spawn)()
+        if not isinstance(checked, BindingCheck):
+            raise ContractViolation("the native store did not complete its publication check")
+        return checked
 
 
 _F_LINUX_SPECIFIC_BASE = 1024
@@ -415,6 +432,30 @@ class ProcessExchangeError(Exception):
     def __init__(self, result: ProcessResult) -> None:
         super().__init__("contained process conversation failed")
         self.result = result
+
+
+class ProcessPublicationError(ProcessExchangeError):
+    """Reaped native result whose staged credential failed publication."""
+
+    def __init__(self, result: ProcessResult, publication: CredentialPublication) -> None:
+        super().__init__(result)
+        self.publication = publication
+
+
+def _publish_stage(stage: CredentialStage, mount: NativeStoreMount) -> None:
+    assert mount.store_fd is not None
+    try:
+        publication = publish_credential(
+            stage.fd, mount.store_fd, owner_uid=os.fstat(stage.fd).st_uid,
+            check_custody=mount.check_publication,
+        )
+    except CredentialPublicationError as exc:
+        object.__setattr__(mount, "publication", CredentialPublication(
+            replaced=exc.replaced, durable=exc.durable, changed=exc.changed,
+            failure_stage=exc.stage,
+        ))
+        raise
+    object.__setattr__(mount, "publication", publication)
 
 
 class _OwnedStop(ContractViolation):
@@ -626,6 +667,8 @@ class LinuxLauncher:
             "recipe": _sha(Path(__file__)),
             "io_contract": digest("process-io-contract", 1, inspect.getsource(ProcessIO)),
             "lifetime": digest("owned-lifetime", 1, inspect.getsource(finish_owned)),
+            "codex_stage": _sha(Path(inspect.getfile(CredentialStage))),
+            "credential_publication": _sha(Path(inspect.getfile(publish_credential))),
             "policy": self.expected_policy_sha256,
             "launch_profile": self.effective_profile.value,
             "limits": asdict(self.limits),
@@ -700,11 +743,12 @@ class LinuxLauncher:
             for name, value in native_environment().items():
                 args += ["--setenv", name, value]
         if isinstance(native_store, NativeStoreMount) and isinstance(layout, NativeLayout):
+            if native_store.stage_fd is None:
+                raise ContractViolation("the Codex credential stage has not been prepared")
             args += [
-                "--dir", NATIVE_HOME,
+                "--bind-fd", str(native_store.stage_fd), NATIVE_HOME,
                 "--ro-bind-data", str(native_store.configuration_fd), f"{NATIVE_HOME}/config.toml",
                 "--ro-bind-data", str(layout.environments_fd), ENVIRONMENTS_MOUNT,
-                "--bind-fd", str(native_store.credential_fd), f"{NATIVE_HOME}/{CREDENTIAL_FILE}",
                 "--setenv", "CODEX_HOME", NATIVE_HOME,
                 "--setenv", "CODEX_CA_CERTIFICATE", TRUST_BUNDLE,
             ]
@@ -773,6 +817,29 @@ class LinuxLauncher:
         pi_peer: PiPeerRoute | None = None,
     ) -> ProcessResult:
 
+        if isinstance(native_store, NativeStoreMount):
+            if native_store.in_use:
+                raise ContractViolation("the Codex store mount is already in use")
+            object.__setattr__(native_store, "in_use", True)
+            object.__setattr__(native_store, "publication", None)
+        try:
+            return await self._launch_owned(
+                command, workspace=workspace, posture=posture, guard_fds=guard_fds,
+                stdin=stdin, input_limit=input_limit, conversation=conversation,
+                timeout_s=timeout_s, native_store=native_store, pi_peer=pi_peer,
+            )
+        finally:
+            if isinstance(native_store, NativeStoreMount):
+                object.__setattr__(native_store, "in_use", False)
+
+    async def _launch_owned(
+        self, command: tuple[str, ...], *, workspace: Path | None, posture: Posture,
+        guard_fds: tuple[int, ...], stdin: bytes, input_limit: int,
+        conversation: Conversation | None, timeout_s: float,
+        native_store: NativeStoreMount | ClaudeNativeStoreMount | None = None,
+        pi_peer: PiPeerRoute | None = None,
+    ) -> ProcessResult:
+
         started = time.monotonic()
         deadline = asyncio.get_running_loop().time() + timeout_s
         if len(stdin) > input_limit or not math.isfinite(timeout_s) or timeout_s <= 0:
@@ -788,19 +855,58 @@ class LinuxLauncher:
             layout = ClaudeNativeLayout.seal(self.claude_recipe)
         elif native_store is not None:
             layout = NativeLayout.seal(self.vendor)
+        stage: CredentialStage | None = None
+        reaped = False
         try:
-            result = await self._run(
-                command, workspace=workspace, posture=posture, guard_fds=guard_fds,
-                stdin=stdin, deadline=deadline, input_limit=input_limit, conversation=conversation,
-                native_store=native_store, layout=layout,
-                **({"pi_peer": pi_peer} if pi_peer is not None else {}),
-            )
+            if isinstance(native_store, NativeStoreMount):
+                if native_store.store_fd is None:
+                    raise ContractViolation("Codex publication requires the pinned store directory")
+                if not isinstance(native_store.before_spawn(), BindingCheck):
+                    raise ContractViolation("the native store did not complete its binding check")
+                stage = CredentialStage(native_store.credential_fd)
+                object.__setattr__(native_store, "stage_fd", stage.fd)
+                object.__setattr__(native_store, "publication", None)
+                guard_fds = (*guard_fds, stage.guard_fd)
+            try:
+                result = await self._run(
+                    command, workspace=workspace, posture=posture, guard_fds=guard_fds,
+                    stdin=stdin, deadline=deadline, input_limit=input_limit,
+                    conversation=conversation,
+                    native_store=native_store, layout=layout,
+                    **({"pi_peer": pi_peer} if pi_peer is not None else {}),
+                )
+                reaped = True
+            except (ProcessExchangeError, asyncio.CancelledError) as exc:
+                reaped = True
+                if stage is not None and isinstance(native_store, NativeStoreMount):
+                    try:
+                        _publish_stage(stage, native_store)
+                    except CredentialPublicationError as publication_error:
+                        if isinstance(exc, asyncio.CancelledError):
+                            raise exc from publication_error
+                        assert native_store.publication is not None
+                        raise ProcessPublicationError(
+                            exc.result, native_store.publication,
+                        ) from publication_error
+                raise
+            if stage is not None and isinstance(native_store, NativeStoreMount):
+                try:
+                    _publish_stage(stage, native_store)
+                except CredentialPublicationError as exc:
+                    assert native_store.publication is not None
+                    raise ProcessPublicationError(result, native_store.publication) from exc
         except ProcessExchangeError as exc:
             exc.result = replace(exc.result, elapsed_s=time.monotonic() - started)
             raise
         finally:
-            if layout is not None:
-                layout.close()
+            try:
+                if stage is not None:
+                    stage.close(remove=reaped)
+                    assert isinstance(native_store, NativeStoreMount)
+                    object.__setattr__(native_store, "stage_fd", None)
+            finally:
+                if layout is not None:
+                    layout.close()
         return replace(result, elapsed_s=time.monotonic() - started)
 
     async def probe(self, *, deadline: float | None = None) -> None:

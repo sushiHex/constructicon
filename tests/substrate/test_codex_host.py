@@ -56,6 +56,8 @@ def evidence(installed=INSTALLED, **changes) -> dict:
         "custody": {"kind": "maintenance", "generation_floor": 3},
         **installed,
         "relay": {"destinations": {"accepted:chatgpt.com:443": 2}, "denied": {}, "closed": True},
+        "publication": {"replaced": False, "durable": True, "changed": False,
+                        "failure_stage": None},
         "credential": {
             "present": True, "regular_0600": True, "mtime_changed": False, "checked": True,
         },
@@ -189,6 +191,21 @@ def test_a_qualification_of_other_artifacts_is_refused(tmp_path, key):
     changed = {**INSTALLED, key: "changed since"}
     with pytest.raises(ContractViolation, match="other artifacts than are installed"):
         codex_host.sealed_account(sealed_by(record, native_store()), path, changed)
+
+
+@pytest.mark.parametrize("publication", [
+    None, {}, {"replaced": False, "durable": True, "changed": None},
+    {"replaced": False, "durable": False, "changed": False},
+    {"replaced": True, "durable": True, "changed": False},
+    {"replaced": 1, "durable": True, "changed": True},
+    {"replaced": False, "durable": True, "changed": False, "failure_stage": "cleanup"},
+    {"replaced": False, "durable": True, "changed": False, "failure_stage": "private/path"},
+])
+def test_publication_must_be_affirmative_and_consistent(tmp_path, publication):
+    record = evidence(publication=publication)
+    path = written(tmp_path, record)
+    with pytest.raises(ContractViolation):
+        codex_host.sealed_account(sealed_by(record, native_store()), path, INSTALLED)
 
 
 @pytest.mark.parametrize(

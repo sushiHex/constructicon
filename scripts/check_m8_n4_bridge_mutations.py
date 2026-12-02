@@ -126,7 +126,7 @@ MUTANTS = (
     (
         "N5-R12 requested refresh still needs a credential write",
         LANE + "run_startup",
-        'and launched.credential["mtime_changed"] and not faults',
+        'and launched.publication.get("changed") is True and not faults',
         "and not faults",
         T + "test_explicit_refresh_is_measured_only_with_all_existing_facts[write]",
     ),
@@ -388,7 +388,7 @@ MUTANTS = (
     (
         "N4-L6 a measured refresh needs the credential write",
         LANE + "run_startup",
-        'and launched.credential["mtime_changed"] and not faults',
+        'and launched.publication.get("changed") is True and not faults',
         "and not faults",
         T + "test_a_connection_without_a_write_is_not_a_measured_refresh",
     ),
@@ -538,7 +538,7 @@ MUTANTS = (
     (
         "N4-L32 a login must write the credential (CC-2)",
         LANE + "run_login",
-        'if not launched.credential["mtime_changed"]:',
+        'if launched.publication is None or launched.publication.get("changed") is not True:',
         "if False:",
         T + "test_a_login_that_wrote_nothing_is_a_fault",
     ),

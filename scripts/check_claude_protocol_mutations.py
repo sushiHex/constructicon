@@ -773,7 +773,7 @@ LOGIN_RECIPE_MUTANTS = (
     ("Claude launch refuses cross-paired policy and command", LINUX + "argv",
      "or layout.recipe is not self.claude_recipe", "or False",
      NATIVE_TEST + "test_each_recipe_accepts_only_its_paired_fixed_command_and_policy[layout-login]"),
-    ("Claude exchange seals its selected phase", LINUX + "_launch",
+    ("Claude exchange seals its selected phase", LINUX + "_launch_owned",
      "ClaudeNativeLayout.seal(self.claude_recipe)", "ClaudeNativeLayout.seal()",
      NATIVE_TEST + "test_exchange_auto_seals_the_selected_fixed_recipe_and_closes_it[True]"),
     ("Claude launch identity binds its recipe selection", LINUX + "revision",

@@ -99,7 +99,16 @@ async def test_native_starts_with_private_configuration(startup_launcher, tmp_pa
         "HOME": "/tmp/home", "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PWD": "/tmp",
     }
     assert observations["config"]["layers"]
+    # 0.172.0 warns that ``[features].multi_agent`` is deprecated while saying it still
+    # controls the V1 fallback, so the recipe keeps the key (#476).
     assert [warning["params"] for warning in observations["warnings"]] == [{
+        "details": None,
+        "summary": (
+            "`[features].multi_agent` is deprecated. It still controls the V1 fallback. "
+            "`[agents].enabled = false` disables subagent tools even when the model selects a "
+            "subagent version, unless `[features].multi_agent_v2` is enabled."
+        ),
+    }, {
         "details": None,
         "summary": (
             "Codex could not find bubblewrap on PATH. Install bubblewrap with your OS package "

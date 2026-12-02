@@ -7,7 +7,7 @@ production mounts those bytes. They run inside the provisioned zone, beside
 
 from _mutations import run
 
-LAUNCH = "constructicon.substrate.executors.linux:LinuxLauncher._launch"
+LAUNCH = "constructicon.substrate.executors.linux:LinuxLauncher._launch_owned"
 ZONE = (
     "tests/substrate/test_native_egress_bridge.py::"
     "test_a_vendored_native_zone_reads_the_seal_never_the_installed_catalog"

@@ -102,7 +102,8 @@ MUTANTS = (
      READ_TEST + "test_a_refused_turn_keeps_what_the_conversation_observed"),
     ("a clean result from a failed exchange is no answer",
      HANDLE + "_converse",
-     "if exchange_failed and isinstance(outcome, ExecutorSuccess):", "if False:",
+     'if ((exchange_failed and isinstance(outcome, ExecutorSuccess))\n'
+     '            or (publication_faults and not isinstance(outcome, ExecutorFailure))):', "if False:",
      READ_TEST + "test_a_clean_result_salvaged_from_a_failed_exchange_is_refused"),
     ("the read node reports only an accepted text answer",
      ENTRY + "qualification_read_node",

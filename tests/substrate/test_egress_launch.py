@@ -59,7 +59,7 @@ def launcher(tmp_path):
 def mount(tmp_path, socket=None):
     return linux.NativeStoreMount(
         lock_fd=731, configuration_fd=741, credential_fd=742, before_spawn=lambda: None,
-        egress=socket,
+        egress=socket, stage_fd=744,
     )
 
 

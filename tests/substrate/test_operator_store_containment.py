@@ -54,7 +54,8 @@ async def hold(binding):
 
 
 @contextmanager
-def native_mount(binding, held, *, before_spawn=None, egress=None, configuration=CONFIGURATION):
+def native_mount(binding, held, *, before_spawn=None, after_reap=None, egress=None,
+                 configuration=CONFIGURATION):
     """The production layout's two descriptors for one launch, then closed.
 
     The same calls the Codex handle makes: the credential opened relative to
@@ -62,6 +63,7 @@ def native_mount(binding, held, *, before_spawn=None, egress=None, configuration
     """
 
     credential = binding.open_credential(held)
+    directory = binding.credential_directory(held)
     try:
         sealed = sealed_data_fd(configuration)
     except BaseException:
@@ -70,7 +72,9 @@ def native_mount(binding, held, *, before_spawn=None, egress=None, configuration
     try:
         yield NativeStoreMount(
             lock_fd=held.lock_fd, configuration_fd=sealed, credential_fd=credential,
+            store_fd=directory,
             before_spawn=before_spawn or (lambda: binding.check_held(held)), egress=egress,
+            after_reap=after_reap,
         )
     finally:
         os.close(credential)
@@ -107,7 +111,7 @@ def errno_of(action):
     return 0
 
 facts = {'read': credential.read_bytes() == CREDENTIAL}
-# The pinned client's own save pattern: truncate and rewrite the same inode.
+# Writes affect only the per-launch staged copy until post-reap publication.
 with open(credential, 'r+b') as stream:
     stream.truncate(0)
     stream.write(b'native rewrite\n')
@@ -118,7 +122,8 @@ staged = home / 'auth.json.pending'
 staged.write_bytes(b'replacement\n')
 facts['rename_errno'] = errno_of(lambda: os.replace(staged, credential))
 facts['unlink_errno'] = errno_of(lambda: credential.unlink())
-staged.unlink()
+credential.write_bytes(b'native rewrite\n')
+credential.chmod(0o600)
 facts['config'] = config.read_bytes() == CONFIGURATION
 facts['config_write_errno'] = errno_of(lambda: config.write_bytes(b'model = "decoy"\n'))
 environments = home / 'environments.toml'
@@ -145,7 +150,7 @@ print(json.dumps(facts), flush=True)
 """
 
 
-async def test_the_native_layout_binds_only_the_credential_and_the_sealed_files(
+async def test_the_native_layout_stages_the_credential_and_binds_the_sealed_files(
     binding, launcher, tmp_path,
 ):
     """L1 (M8-N4-state-review.md): two host objects in a disposable home, beside
@@ -172,8 +177,8 @@ async def test_the_native_layout_binds_only_the_credential_and_the_sealed_files(
             facts = json.loads(result.stdout)
             denied = {errno.EROFS, errno.EACCES, errno.EPERM}
             assert facts["read"] is True and facts["write"] is True, facts
-            assert facts["rename_errno"] == errno.EBUSY, facts
-            assert facts["unlink_errno"] == errno.EBUSY, facts
+            assert facts["rename_errno"] == 0, facts
+            assert facts["unlink_errno"] == 0, facts
             assert facts["config"] is True and facts["config_write_errno"] in denied, facts
             assert facts["environments"] is True, facts
             assert facts["environments_write_errno"] in denied, facts
@@ -181,9 +186,10 @@ async def test_the_native_layout_binds_only_the_credential_and_the_sealed_files(
             assert facts["codex_home"] == "/tmp/home/.codex" and facts["home"] == "/tmp/home"
             assert facts["store_absent"] and facts["private_parent_absent"], facts
             assert facts["workspace_absent"] and facts["private_fds"] == [], facts
-            # The zone's write reached the store's own inode, through the bind.
+            # Only post-reap publication replaces the canonical inode.
             assert host_credential.read_bytes() == b"native rewrite\n"
-            assert host_credential.stat().st_ino == inode
+            assert host_credential.stat().st_ino != inode
+            assert mount.publication.replaced and mount.publication.durable
             assert sorted(os.listdir(held.store_path)) == ["auth.json"]
             assert binding.check_held(held).binding_digest == binding.sealed.operator_binding_digest
             worker = await launcher.run(
@@ -199,7 +205,7 @@ async def test_the_native_layout_binds_only_the_credential_and_the_sealed_files(
                 "vendor_conformance_qualified": False,
                 "launch_revision": str(launcher.revision),
                 "binding_digest": str(binding.sealed.operator_binding_digest),
-                "native_facts": facts, "in_place_write_kept_the_store_inode": True,
+                "native_facts": facts, "post_reap_publication_replaced_the_store_inode": True,
                 "ordinary_worker_layout_absent": True,
             })
     finally:
@@ -217,18 +223,26 @@ async def test_the_zone_receives_the_checked_object_not_whatever_the_path_names(
     store = held.store_path
     original, substitute = store / "auth.json.checked", store / "auth.json.substitute"
     swapped: list[bool] = []
+    phases: set[str] = set()
 
     def swap_then_check():
-        substitute.write_bytes(b"substituted\n")
-        substitute.chmod(0o600)
-        os.rename(store / "auth.json", original)
-        os.rename(substitute, store / "auth.json")
-        swapped.append(True)
+        phases.add("before-spawn")
+        if not swapped:
+            substitute.write_bytes(b"substituted\n")
+            substitute.chmod(0o600)
+            os.rename(store / "auth.json", original)
+            os.rename(substitute, store / "auth.json")
+            swapped.append(True)
+        return binding.check_held(held)
+
+    def after_reap():
+        phases.add("after-reap")
         return binding.check_held(held)
 
     try:
         async with acquisition_guard(paths) as guard:
-            with native_mount(binding, held, before_spawn=swap_then_check) as mount:
+            with native_mount(binding, held, before_spawn=swap_then_check,
+                              after_reap=after_reap) as mount:
                 result = await launcher.exchange(
                     ("/usr/bin/python3", "-I", "-c",
                      "print(open('/tmp/home/.codex/auth.json', 'rb').read().decode(), end='')"),
@@ -236,6 +250,7 @@ async def test_the_zone_receives_the_checked_object_not_whatever_the_path_names(
                     timeout_s=10, conversation=collect, native_store=mount,
                 )
         assert swapped == [True]
+        assert phases == {"before-spawn", "after-reap"}
         assert result.returncode == result.payload_returncode == 0, result
         assert result.stdout == CREDENTIAL, "the zone saw the path's object, not the checked one"
         write_evidence("n3a-native-layout-descriptor.json", {

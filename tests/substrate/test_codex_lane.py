@@ -40,6 +40,11 @@ from constructicon.substrate.executors.codex_lane import (
     write_evidence,
 )
 from constructicon.substrate.executors.codex_protocol import ExpectedAccount
+from constructicon.substrate.executors.credential_stage import (
+    CredentialFailureStage,
+    CredentialPublication,
+    CredentialPublicationError,
+)
 from constructicon.substrate.executors.egress import EgressDestination, EgressPolicy, EgressRelay
 from constructicon.substrate.executors.linux import ProcessExchangeError, ProcessResult
 from constructicon.substrate.executors.operator_store import BindingCheck
@@ -109,6 +114,7 @@ class Lane:
         self.facts = REGULAR
         self.created = 0
         self.raises: BaseException | None = None
+        self.publication = "automatic"
         # A login (a printing peer, not a scripted app-server) writes the
         # credential it was given; a startup does not unless a test says so.
         printing = native is not None and not hasattr(native, "received")
@@ -131,7 +137,8 @@ class Lane:
     def custody(self) -> Custody:
         return Custody(self.kind, self.lock, self.open_credential, self.check,
                        {"generation_floor": 1}, facts=lambda fd: self.facts,
-                       create_credential=self.create if self.kind == "maintenance" else None)
+                       create_credential=self.create if self.kind == "maintenance" else None,
+                       credential_directory=lambda: self.lock)
 
     def launcher(self):
         lane = self
@@ -148,6 +155,10 @@ class Lane:
                 os.utime(lane.credential, ns=(info.st_atime_ns, info.st_mtime_ns + 10**9))
             if lane.during is not None:
                 lane.during(lane)
+            published = (CredentialPublication(replaced=lane.writes, durable=True,
+                                               changed=lane.writes)
+                         if lane.publication == "automatic" else lane.publication)
+            object.__setattr__(native_store, "publication", published)
             if lane.raises is not None:
                 raise lane.raises
             return lane.result
@@ -222,7 +233,11 @@ async def test_the_login_code_reaches_the_operator_and_never_the_evidence(tmp_pa
     assert command == ("/opt/codex/bin/codex", "login", "--device-auth")
     assert guards == (lane.lock,) and mount.lock_fd == lane.lock
     assert mount.credential_fd == lane.opened[0] and lane.checks == 2
-    assert all(closed(fd) for fd in mount.mount_fds)
+    assert all(closed(fd) for fd in (mount.credential_fd, mount.configuration_fd))
+    assert mount.store_fd == lane.lock and not closed(mount.store_fd)
+    assert evidence["publication"] == {
+        "replaced": True, "durable": True, "changed": True, "failure_stage": None,
+    }
     assert not (tmp_path / "lane").exists()
 
 
@@ -314,7 +329,10 @@ async def test_a_clean_startup_records_the_four_methods_and_nothing_identifying(
     assert evidence["faults"] == [] and evidence["refresh"] == "unmeasured"
     assert evidence["vendor_identity"] == "unverified"
     assert evidence["vendor_conformance_qualified"] is False
-    assert evidence["schema_version"] == 4 and "request_refresh" not in evidence
+    assert evidence["schema_version"] == 6 and "request_refresh" not in evidence
+    assert evidence["publication"] == {
+        "replaced": False, "durable": True, "changed": False, "failure_stage": None,
+    }
     assert [record["params"] for record in lane.native.received
             if record.get("method") == "account/read"] == [{"refreshToken": False}]
     assert evidence["executable"] == {
@@ -340,7 +358,7 @@ async def test_explicit_refresh_sends_only_the_four_startup_methods(tmp_path):
     assert set(evidence) == codex_lane.EXPLICIT_REFRESH_FIELDS == STARTUP_FIELDS | {
         "request_refresh",
     }
-    assert evidence["schema_version"] == codex_lane.EXPLICIT_REFRESH_SCHEMA == 5
+    assert evidence["schema_version"] == codex_lane.EXPLICIT_REFRESH_SCHEMA == 7
     assert evidence["request_refresh"] is True
     assert evidence["refresh"] == "unmeasured" and evidence["faults"] == []
 
@@ -440,6 +458,35 @@ async def test_cancelled_refresh_publishes_no_measured_record(tmp_path):
     with pytest.raises(asyncio.CancelledError):
         await startup(tmp_path, lane=lane, request_refresh=True)
     assert lane.mounts and all(closed(fd) for fd in lane.opened)
+    assert not (tmp_path / "lane").exists()
+
+
+@pytest.mark.parametrize("publication", [None, CredentialPublication(
+    replaced=True, durable=False, changed=True,
+), CredentialPublication(
+    replaced=False, durable=True, changed=False, failure_stage=CredentialFailureStage.CLEANUP,
+)], ids=["missing", "nondurable", "cleanup-failed"])
+async def test_missing_or_nondurable_publication_never_qualifies_refresh(tmp_path, publication):
+    def connected(lane):
+        FakeRelay.instances[-1].destinations["accepted:auth.openai.com:443"] += 1
+
+    lane = Lane(tmp_path, startup_native(), kind="active", writes=True, during=connected)
+    lane.publication = publication
+    _, evidence = await startup(tmp_path, lane=lane, request_refresh=True)
+    assert evidence["refresh"] == "unmeasured"
+    assert "the staged credential was not durably published" in evidence["faults"]
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+async def test_failed_publication_produces_no_refresh_evidence(tmp_path, replaced):
+    lane = Lane(tmp_path, startup_native(), kind="active", writes=True)
+    lane.raises = CredentialPublicationError(
+        replaced=replaced, stage=CredentialFailureStage.REPLACE,
+    )
+    with pytest.raises(CredentialPublicationError) as caught:
+        await startup(tmp_path, lane=lane, request_refresh=True)
+    assert caught.value.replaced is replaced
+    assert all(closed(fd) for fd in lane.opened)
     assert not (tmp_path / "lane").exists()
 
 
@@ -660,8 +707,7 @@ async def test_each_lane_emits_exactly_its_closed_schema(tmp_path):
 
 
 def test_the_design_documents_the_emitted_schema():
-    review = (Path(__file__).parents[2] / "docs" / "plans" / "handoffs"
-              / "M8-N4-state-review.md").read_text(encoding="utf-8")
+    review = (Path(__file__).parents[2] / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
     block = review.split("<!-- lane-evidence-schema -->", 2)[1]
     documented = {
         lane: set(re.findall(r"`([a-z_0-9]+)`", line.split(":", 1)[1]))

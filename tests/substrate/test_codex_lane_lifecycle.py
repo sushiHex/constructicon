@@ -66,7 +66,9 @@ async def test_producer_lane_cleanup_and_published_evidence(tmp_path, monkeypatc
             assert {p.name for p in lane_dir.iterdir()} == {"unexpected"}
         else:
             assert not lane_dir.exists()
-        assert all(closed(fd) for fd in lane.mounts[0][2].mount_fds)
+        mount = lane.mounts[0][2]
+        assert all(closed(fd) for fd in (mount.credential_fd, mount.configuration_fd))
+        assert mount.store_fd == lane.lock and not closed(mount.store_fd)
         path = tmp_path / "startup.json"
         revision = codex_lane.write_evidence(path, evidence)
         published = json.loads(path.read_bytes())

@@ -575,8 +575,8 @@ The pinned generated ``ServerNotification.json`` holds exactly three
 ``account/`` notifications (lines 7596-7610, 7616-7630, 8318-8332).
 ``account/login/completed`` refuses. ``account/rateLimits/updated`` is emitted on
 every token-count event of a turn (``bespoke_event_handling.rs:1676-1701``) and is
-admitted only by its plan rule. ``account/updated`` is ``{authMode, planType}``,
-both keys always serialized (``v2/account.rs:545-548``), and is admitted only
+admitted only by its plan rule. ``account/updated`` adds ``reason`` at 0.172.0;
+the older two-key replay form remains accepted. Both forms are admitted only
 as the exact sealed form (:func:`updated_plan`, owner decision 1 of
 M8-N5-state-review.md). Every other member of either namespace
 still refuses, so an unknown future method fails closed. The
@@ -793,10 +793,11 @@ IDENTITY_FAULT = "the account is not the one this binding sealed"
 def account_identity(reply: Any) -> Digest | None:
     """The account a reading names, as a digest, or ``None`` if it names none.
 
-    The wire names an account by two facts only: ``account.email``, the login,
+    The identity uses two wire facts: ``account.email``, the login,
     and ``workspaceRouting.chatgptAccountId``, the workspace (``v2/account.rs``
-    ``:29-36``, ``:557-571`` at rust-v0.160.1). The vendor's internal user id is
-    not on the wire. Neither value is kept: reversing the digest means guessing
+    ``:29-36``, ``:557-571`` at rust-v0.160.1). The ``userId`` added at 0.172.0
+    is ignored; the identity remains compatible with existing seals. Neither
+    identity value is kept: reversing the digest means guessing
     both the email and the workspace id.
     """
 
@@ -823,8 +824,21 @@ def _exact_updated_plan(record: Mapping[str, Any]) -> str | None:
     if (
         record.get("method") != ACCOUNT_UPDATED or "id" in record
         or "result" in record or "error" in record
-        or not isinstance(params, Mapping) or set(params) != {"authMode", PLAN_TYPE_KEY}
+        or not isinstance(params, Mapping)
+        or set(params) not in ({"authMode", PLAN_TYPE_KEY}, {"authMode", PLAN_TYPE_KEY, "reason"})
         or params["authMode"] != "chatgpt" or type(params[PLAN_TYPE_KEY]) is not str
+    ):
+        return None
+    # rust-v0.172.0, commit 3d86e43b075adeba2193ec5c22ac92f55afd82e6:
+    # codex-rs/app-server/src/request_processors/account_processor/workspace_routing.rs:242-258
+    # checks routing present and unchanged owner_generation (:245-246), then
+    # sets WorkspaceRoutingReady (:249) and sends AccountNotification::Updated (:252-256).
+    # codex-rs/app-server-protocol/src/protocol/v2/account.rs:638-645 serializes
+    # that enum as camelCase. Ordinary reason=None is produced at
+    # codex-rs/app-server/src/request_processors/account_processor.rs:259-268.
+    # Unknown reasons carry no reviewed meaning and remain refusals.
+    if "reason" in params and params["reason"] is not None and (
+        type(params["reason"]) is not str or params["reason"] != "workspaceRoutingReady"
     ):
         return None
     plan: str = params[PLAN_TYPE_KEY]
@@ -834,8 +848,9 @@ def _exact_updated_plan(record: Mapping[str, Any]) -> str | None:
 def updated_plan(record: Mapping[str, Any], expected: ExpectedAccount) -> str | None:
     """The plan an exact ``account/updated`` reports, or ``None`` if it is not exact.
 
-    Exact means ``params`` is ``{"authMode": "chatgpt", "planType": <plan>}`` with
-    no other, missing or null key, the plan a string the binding accepts, and
+    Exact means ``params`` is ``{"authMode": "chatgpt", "planType": <plan>}``,
+    optionally with ``reason`` null or ``"workspaceRoutingReady"`` at 0.172.0,
+    no other or missing key, the plan a string the binding accepts, and
     the record no reply or error. Which literal it may name beyond that is the
     adapter's rule: it must agree with every other notice and with the first
     reading.

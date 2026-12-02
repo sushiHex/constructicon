@@ -39,15 +39,13 @@ def inert_mcp():
     )
 
 
-async def measure(image, guard_root, model, *, files=None, config=None, mcp=False, plugins=False,
-                  packaged_shell=False):
+async def measure(image, guard_root, model, *, files=None, config=None, mcp=False, plugins=False):
     now = datetime.now(UTC)
     dates = tuple(dict.fromkeys([
         now.date().isoformat(), (now + timedelta(seconds=20)).date().isoformat(),
     ]))
     scenario = CombinedScenario(model, dates, "exec_command", {"cmd": "true"},
-                                "unsupported call: exec_command", mcp=mcp, plugins=plugins,
-                                packaged_shell=packaged_shell)
+                                "unsupported call: exec_command", mcp=mcp, plugins=plugins)
 
     async def no_worker(_program):
         raise AssertionError("startup control must not dispatch a worker")
@@ -70,24 +68,20 @@ async def measure(image, guard_root, model, *, files=None, config=None, mcp=Fals
             wire, CWD, no_worker, model=model, base_instructions=BASE_INSTRUCTIONS,
             before_thread=inventory,
         )
-        record["mcp"] = await wire.rpc("mcpServerStatus/list", {})
-        if packaged_shell:
-            record["features"] = await wire.rpc("experimentalFeature/list", {
-                "threadId": record["protocol"]["thread"], "limit": 1000,
-            })
+        # Since 0.172.0 a threadless inventory omits project-scoped servers (#476).
+        record["mcp"] = await wire.rpc("mcpServerStatus/list", {
+            "threadId": record["protocol"]["thread"],
+        })
         record["marker"] = await wire.rpc("fs/readFile", {"path": MARKER})
         await wire.io.close_stdin()
 
     async with placement(image, model=model, scenario=PROBE_PROMPT, tool=scenario.tool,
                          arguments=scenario.arguments, request_check=scenario) as fixture:
         composed, peer, record = fixture
-        record["combined_startup"] = {
-            "model": model, "dates": dates, "packaged_shell": packaged_shell,
-        }
+        record["combined_startup"] = {"model": model, "dates": dates}
         observations, result = await observe(
             composed, peer, guard_root, query=query, record=record,
-            config=controlled_configuration(model, packaged_shell=packaged_shell)
-            if config is None else config,
+            config=controlled_configuration(model) if config is None else config,
             files={MARKER: "absent", **(files or {})},
         )
     assert_outcome(result)
@@ -100,20 +94,6 @@ async def measure(image, guard_root, model, *, files=None, config=None, mcp=Fals
         assert observations[family]["data"][0]["cwd"] == CWD
         assert not observations[family]["data"][0]["errors"]
     assert not observations["plugins"]["marketplaceLoadErrors"]
-    if packaged_shell:
-        assert observations["features"]["nextCursor"] is None
-        flags = {flag["name"]: flag for flag in observations["features"]["data"]}
-        assert flags["shell_zsh_fork"]["enabled"] is True
-        assert flags["shell_zsh_fork"]["stage"] == "underDevelopment"
-        assert flags["shell_zsh_fork"]["defaultEnabled"] is False
-        # This release ignores user opt-outs of the unified-exec backend.
-        # ShellTool is the separate registration gate; the peer also proves
-        # actual declarations and rejects attempted exec_command dispatch.
-        assert flags["shell_tool"]["enabled"] is False
-        assert flags["unified_exec"]["enabled"] is True
-        assert any("Under-development features enabled: shell_zsh_fork." in item.get(
-            "params", {},
-        ).get("message", "") for item in observations["protocol"]["warnings"])
     return observations
 
 
@@ -161,11 +141,13 @@ def assert_hook_attempt(record, enabled, *, completed=False):
 async def test_fresh_recipe_has_no_external_startup_state(placement_image, tmp_path, model):
     record = await measure(placement_image, tmp_path, model)
     assert record["config"]["config"]["model"] == model
-    assert record["requirements"] == {"requirements": None}
+    # ``supportsIndependentSpeedModes`` is a constant capability flag new at 0.172.0 (#476).
+    assert record["requirements"] == {"requirements": None, "supportsIndependentSpeedModes": True}
     # ``workspaceRouting`` is new at rust-v0.160 (re-observed on the bump), and a
     # fresh recipe has none.
+    # ``userId`` is new at 0.172.0 (#476); a fresh recipe has no ChatGPT user.
     assert record["account"] == {
-        "account": None, "requiresOpenaiAuth": False, "workspaceRouting": None,
+        "account": None, "userId": None, "requiresOpenaiAuth": False, "workspaceRouting": None,
     }
     assert not [skill for row in record["skills"]["data"] for skill in row["skills"]]
     assert not [hook for row in record["hooks"]["data"] for hook in row["hooks"]]
@@ -194,7 +176,8 @@ async def test_app_server_refuses_named_profile_before_rpc(placement_image, tmp_
             arguments=("--profile", "fixture"),
         )
     assert_outcome(result, status=1)
-    assert b"Error: --profile only applies to runtime commands and `codex mcp`:" in result.stderr
+    assert (b"Error: --profile only applies to runtime commands, `codex mcp`, and "
+            b"`codex migrate-nfs-db`:") in result.stderr
     assert not peer.requests
     # The bridge already established its one startup connection, but no HTTP
     # request followed. Preserve that failure instead of calling it a clean turn.
@@ -267,20 +250,19 @@ async def test_skill_discovery_and_prompt_inclusion_are_distinct(
 
 @pytest.mark.parametrize("origin", ["json", "toml"])
 async def test_user_hook_discovery_trust_and_disable_have_execution_controls(
-    placement_image, tmp_path, origin, *, model=MODELS[0], packaged_shell=False,
+    placement_image, tmp_path, origin, *, model=MODELS[0],
 ):
     command = ("/usr/bin/python3 -I -c \"from pathlib import Path; "
                f"Path('{MARKER}').write_text('hook')\"")
     hook = {"SessionStart": [{"hooks": [{"type": "command", "command": command, "timeout": 2}]}]}
-    config = controlled_configuration(model, packaged_shell=packaged_shell)
+    config = controlled_configuration(model)
     files = {}
     if origin == "json":
         files[HOME_CONFIG + "/hooks.json"] = json.dumps({"hooks": hook})
     else:
         config += ('\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\n'
                    f'command = {json.dumps(command)}\ntimeout = 2\n')
-    record = await measure(placement_image, tmp_path, model, config=config, files=files,
-                           packaged_shell=packaged_shell)
+    record = await measure(placement_image, tmp_path, model, config=config, files=files)
     hooks = [hook for row in record["hooks"]["data"] for hook in row["hooks"]]
     assert len(hooks) == 1 and hooks[0]["trustStatus"] == "untrusted"
     assert hooks[0]["enabled"] is True
@@ -294,21 +276,13 @@ async def test_user_hook_discovery_trust_and_disable_have_execution_controls(
             f'trusted_hash = {json.dumps(hooks[0]["currentHash"])}\n'
             f'enabled = {str(enabled).lower()}\n'
         )
-        checked = await measure(placement_image, tmp_path, model,
-                                config=selected, files=files, packaged_shell=packaged_shell)
+        checked = await measure(placement_image, tmp_path, model, config=selected, files=files)
         entries = [hook for row in checked["hooks"]["data"] for hook in row["hooks"]]
         assert len(entries) == 1 and entries[0]["trustStatus"] == "trusted"
         assert entries[0]["enabled"] is enabled
-        assert_hook_attempt(checked, enabled, completed=packaged_shell)
+        assert_hook_attempt(checked, enabled)
 
 
-@pytest.mark.parametrize("origin", ["json", "toml"])
-@pytest.mark.parametrize("model", MODELS)
-async def test_packaged_shell_executes_only_the_exact_trusted_hook(
-    placement_image, tmp_path, model, origin,
-):
-    # Same control law, with the release's already-packaged shell selected.
-    # Keep the original missing-shell case as a historical negative control.
-    await test_user_hook_discovery_trust_and_disable_have_execution_controls(
-        placement_image, tmp_path, origin, model=model, packaged_shell=True,
-    )
+# Retired (#476): 0.172.0 removed the packaged zsh, so no positive control shows
+# an exactly-trusted hook running to completion. The negative controls above
+# remain. Restoring a positive control needs a shell in the containment image.

@@ -26,17 +26,16 @@ PERMISSIONS = (
 )
 
 
-def controlled_configuration(model, *, images=False, packaged_shell=False):
+def controlled_configuration(model, *, images=False):
     return configuration(model).replace(
         "view_image = false", f"view_image = {str(images).lower()}",
-    ) + (f"shell_zsh_fork = {str(packaged_shell).lower()}\n"
-         "\n[skills]\ninclude_instructions = false\n[skills.bundled]\nenabled = false\n")
+    ) + "\n[skills]\ninclude_instructions = false\n[skills.bundled]\nenabled = false\n"
 
 
-def environment(date, *, packaged_shell=False):
+def environment(date):
     return (
         "<environment_context>\n  <cwd>/tmp/native-startup</cwd>\n"
-        f"  <shell>{'zsh' if packaged_shell else 'sh'}</shell>\n"
+        "  <shell>sh</shell>\n"
         f"  <current_date>{date}</current_date>\n  <timezone>Etc/UTC</timezone>\n"
         "  <filesystem><workspace_roots><root>/tmp/native-startup</root></workspace_roots>"
         '<permission_profile type="disabled"><file_system type="unrestricted" />'
@@ -105,7 +104,6 @@ class CombinedScenario:
     namespace: str | None = None
     mcp: bool = False
     plugins: bool = False
-    packaged_shell: bool = False
 
     def prefix(self, date):
         context = json.loads(Path(__file__).with_name("fixtures").joinpath(
@@ -121,14 +119,16 @@ class CombinedScenario:
                 tools = json.loads(Path(__file__).with_name("fixtures").joinpath(
                     "native_combined_sol_tools.json",
                 ).read_text())
-            prefix = [{"type": "additional_tools", "role": "developer", "tools": tools},
-                      message("developer", BASE_INSTRUCTIONS)]
+            prefix = [{"type": "additional_tools", "role": "developer", "tools": tools}]
+        # Since 0.172.0 every model carries the base instructions as a developer
+        # message; the top-level `instructions` field is gone (observed, #476).
+        prefix.append(message("developer", BASE_INSTRUCTIONS))
         permissions = [PERMISSIONS, context["plugins"]] if self.plugins else [PERMISSIONS]
         multi_agent = context["sol_multi_agent"] if (
             self.model == MODELS[1] and not self.restricted
         ) else []
         return [*prefix, message("developer", *permissions), *multi_agent,
-                message("user", environment(date, packaged_shell=self.packaged_shell)),
+                message("user", environment(date)),
                 message("user", PROBE_PROMPT)]
 
     def suffix(self):
@@ -150,7 +150,7 @@ class CombinedScenario:
         fixed = fixed_request_fields(self.model)
         expected_keys = set(fixed) | {"input", "client_metadata", "prompt_cache_key"}
         if self.model == MODELS[0]:
-            expected_keys |= {"instructions", "tools"}
+            expected_keys |= {"tools"}
         if set(request) != expected_keys or any(
             canonical(request[key]) != canonical(value) for key, value in fixed.items()
         ):
@@ -163,11 +163,11 @@ class CombinedScenario:
         ):
             raise ValueError("malformed transport annotations")
         if self.model == MODELS[0]:
-            if request.get("instructions") != BASE_INSTRUCTIONS or canonical(
+            if canonical(
                 request.get("tools"),
             ) != canonical(tools_for(images=self.images, restricted=self.restricted, mcp=self.mcp)):
-                raise ValueError("changed native instructions or tools")
-        elif "instructions" in request or "tools" in request:
+                raise ValueError("changed native tools")
+        elif "tools" in request:
             raise ValueError("flattened namespaced model request")
         actual = without_ids(request.get("input"))
         if ordinal == 2 and self.tool == "apply_patch" and not self.restricted and actual:

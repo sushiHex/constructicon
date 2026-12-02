@@ -42,7 +42,6 @@ from tests.substrate.test_operator_store_containment import (
     CONFIGURATION,
     CREDENTIAL,
     KEY,
-    collect,
     hold,
     native_mount,
     normalized,
@@ -52,19 +51,17 @@ from tests.substrate.test_operator_store_containment import binding as binding
 REFRESHED = b"refreshed harmless fixture\n"
 
 REFRESH = r"""
-import json, os
+import json, os, sys
 from pathlib import Path
 home = Path('/tmp/home/.codex')
 credential = home / 'auth.json'
-# The pinned store's own save pattern: truncate and rewrite the same inode.
-with open(credential, 'r+b') as stream:
-    stream.truncate(0)
+# The pinned client's save pattern: a private temporary, fsync, then rename.
+staged = home / 'auth.json.pending'
+with open(staged, 'wb') as stream:
     stream.write(REFRESHED)
     stream.flush()
     os.fsync(stream.fileno())
-# A rename-over replacement cannot reach the bound file at all.
-staged = home / 'auth.json.pending'
-staged.write_bytes(b'replacement\n')
+staged.chmod(0o600)
 try:
     os.replace(staged, credential)
     replace_errno = 0
@@ -74,6 +71,7 @@ print(json.dumps({
     'rewritten': credential.read_bytes() == REFRESHED,
     'replace_errno': replace_errno,
 }), flush=True)
+sys.stdin.readline()
 """.replace("REFRESHED", repr(REFRESHED))
 
 HELPER = r"""#!/usr/bin/python3 -I
@@ -218,7 +216,7 @@ async def launch(launcher, binding, root: Path, plan: dict, policy):
     return json.loads(bytes(output).strip().splitlines()[-1]), relay
 
 
-async def test_refresh_rewrites_in_place_keeps_every_check_and_close_keeps_the_bytes(
+async def test_refresh_replaces_stage_then_publishes_after_reap_and_close_keeps_the_bytes(
     binding, launcher, tmp_path,
 ):
     held = await hold(binding)
@@ -226,6 +224,7 @@ async def test_refresh_rewrites_in_place_keeps_every_check_and_close_keeps_the_b
     credential = store / "auth.json"
     inode = credential.stat().st_ino
     checks: list[object] = []
+    observed_before_reap: list[bool] = []
     paths = AcquisitionPaths(tmp_path, acquisition_id_for("n3c-refresh", 1))
     try:
         async with acquisition_guard(paths) as guard:
@@ -234,18 +233,37 @@ async def test_refresh_rewrites_in_place_keeps_every_check_and_close_keeps_the_b
                 return checks[-1]
 
             with native_mount(binding, held, before_spawn=post_probe) as mount:
+                async def observe_staged_save(io):
+                    # The child blocks on stdin after affirmatively reporting
+                    # its save. Canonical bytes must still be the old bytes.
+                    output = bytearray()
+                    while b"\n" not in output:
+                        chunk = await io.read()
+                        assert chunk, "the staged-save probe never reported completion"
+                        output.extend(chunk)
+                    assert json.loads(output) == {"rewritten": True, "replace_errno": 0}
+                    assert credential.read_bytes() == CREDENTIAL
+                    assert credential.stat().st_ino == inode
+                    observed_before_reap.append(True)
+                    await io.close_stdin()
+                    while await io.read():
+                        pass
+
                 result = await launcher.exchange(
                     ("/usr/bin/python3", "-I", "-c", REFRESH), workspace=None,
                     posture=Posture.READ, guard_fds=(guard, held.lock_fd), timeout_s=10,
-                    conversation=collect, native_store=mount,
+                    conversation=observe_staged_save, native_store=mount,
                 )
             assert result.returncode == result.payload_returncode == 0, result
             facts = json.loads(result.stdout)
-            assert facts == {"rewritten": True, "replace_errno": errno.EBUSY}, facts
+            assert facts == {"rewritten": True, "replace_errno": 0}, facts
+            assert mount.publication.replaced and mount.publication.durable
             checks.append(binding.check_held(held))
         expected = binding.sealed.operator_binding_digest
-        assert [check.binding_digest for check in checks] == [expected, expected]
-        assert credential.stat().st_ino == inode, "the in-place save replaced the inode"
+        assert len(checks) >= 2
+        assert all(check.binding_digest == expected for check in checks)
+        assert observed_before_reap == [True]
+        assert credential.stat().st_ino != inode, "post-reap publication did not replace the inode"
         binding.close_held(held)
         # Cleanup leaves persistent vendor state alone: bytes, not existence.
         assert credential.read_bytes() == REFRESHED
@@ -253,7 +271,7 @@ async def test_refresh_rewrites_in_place_keeps_every_check_and_close_keeps_the_b
         write_evidence("n3c-refresh.json", {
             "schema_version": 1, "credential_free_fixture": True,
             "vendor_conformance_qualified": False,
-            "in_place_rewrite_kept_inode": True, "rename_over_the_bind_refused": True,
+            "staged_rename_succeeded": True, "post_reap_publication_replaced_inode": True,
             "post_probe_and_terminal_checks_accepted": True,
             "store_bytes_preserved_after_close": True,
         })

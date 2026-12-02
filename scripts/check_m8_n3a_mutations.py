@@ -38,7 +38,7 @@ MUTANTS = (
         LAUNCHER + "LinuxLauncher._run",
         "if not isinstance(checked, BindingCheck):",
         "if False:",
-        TEST + "test_only_a_positive_post_probe_check_reaches_spawn[missing]",
+        TEST + "test_only_a_positive_post_probe_check_reaches_spawn[missing-after-stage]",
     ),
     (
         "native store lock is one of the supervisor guards",
@@ -62,10 +62,10 @@ MUTANTS = (
         TEST + "test_the_native_layout_binds_its_descriptors_into_a_disposable_codex_home",
     ),
     (
-        "the credential is bound by its descriptor, never a path",
+        "the staged home is bound by its descriptor, never a path",
         LAUNCHER + "LinuxLauncher.argv",
-        '"--bind-fd", str(native_store.credential_fd), f"{NATIVE_HOME}/{CREDENTIAL_FILE}"',
-        '"--bind", str(native_store.credential_fd), f"{NATIVE_HOME}/{CREDENTIAL_FILE}"',
+        '"--bind-fd", str(native_store.stage_fd), NATIVE_HOME',
+        '"--bind", str(native_store.stage_fd), NATIVE_HOME',
         TEST + "test_the_native_layout_binds_its_descriptors_into_a_disposable_codex_home",
     ),
     (

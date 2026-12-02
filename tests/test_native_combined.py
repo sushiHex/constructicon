@@ -26,13 +26,13 @@ from tests.test_native_provider import request_bytes, transact
 
 @pytest.mark.parametrize("name,expected", [
     ("native_combined_tools.json",
-     "5c4eb4222231029c8481fb5d0275ce9e6439ee73ff0bdb4446ae7de381645aa5"),
+     "0e6cb3a7f9c188484dbe99964e551556cd998b18950f443c31239fc15142fe1b"),
     ("native_combined_sol_tools.json",
-     "06cf7dcf767a8f6b35a11191fa677690c796e03e35bbb637b64b708e0c496863"),
+     "e835ffc83317e190c00c23914e8ccbd68fd5f91487f762efeb5c925174001576"),
     ("native_combined_mcp_tools.json",
      "19d0ce92c181de4ef0a5256c3a256695c4207f2346f28a3bdba69002f2c800c5"),
     ("native_combined_context.json",
-     "be9e009b12e23ecf51472047ae79868fd98ff518cc8505a2fe94e7d52eb67299"),
+     "3e51fb96408a685b3418b2b7ab1a246c906cbe9d8323e32eec0f6830c12ab431"),
 ])
 def test_previously_observed_tool_goldens_are_pinned(name, expected):
     value = json.loads(Path(__file__).with_name("fixtures").joinpath(name).read_text())
@@ -51,7 +51,7 @@ def request_for(scenario, ordinal):
                "client_metadata": {}, "prompt_cache_key": "test",
                "input": [{"id": f"item_{index}", **item} for index, item in enumerate(items)]}
     if scenario.model == MODELS[0]:
-        request.update(instructions=BASE_INSTRUCTIONS, tools=tools_for())
+        request.update(tools=tools_for())
     return request
 
 
@@ -91,7 +91,8 @@ def test_conversation_refuses_uncontrolled_context_and_outputs(scenario, damage)
         del inputs[-3]["id"]
     elif damage == "flattened":
         if scenario.model == MODELS[0]:
-            del request["instructions"]
+            # The pre-0.172.0 shape: base instructions as a root field.
+            request["instructions"] = BASE_INSTRUCTIONS
         else:
             request["tools"] = tools_for()
     elif damage == "changed-tool-schema":
@@ -111,10 +112,9 @@ def test_conversation_refuses_uncontrolled_context_and_outputs(scenario, damage)
     elif damage == "generation-setting":
         request["store"] = True
     elif damage == "changed-instructions":
-        if scenario.model == MODELS[0]:
-            request["instructions"] = "different"
-        else:
-            inputs[1]["content"][0]["text"] = "different"
+        base = 0 if scenario.model == MODELS[0] else 1
+        assert inputs[base]["content"][0]["text"] == BASE_INSTRUCTIONS
+        inputs[base]["content"][0]["text"] = "different"
     with pytest.raises(ValueError):
         scenario(request, 3 if damage == "third-request" else 2)
 
@@ -172,7 +172,7 @@ def test_mcp_positive_control_never_broadens_the_empty_recipe():
     request = request_for(scenario, 1)
     request["tools"] = tools_for(mcp=True)
     replace(scenario, mcp=True)(request, 1)
-    with pytest.raises(ValueError, match="instructions or tools"):
+    with pytest.raises(ValueError, match="changed native tools"):
         scenario(request, 1)
 
 
@@ -283,28 +283,6 @@ def test_hook_attempt_after_last_rpc_cannot_escape_the_owned_capture(tail):
         assert_hook_attempt(record, False)
 
 
-def test_shell_selection_is_an_exact_context_variant(scenario):
-    from dataclasses import replace
-
-    from tests.native_combined import controlled_configuration
-
-    selected = replace(scenario, packaged_shell=True)
-    request = request_for(selected, 1)
-    # Pin independently; generating both sides from prefix() alone is no proof.
-    context = request["input"][-2]["content"][0]["text"]
-    assert "<shell>zsh</shell>" in context
-    assert "<shell>sh</shell>" in request_for(scenario, 1)["input"][-2]["content"][0]["text"]
-    selected(request, 1)
-    with pytest.raises(ValueError, match="context or conversation"):
-        scenario(request, 1)
-    for model in MODELS:
-        base = controlled_configuration(model)
-        assert "shell_zsh_fork = false" in base
-        assert controlled_configuration(model, packaged_shell=True) == base.replace(
-            "shell_zsh_fork = false", "shell_zsh_fork = true",
-        )
-
-
 @pytest.mark.parametrize("phase", ["untrusted", "trusted", "disabled"])
 async def test_native_hook_matrix_cannot_skip_a_phase(monkeypatch, phase):
     from tests.substrate import test_combined_startup_origins as native
@@ -314,30 +292,28 @@ async def test_native_hook_matrix_cannot_skip_a_phase(monkeypatch, phase):
     async def measure(*_args, **kwargs):
         ordinal = len(calls)
         calls.append(kwargs)
-        assert kwargs["packaged_shell"] is True
         enabled = ordinal != 2
         trusted = ordinal != 0
-        record = completed_hook_record()
-        record["hooks"]["data"][0]["hooks"][0].update(
-            trustStatus="trusted" if trusted else "untrusted", enabled=enabled,
-            key="fixture-key", currentHash="fixture-hash",
-        )
-        if not (enabled and trusted):
-            record["wire"] = []
-            record["marker"]["dataBase64"] = "YWJzZW50"
+        attempted = enabled and trusted
         if ("untrusted", "trusted", "disabled")[ordinal] == phase:
-            # A failed attempt is not non-execution; a missing marker is not
-            # positive execution even when native events claim completion.
-            if ordinal == 1:
-                record["marker"]["dataBase64"] = "YWJzZW50"
-            else:
-                record["wire"] = completed_hook_record()["wire"]
-        return retain_hook_stdout(record)
+            # An attempt is not non-execution; no attempt is not the failed-attempt control.
+            attempted = not attempted
+        return retain_hook_stdout({
+            "hooks": {"data": [{"hooks": [{
+                "trustStatus": "trusted" if trusted else "untrusted", "enabled": enabled,
+                "key": "fixture-key", "currentHash": "fixture-hash",
+            }]}]},
+            "marker": {"dataBase64": "YWJzZW50"},
+            "wire": [{"received": {"method": method, "params": {"run": {
+                "status": "failed", "entries": [{"kind": "error", "text":
+                                                  "No such file or directory (os error 2)"}],
+            }}}} for method in ("hook/started", "hook/completed")] if attempted else [],
+        })
 
     monkeypatch.setattr(native, "measure", measure)
     with pytest.raises(AssertionError):
-        await native.test_packaged_shell_executes_only_the_exact_trusted_hook(
-            None, None, MODELS[0], "json",
+        await native.test_user_hook_discovery_trust_and_disable_have_execution_controls(
+            None, None, "json",
         )
     assert len(calls) == ("untrusted", "trusted", "disabled").index(phase) + 1
 

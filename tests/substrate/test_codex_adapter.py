@@ -65,9 +65,14 @@ from constructicon.substrate.executors.codex_protocol import (
     decode_turn,
     unavailable_outcome,
 )
+from constructicon.substrate.executors.credential_stage import (
+    CredentialFailureStage,
+    CredentialPublication,
+)
 from constructicon.substrate.executors.linux import (
     LinuxLauncher,
     ProcessExchangeError,
+    ProcessPublicationError,
     ProcessResult,
 )
 from constructicon.substrate.git import acquisition as acquisition_module
@@ -877,6 +882,26 @@ async def test_an_account_email_in_the_stream_never_reaches_the_outcome():
     assert EMAIL not in json.dumps(outcome.model_dump(mode="json"))
 
 
+@pytest.mark.parametrize("refused", [False, True])
+async def test_an_account_user_id_never_reaches_an_accepting_or_refused_outcome(refused):
+    sentinel = "synthetic-user-id-do-not-persist-476"
+    before = {**managed(), "userId": sentinel}
+    after = {**managed(**({"email": "other@example.invalid"} if refused else {})),
+             "userId": sentinel}
+    native = clean_native(accounts=[{"result": before}, {"result": after}])
+    conversation = await converse(native)
+    assert sentinel in b"".join(native.emitted).decode()
+    assert conversation.gate_completed and bool(conversation.faults) is refused
+    outcome = unavailable_outcome(
+        conversation.faults, conversation.observation, FINISHED, requested_model="gpt-5.6-sol",
+    ) if refused else decode_turn(
+        conversation.observation, FINISHED, requested_model="gpt-5.6-sol",
+    )
+    assert outcome.status == ("failure" if refused else "success")
+    assert sentinel not in conversation.observation.raw
+    assert sentinel not in json.dumps(outcome.model_dump(mode="json"))
+
+
 async def test_an_account_notification_mid_turn_discards_the_turn():
     """The only in-band signal for the window the two readings cannot cover."""
     native = clean_native(records=[ACCOUNT_NOTICE, completed(answer="done")])
@@ -1464,6 +1489,19 @@ async def test_an_exact_account_update_passes_before_during_and_after_the_turn()
     assert "account/updated" not in conversation.observation.raw
 
 
+@pytest.mark.parametrize("reason", [None, "workspaceRoutingReady"])
+async def test_pinned_account_update_reasons_pass_at_every_conversation_boundary(reason):
+    notice = exact_update()
+    notice["params"]["reason"] = reason
+    native = clean_native(
+        early=[notice], before_turn_reply=[notice],
+        records=[notice, completed()], trailing=[notice],
+    )
+    conversation = await converse(native)
+    assert conversation.faults == () and conversation.gate_completed
+    assert "account/updated" not in conversation.observation.raw
+
+
 @pytest.mark.parametrize("script", [
     # A notice before the reading must agree with the literal the reading establishes.
     {"early": [exact_update("prolite")]},
@@ -1778,6 +1816,43 @@ async def test_a_failed_conversation_still_decodes_the_evidence_it_carried(
     assert outcome.error.exit_code == 1 and outcome.elapsed_s == 3.0
     # The salvage is the point: the evidence the error carried survives.
     assert outcome.output == "done"
+
+
+@pytest.mark.parametrize("process_failed", [False, True], ids=["clean-process", "failed-process"])
+@pytest.mark.parametrize("publication", [
+    CredentialPublication(False, False, None, CredentialFailureStage.SOURCE_CHECK),
+    CredentialPublication(True, False, True, CredentialFailureStage.DIRECTORY_SYNC),
+    CredentialPublication(True, True, True, CredentialFailureStage.CLEANUP),
+], ids=["before-replace", "after-replace", "durable-cleanup-failure"])
+async def test_production_outcome_preserves_closed_publication_diagnostics(
+    tmp_path, portable_binding, substituted_guard, publication, process_failed,
+):
+    code = 1 if process_failed else 0
+    process = ProcessResult(code, b"", b"private stderr", 3.0, payload_returncode=code)
+    failure = ProcessPublicationError(process, publication)
+    failure.__cause__ = OSError("private/path TOKEN account@example.invalid")
+    launcher = bare_launcher(
+        clean_native(), raises=failure, raises_after_conversation=True,
+    )
+    handle = await materialized(launcher, tmp_path, portable_binding[1:])
+    outcome = await handle.execute(TaskSpec(instruction="x"), workspace=None, grants=GRANTS)
+    assert outcome.status == "failure"
+    detail = outcome.error.detail
+    diagnostic = json.loads(detail.split("; ", 1)[0])["credential_publication"]
+    assert diagnostic == {
+        "failure_stage": publication.failure_stage.value,
+        "replaced": publication.replaced, "durable": publication.durable,
+        "changed": publication.changed,
+    }
+    assert len(detail) <= 4096
+    serialized = json.dumps(outcome.model_dump(mode="json"))
+    for private in ("private/path", "TOKEN", "account@example.invalid", "private stderr"):
+        assert private not in serialized
+    if process_failed:
+        assert outcome.error.kind == "exit" and outcome.error.exit_code == 1
+        assert outcome.output == "done"
+    else:
+        assert outcome.error.kind == "unavailable" and outcome.output is None
 
 
 async def test_an_aborted_conversation_refuses_rather_than_decoding_its_result(

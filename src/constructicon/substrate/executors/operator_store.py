@@ -261,6 +261,12 @@ class StoreMaintenance:
             _close(fd)
         os.fsync(self._opened.store_fd)
 
+    def credential_directory(self) -> int:
+        """Borrow the pinned directory under maintenance custody (ADR 0028)."""
+
+        self.check()
+        return self._opened.store_fd
+
 
 def _require_token(value: object, *, field: str) -> str:
     if type(value) is not str or not value or value.strip() != value or "\x00" in value:
@@ -1202,6 +1208,12 @@ class BindingStore:
         if held.closed or held._opened.closed:
             raise ContractViolation("native store lock is unavailable")
         return open_credential(held._opened)
+
+    def credential_directory(self, held: HeldStoreLock) -> int:
+        """Borrow the pinned store directory while its retained lock is held."""
+
+        self.check_held(held)
+        return held._opened.store_fd
 
     def close_candidate(self, candidate: OpenedBundle) -> None:
         _close_opened(candidate)

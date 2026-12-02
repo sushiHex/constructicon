@@ -152,6 +152,8 @@ def sealed_account(
         for key, fields in NESTED_FIELDS.items()
     ):
         raise ContractViolation("the sealed qualification is not a closed startup record")
+    if not codex_lane.accepted_publication(record["publication"]):
+        raise ContractViolation("the sealed qualification has invalid publication evidence")
     custody, gate, process, relay, credential, readback, observation = (
         record[key] for key in NESTED_FIELDS
     )
