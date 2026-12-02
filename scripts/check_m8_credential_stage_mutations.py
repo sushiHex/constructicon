@@ -47,6 +47,21 @@ MUTANTS = (
      "stage = CredentialFailureStage.DIRECTORY_SYNC\n                os.fsync(store_fd)",
      "stage = CredentialFailureStage.DIRECTORY_SYNC\n                pass",
      T + "test_unchanged_credential_is_synced_without_replacement[True]"),
+    ("17 bounded failure phase", PUBLISH, "stage = CredentialFailureStage.REPLACE",
+     "stage = CredentialFailureStage.COPY",
+     T + "test_publication_failure_stage_is_closed_path_free_and_preserves_durability[replace]"),
+    ("18 cleanup preserves durable fact", PUBLISH,
+     "replaced=replaced, stage=CredentialFailureStage.CLEANUP,\n"
+     "                durable=durable, changed=changed,",
+     "replaced=replaced, stage=CredentialFailureStage.CLEANUP,\n"
+     "                durable=False, changed=changed,",
+     T + "test_publication_failure_stage_is_closed_path_free_and_preserves_durability[cleanup]"),
+    ("19 cleanup preserves unchanged fact", PUBLISH,
+     "replaced=replaced, stage=CredentialFailureStage.CLEANUP,\n"
+     "                durable=durable, changed=changed,",
+     "replaced=replaced, stage=CredentialFailureStage.CLEANUP,\n"
+     "                durable=durable, changed=None,",
+     T + "test_publication_failure_stage_is_closed_path_free_and_preserves_durability[cleanup]"),
 )
 
 if __name__ == "__main__":
