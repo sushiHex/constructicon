@@ -101,7 +101,7 @@ from constructicon.substrate.executors.operator_store import (
     inherit_maintenance,
 )
 
-LANE_SCHEMA = 4
+LANE_SCHEMA = 6
 """The lane evidence's closed shape. 3 added the installed catalog's digest and its
 seal's beside the client's (``executable``); 4 adds the account the first reading
 named (``gate.account``, a digest). ``check_evidence`` accepts only the
@@ -142,20 +142,20 @@ LOGIN_FIELDS = frozenset({
     "schema_version", "lane", "custody", "adapter_revision", "protocol_revision",
     "launch_revision", "runtime_digest", "executable", "configuration_digest", "egress",
     "relay", "credential", "process", "vendor_identity", "vendor_conformance_qualified",
-    "faults",
+    "faults", "publication",
 })
 """The closed login record; the state review's schema block lists the same keys."""
 STARTUP_FIELDS = LOGIN_FIELDS | {
     "methods_sent", "withheld_methods", "gate", "readback", "observation", "refresh", "hold_s",
 }
 """The closed startup record, likewise."""
-EXPLICIT_REFRESH_SCHEMA = 5
+EXPLICIT_REFRESH_SCHEMA = 7
 EXPLICIT_REFRESH_FIELDS = STARTUP_FIELDS | {"request_refresh"}
 """Explicit active startup records add the selected refresh policy. Selection
 does not prove a request was sent or a refresh occurred. ``methods_sent`` records
 successfully written method names only, and the measured-refresh verdict needs
 its existing connection, write and lifecycle facts. Default lanes continue to
-emit schema 4, which the qualification checkers require."""
+emit schema 6, which the qualification checkers require."""
 
 
 @dataclass(frozen=True)
@@ -169,6 +169,7 @@ class Custody:
     detail: Mapping[str, Any]
     facts: Callable[[int], tuple[int, int, int]] = credential_facts
     create_credential: Callable[[], None] | None = None
+    credential_directory: Callable[[], int] | None = None
 
 
 def maintenance_custody(maintenance: StoreMaintenance) -> Custody:
@@ -176,6 +177,7 @@ def maintenance_custody(maintenance: StoreMaintenance) -> Custody:
         "maintenance", maintenance.lock_fd, maintenance.open_credential, maintenance.check,
         {"generation_floor": maintenance.generation_floor},
         create_credential=maintenance.create_credential,
+        credential_directory=maintenance.credential_directory,
     )
 
 
@@ -192,6 +194,7 @@ async def active_custody(store: BindingStore) -> AsyncIterator[Custody]:
             "active", held.lock_fd, lambda: store.open_credential(held),
             lambda: store.check_held(held),
             {"binding_digest": str(store.check_held(held).binding_digest)},
+            credential_directory=lambda: store.credential_directory(held),
         )
     finally:
         store.close_held(held)
@@ -258,6 +261,7 @@ class Launched:
     denied: dict[str, int]
     relay_closed: bool
     credential: dict[str, bool]
+    publication: dict[str, bool | None] | None = None
 
 
 async def launch(
@@ -267,8 +271,8 @@ async def launch(
 ) -> Launched:
     """One native launch in the real zone, behind the relay, under custody.
 
-    After the exchange it measures, rather than assumes, what the verdict needs:
-    the credential's own metadata through the descriptor that was bound, and a
+    After the exchange it measures what the verdict needs: publication facts,
+    the canonical credential reopened after possible replacement, and a
     terminal custody check (CC-2, RL-4).
     """
 
@@ -285,6 +289,8 @@ async def launch(
             mount = NativeStoreMount(
                 lock_fd=custody.lock_fd, configuration_fd=mount_fds[1],
                 credential_fd=mount_fds[0], before_spawn=custody.check, egress=leaf,
+                store_fd=(custody.credential_directory()
+                          if custody.credential_directory is not None else None),
             )
             try:
                 result = await launcher.exchange(
@@ -294,7 +300,15 @@ async def launch(
                 )
             except ProcessExchangeError as exc:
                 result, exchange_failed = exc.result, True
-        mode, links, _ = custody.facts(mount_fds[0])
+        # The canonical inode can have been atomically replaced. Judge the
+        # publication fact and reopen the selected canonical file, never the
+        # original descriptor, which intentionally still names the old inode.
+        after_fd = custody.open_credential()
+        try:
+            mode, links, _ = custody.facts(after_fd)
+            mtime_changed = os.fstat(after_fd).st_mtime_ns != before
+        finally:
+            os.close(after_fd)
         try:
             custody.check()
             checked = True
@@ -308,9 +322,13 @@ async def launch(
             credential={
                 "present": links == 1,
                 "regular_0600": stat.S_ISREG(mode) and stat.S_IMODE(mode) == 0o600,
-                "mtime_changed": os.fstat(mount_fds[0]).st_mtime_ns != before,
+                "mtime_changed": mtime_changed,
                 "checked": checked,
             },
+            publication=({"replaced": mount.publication.replaced,
+                          "durable": mount.publication.durable,
+                          "changed": mount.publication.changed}
+                         if mount.publication is not None else None),
         )
     finally:
         for fd in mount_fds:
@@ -341,6 +359,8 @@ def launch_faults(launched: Launched) -> list[str]:
         (result.returncode == 0 and result.payload_returncode == 0,
          "the native client did not exit cleanly"),
         (launched.relay_closed, "the relay did not close cleanly"),
+        (launched.publication is not None and launched.publication.get("durable") is True,
+         "the staged credential was not durably published"),
         (launched.credential["checked"], "the terminal custody check failed"),
         (launched.credential["present"] and launched.credential["regular_0600"],
          "the credential is not one regular 0600 file after the run"),
@@ -375,6 +395,7 @@ def _base(lane: str, custody: Custody, launcher: LinuxLauncher, policy: EgressPo
         "relay": {"destinations": launched.destinations, "denied": launched.denied,
                   "closed": launched.relay_closed},
         "credential": dict(launched.credential),
+        "publication": launched.publication,
         "process": _process(launched),
         "vendor_identity": "unverified",
         "vendor_conformance_qualified": False,
@@ -388,8 +409,8 @@ async def run_login(
 ) -> dict[str, Any]:
     """The unmodified client's device login; its output reaches ``out`` only.
 
-    Maintenance only (CC-1): a login rewrites the credential in place, and ADR
-    0021 allows that only after a durable withdrawal. ``first_login`` creates
+    Maintenance only (CC-1): a login replaces the staged credential, and ADR
+    0021 allows login only after a durable withdrawal. ``first_login`` creates
     the empty credential file the bind needs, create-exclusive, under the same
     custody (runbook S2).
     """
@@ -413,7 +434,7 @@ async def run_login(
     )
     faults = [DENIAL_FAULT] if launched.denied else []
     faults += launch_faults(launched)
-    if not launched.credential["mtime_changed"]:
+    if launched.publication is None or launched.publication.get("changed") is not True:
         faults.append("the device login wrote no credential")
     return {**_base("login", custody, launcher, policy, executable, configuration, launched),
             "faults": faults}
@@ -500,7 +521,8 @@ async def run_startup(
     reading = conversation.before_spend
     refreshed = (
         launched.destinations.get("accepted:" + REFRESH_DESTINATION, 0) > 0
-        and launched.credential["mtime_changed"] and not faults
+        and launched.publication is not None
+        and launched.publication.get("changed") is True and not faults
     )
     return {
         **_base("startup", custody, launcher, policy, executable, configuration, launched),

@@ -284,6 +284,24 @@ A maintenance contribution is a fixed Graph of a writer and a checker. Its
 acceptance is a journal-minted merge attestation plus a history proof. It does
 not install its candidate: `merge_verified` is not part of that Graph.
 
+### Codex credential publication
+
+The native launcher copies the operator credential into a private per-run
+tmpfs directory. The client can lock, unlink and replace files there. After
+process teardown the launcher checks custody and publishes only validated
+`auth.json` bytes. An interrupted rotation before publication can require a
+new subscription login. See [ADR 0028](adr/0028-the-launcher-publishes-a-staged-codex-credential.md).
+
+The login and startup records carry a separate `publication` field. Its
+`replaced`, `durable` and `changed` fields describe the credential operation.
+Process status and qualification faults describe the run. A null publication
+means there is no affirmative publication result.
+
+<!-- lane-evidence-schema -->
+- login: `schema_version`, `lane`, `custody`, `adapter_revision`, `protocol_revision`, `launch_revision`, `runtime_digest`, `executable`, `configuration_digest`, `egress`, `relay`, `credential`, `publication`, `process`, `vendor_identity`, `vendor_conformance_qualified`, `faults`
+- startup adds: `methods_sent`, `withheld_methods`, `gate`, `readback`, `observation`, `refresh`, `hold_s`
+<!-- lane-evidence-schema -->
+
 ## Agent authoring and introspection
 
 M5 adds surfaces, never another workflow representation:

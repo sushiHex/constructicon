@@ -772,6 +772,7 @@ async def device_login_to(peer: IssuerPeer, launcher, binding, root: Path) -> di
         "stderr_bytes": len(launched.result.stderr),
         "stderr": launched.result.stderr.decode(errors="replace")[:600],
         "credential_changed": launched.credential["mtime_changed"],
+        "publication": launched.publication,
     }
 
 
@@ -802,6 +803,7 @@ async def test_the_zone_trust_store_decides_what_the_device_login_trusts(
     for run in (refused, accepted, stranger):
         assert run["accepted"] >= 1 and run["sessions"], run
         assert run["returncode"] != 0 and run["credential_changed"] is False, run
+        assert run["publication"] == {"replaced": False, "durable": False, "changed": None}, run
         assert all(session["error"] is None for session in run["sessions"]), run
     assert {s["alert"] for s in refused["sessions"]} == {"TLSV1_ALERT_UNKNOWN_CA"}, refused
     assert all(s["request"] is None for s in refused["sessions"]), refused
@@ -943,6 +945,7 @@ async def test_account_read_recovers_from_a_401_exactly_as_its_case_allows(
         "connections": policy.connections,
         "methods_sent": run["methods_sent"], "faults": run["faults"], "gate": run["gate"],
         "refresh": run["refresh"], "relay": run["relay"], "credential": run["credential"],
+        "publication": run["publication"],
         "requests": peer.log, "sessions": peer.sessions, "vendor_errors": errors,
     }
     write_evidence(f"n5-account-{case}.json", evidence)
@@ -973,7 +976,10 @@ def judge(case, run, peer, errors, policy, credential, seeded, inode) -> None:
     assert all(entry["account"] == "fixture" for entry in log if entry["bearer"]), log
     assert all(entry["grant"] for entry in posts), log
     assert sorted(os.listdir(credential.parent)) == ["auth.json"]
-    assert credential.stat().st_ino == inode and run["credential"]["regular_0600"], run
+    changed = case not in {"refused", "unrouted"}
+    assert run["publication"] == {"replaced": changed, "durable": True, "changed": changed}
+    assert (credential.stat().st_ino != inode) is changed
+    assert run["credential"]["regular_0600"], run
     stored = json.loads(credential.read_bytes())["tokens"]
     assert stored["account_id"] == native_account.ACCOUNT_ID
     held = (native_account.classify(stored["access_token"], "access"),
@@ -1126,8 +1132,8 @@ async def test_explicit_refresh_of_a_nonexpired_managed_token_is_measured_only_w
     """The pinned client at the fake destinations, with no age-based trigger.
 
     The omitted default leaves the accepted old credential alone. The selected
-    request refreshes it, and only endpoint activity, an in-place credential
-    change and clean readback together count as measured. Native CI alone runs
+    request refreshes it, and only endpoint activity, durable staged publication
+    and clean readback together count as measured. Native CI alone runs
     the binary; portable collection and the control test do not launch it.
     """
     credential, seeded = valid_credential
@@ -1175,7 +1181,10 @@ async def test_explicit_refresh_of_a_nonexpired_managed_token_is_measured_only_w
                for s in peer.sessions), peer.sessions
     assert {s["sni"] for s in peer.sessions} <= {native_account.BACKEND, native_account.ISSUER}
     assert sorted(os.listdir(credential.parent)) == ["auth.json"]
-    assert credential.stat().st_ino == inode and run["credential"]["regular_0600"] is True
+    changed = case in {"clean", "unauthorized"}
+    assert run["publication"] == {"replaced": changed, "durable": True, "changed": changed}
+    assert (credential.stat().st_ino != inode) is changed
+    assert run["credential"]["regular_0600"] is True
     account_requests = [request for request in requests if request["method"] == "account/read"]
     assert len(account_requests) == 1
     assert account_requests[0]["params"]["refreshToken"] is (case != "default")
@@ -1184,14 +1193,15 @@ async def test_explicit_refresh_of_a_nonexpired_managed_token_is_measured_only_w
     )
     posts = [entry for entry in peer.log if entry["path"] == native_account.TOKEN]
     if case == "default":
-        assert run["schema_version"] == 4 and "request_refresh" not in run
+        assert run["schema_version"] == codex_lane.LANE_SCHEMA and "request_refresh" not in run
         assert posts == [] and run["relay"]["destinations"].get(
             "accepted:" + codex_lane.REFRESH_DESTINATION, 0) == 0
         assert run["credential"]["mtime_changed"] is False and credential.read_bytes() == seeded
         assert all(entry["status"] != 401 for entry in peer.log)
         assert run["refresh"] == "unmeasured"
     else:
-        assert run["schema_version"] == 5 and run["request_refresh"] is True
+        assert run["schema_version"] == codex_lane.EXPLICIT_REFRESH_SCHEMA
+        assert run["request_refresh"] is True
         assert posts and all(post["grant"] for post in posts)
         assert run["relay"]["destinations"]["accepted:" + codex_lane.REFRESH_DESTINATION] >= 1
         assert posts[0]["refresh_token"] == "old"

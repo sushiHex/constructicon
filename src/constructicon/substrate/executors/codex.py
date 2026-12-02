@@ -2087,6 +2087,8 @@ class CodexOperatorHandle:
                 configuration_fd=mount_fds[1],
                 credential_fd=mount_fds[0],
                 before_spawn=before_spawn,
+                store_fd=store.credential_directory(held),
+                after_reap=lambda: store.check_held(held),
             )
             self.active = asyncio.create_task(self._exchange(
                 (provider.binary, *APP_SERVER_ARGUMENTS),
