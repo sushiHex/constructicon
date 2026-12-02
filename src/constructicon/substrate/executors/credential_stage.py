@@ -52,6 +52,18 @@ def _checked(info: os.stat_result, owner_uid: int) -> None:
         raise ContractViolation("the staged credential has invalid metadata")
 
 
+def _read_exact(fd: int, length: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = length
+    while remaining:
+        chunk = os.read(fd, remaining)
+        if not chunk:
+            raise ContractViolation("the credential changed during comparison")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
 def publish_credential(
     stage_fd: int, store_fd: int, *, owner_uid: int,
     check_custody: Callable[[], object],
@@ -131,10 +143,17 @@ def publish_credential(
                 remaining_bytes = copied
                 while remaining_bytes:
                     length = min(65536, remaining_bytes)
-                    if os.read(target, length) != os.read(old, length):
+                    if _read_exact(target, length) != _read_exact(old, length):
                         same = False
                         break
                     remaining_bytes -= length
+            old_final = os.fstat(old)
+            old_selected = os.stat(CREDENTIAL_FILE, dir_fd=store_fd, follow_symlinks=False)
+            if (any(getattr(old_final, name) != getattr(old_info, name)
+                    for name in unchanged_fields)
+                    or (old_selected.st_dev, old_selected.st_ino)
+                    != (old_info.st_dev, old_info.st_ino)):
+                raise ContractViolation("the canonical credential changed during publication")
             if same:
                 check_custody()
                 os.fsync(old)
