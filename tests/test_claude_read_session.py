@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -85,11 +87,7 @@ def synthetic_receipt(evidence, package, manifest, pins, bindings):
     )
 
 
-@pytest.fixture
-def consumer_world(tmp_path):
-    record = binding_record()
-    evidence = tmp_path / "evidence"
-    evidence.mkdir()
+def synthetic_d2_predecessors(tmp_path, record, evidence):
     for phase in ("d2-preserve", "d2-verify"):
         package, manifest, pins, bindings = build(tmp_path, record, phase, evidence)
         synthetic_receipt(evidence, package, manifest, pins, bindings)
@@ -116,6 +114,14 @@ def consumer_world(tmp_path):
             + "\n"
         ).encode()
     )
+
+
+@pytest.fixture
+def consumer_world(tmp_path):
+    record = binding_record()
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    synthetic_d2_predecessors(tmp_path, record, evidence)
     for phase in ("controller-verify", "launch-verify", "checker-verify", "parents"):
         package, manifest, pins, bindings = build(tmp_path, record, phase, evidence)
         synthetic_receipt(evidence, package, manifest, pins, bindings)
@@ -127,6 +133,195 @@ def consumer_world(tmp_path):
                         "pre-reload-inventory.json",
                         b'{"highest_generation": 1, "withdrawn": true}\n')
     return record, evidence
+
+
+@pytest.mark.parametrize("occupied", [False, True], ids=["compose", "occupied-launch-drift"])
+def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, occupied):
+    """Run the generated Bash and guard behind a closed, synthetic host transport."""
+    bash = git_bash()
+    record = binding_record()
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    caller = tmp_path / "unrelated-caller"
+    caller.mkdir()
+    caller_drift = caller / "drift"
+    caller_drift.mkdir()
+    (caller_drift / "existing").write_bytes(b"unrelated cwd artifact")
+    home = tmp_path / "guest-home"
+    home.mkdir()
+    boot = tmp_path / "boot"
+    boot.write_bytes((record["values"]["EXPECTED_BOOT"] + "\n").encode())
+    profiles = tmp_path / "apparmor-profiles"
+    profiles.write_bytes(b"synthetic installed profile\n")
+    drift_calls = tmp_path / "drift-calls"
+    drift_tool = tmp_path / "fake-drift.py"
+    drift_tool.write_bytes((
+        "import sys\nfrom pathlib import Path\n"
+        f"with Path({drift_calls.as_posix()!r}).open('ab') as f: f.write(b'x')\n"
+        f"sys.stdout.buffer.write({record['pins']['drift_stdout'].encode()!r})\n"
+    ).encode())
+    record["pins"]["drift_sha256"] = commands.sha(drift_tool.read_bytes())
+    verifiers = {
+        "controller-verify": ("controller", "m8_host_artifacts.py", "verify-controller"),
+        "launch-verify": ("launch", "claude_host_artifacts.py", "verify"),
+    }
+    fake_records = {}
+    for phase, (role, script, subcommand) in verifiers.items():
+        workspace = home / role
+        workspace.mkdir()
+        helper = workspace / script
+        raw = session.json_bytes({"synthetic_verifier": role})
+        fake_records[phase] = raw
+        expected_stdin = profiles.read_bytes() if role == "launch" else b""
+        helper.write_bytes((
+            "import sys\n"
+            f"assert sys.argv[1] == {subcommand!r}\n"
+            f"assert sys.stdin.buffer.read() == {expected_stdin!r}\n"
+            f"sys.stdout.buffer.write({raw!r})\n"
+        ).encode())
+        record["pins"][role + "_helper_sha256"] = commands.sha(helper.read_bytes())
+    synthetic_d2_predecessors(tmp_path, record, evidence)
+
+    revision = commands.operator_revision()
+    target, alias = "fixture@127.0.0.1", "offline-fixture"
+
+    def execute(phase, role):
+        package, manifest, pins, bindings = build(tmp_path, record, phase, evidence)
+        captures = tmp_path / (phase + "-captures")
+        captures.mkdir()
+        grant_path = tmp_path / (phase + "-grant")
+        write(grant_path, {
+            "schema_version": 1,
+            "phase": phase,
+            "package_manifest": manifest,
+            "operator_revision": revision,
+            "controller_commit": bindings.controller_commit,
+            "bindings_sha256": pins["bindings_sha256"],
+            "boot": bindings.values["EXPECTED_BOOT"],
+            "target_sha256": commands.sha((target + "\0" + alias).encode()),
+            "checks": dict.fromkeys(commands.COMMON_CHECKS | commands.PHASES[phase].checks, True),
+        })
+        directory = home / commands.remote_name(bindings, phase, manifest)
+        argv_seen = []
+
+        def fake_host(argv, **kwargs):
+            argv_seen.append(argv)
+            if argv[0] == session.SCP:
+                assert argv[-1] == f"{target}:{directory.name}/"
+                files = sorted(package.iterdir())
+                assert sorted(argv[2 + len(session.ssh_options(alias)):-1]) == sorted(
+                    session._copy_path(path) for path in files
+                )
+                for path in files:
+                    (directory / path.name).write_bytes(path.read_bytes())
+                return subprocess.CompletedProcess(argv, 0)
+            assert argv[0] == session.SSH and argv[-2] == target
+            program = argv[-1]
+            if program.startswith("/usr/bin/python3"):
+                # Synthetic HOME custody only. The real mkdir and shell run below.
+                assert directory.name in shlex.split(program)[-1]
+                return subprocess.CompletedProcess(argv, int(directory.exists()))
+            if program.startswith("test "):
+                # Resolve the actual readback argv against fixture guest paths.
+                read_command = program.split(" && ", 1)[1]
+                _, guest_path, owner, limit = shlex.split(read_command)[-4:]
+                assert owner == "operator"
+                relative = Path(guest_path).relative_to("/home/fixture")
+                raw = (home / relative).read_bytes()
+                assert len(raw) <= int(limit)
+                kwargs["stdout"].write(raw)
+                return subprocess.CompletedProcess(argv, 0)
+            if program.startswith('cd "$HOME/'):
+                # Substitute only the synthetic host's fixed absolute resources.
+                source = (directory / "phase.sh").read_bytes()
+                assert source.startswith(b"#!/bin/bash\nset -Eeuo pipefail -C\numask 077\n")
+                script = source.decode()
+                for old, new in {
+                    "/usr/bin/python3": shlex.quote(Path(sys.executable).as_posix()),
+                    "/proc/sys/kernel/random/boot_id": shlex.quote(boot.as_posix()),
+                    "/home/fixture/" + role: (home / role).as_posix(),
+                    'subprocess.Popen([str(tool)]': 'subprocess.Popen([sys.executable, str(tool)]',
+                    'Path("/usr/local/bin/m8-host-drift")': f"Path({drift_tool.as_posix()!r})",
+                    "sudo -n /usr/bin/cat /sys/kernel/security/apparmor/profiles":
+                        "/usr/bin/cat " + shlex.quote(profiles.as_posix()),
+                }.items():
+                    script = script.replace(old, new)
+                assert "sudo " not in script and "/usr/local/bin/m8-host-drift" not in script
+                (directory / "fixture-phase.sh").write_bytes(script.encode())
+                if occupied and phase == "launch-verify":
+                    (directory / "drift").mkdir()
+                    (directory / "drift/stdout").write_bytes(b"prior capture")
+                # Keep the real cd and package checksum checks. The copied script
+                # is checked before the test invokes its host-substituted twin.
+                assert program.endswith("/bin/bash phase.sh < /dev/null")
+                program = program.removesuffix("/bin/bash phase.sh < /dev/null")
+                program += "/bin/bash fixture-phase.sh < /dev/null"
+            else:
+                assert program.startswith("umask 077;")
+            return subprocess.run(
+                [bash, "-c", program], **{**kwargs, "cwd": caller, "env": {
+                    **os.environ, "HOME": home.as_posix(),
+                }},
+            )
+
+        status = session.one_phase(
+            package, manifest, revision, evidence, grant_path, captures, target, alias,
+            commands.sha(grant_path.read_bytes()), run=fake_host,
+        )
+        assert len(argv_seen) == 4
+        if occupied and phase == "launch-verify":
+            assert status == {"completed": True, "returncode": 1, "timed_out": False}
+            assert (evidence / "launch-verify.stderr").read_bytes() == b"drift-guard-refused\n"
+            assert (evidence / "launch-verify.stdout").read_bytes() == b""
+            assert {p.name: p.read_bytes() for p in (directory / "drift").iterdir()} == {
+                "stdout": b"prior capture",
+            }
+            assert not list((home / role).glob("*.json"))
+            assert not list((home / role).glob("*.txt"))
+            with pytest.raises(commands.Refused):
+                commands.check_phase_receipt(bindings, phase, evidence)
+            return directory
+
+        assert commands.completed_zero(status), (evidence / (phase + ".stderr")).read_bytes()
+        assert commands.completed_zero(session.readback(
+            package, manifest, revision, evidence, "verification", captures, target, alias,
+            run=fake_host,
+        ))
+        assert len(argv_seen) == 5
+        guest_path, _, _, slot = commands.readback_spec(bindings, phase, "verification", manifest)
+        expected_name = record["namespace"] + "-" + phase + ".json"
+        assert guest_path == f"/home/fixture/{role}/{expected_name}"
+        assert (home / role / expected_name).read_bytes() == fake_records[phase]
+        assert (evidence / slot).read_bytes() == fake_records[phase]
+
+        def retained_files():
+            return {
+                path: path.read_bytes()
+                for root in (home, evidence, captures, package)
+                for path in root.rglob("*")
+                if path.is_file()
+            }
+
+        retained_before_checks = retained_files()
+        for _ in range(2):
+            validated_pins, validated_bindings = commands.validated_package(
+                package, manifest, revision, evidence,
+            )
+            assert validated_pins["phase"] == phase
+            commands.check_phase_receipt(validated_bindings, phase, evidence)
+        assert retained_files() == retained_before_checks
+        assert len(argv_seen) == 5
+        assert (directory / "drift/stdout").read_bytes() == record["pins"]["drift_stdout"].encode()
+        assert (directory / "drift/stderr").read_bytes() == b""
+        assert json.loads((directory / "drift/status.json").read_bytes()) == {
+            "launch_requested": True, "returncode": 0,
+        }
+        return directory
+
+    phase_dirs = [execute(phase, role) for phase, (role, _, _) in verifiers.items()]
+    assert len(set(phase_dirs)) == 2
+    assert (caller_drift / "existing").read_bytes() == b"unrelated cwd artifact"
+    assert drift_calls.read_bytes() == (b"x" if occupied else b"xx")
 
 
 def test_isolated_real_entry_compiles_exclusive_package(tmp_path):
