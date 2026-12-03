@@ -5038,3 +5038,18 @@ absence marker. The recorded result was checked against that producer without
 repeating or changing the remote command. The living implementation record and
 [issue verdict](https://github.com/sushiHex/constructicon/issues/45#issuecomment-6712963468)
 retain the scope and limits.
+
+## Controller and launch verification staging — #308
+
+The retained October 25 recovery records and an isolated reproduction of the
+two identical historical guard bodies establish the shared-cwd failure.
+Controller created `$PWD/drift`; launch refused with status 1, empty stdout and
+`drift-guard-refused` before a second drift call. The reproduction used a fake
+drift process and temporary directories.
+
+The current Claude READ entry already gives the verification pair distinct
+exclusive staging directories. Its receipt readbacks take the namespace-specific
+JSON from the independently bound controller and launch workspaces.
+The composition proof covers those two phases. The preparation census retains
+the limits for historical installation, OBSERVE and uncertain-withdrawal
+recovery. Issue #308 remains open.
