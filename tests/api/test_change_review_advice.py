@@ -369,7 +369,7 @@ async def test_the_node_accepts_only_a_bounded_text_success(outcome, codes):
     assert sent[0].context == () and sent[0].response_schema is None
 
 
-def test_the_instruction_requests_a_concrete_scenario_without_inventing_behavior():
+def test_the_instruction_requests_a_structural_check_and_missing_caller_contract():
     summary = summary_of(
         "def calculate(value):\n    return value + 17\n",
         "def calculate(value):\n    return value + 29\n",
@@ -379,14 +379,8 @@ def test_the_instruction_requests_a_concrete_scenario_without_inventing_behavior
     instruction = route.instruction_for(summary)
     framing, separator, body = instruction.partition("\nSummary: ")
     assert separator
-    assert (
-        "For a reported symbol, give at least one concrete test scenario with an input or "
-        "condition and an expected observable result."
-    ) in framing
-    assert (
-        "When the summary does not specify that behavior, explicitly label the scenario "
-        "and its expected result as hypothetical."
-    ) in framing
+    assert "what to look for at the top level before and after the change" in framing
+    assert "which caller input exercises the edit and what result that caller should observe" in framing
     assert body == json.dumps(
         summary.model_dump(mode="json"), sort_keys=True, separators=(",", ":"),
         ensure_ascii=False, allow_nan=False,
