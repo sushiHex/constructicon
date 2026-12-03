@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -22,6 +23,7 @@ from constructicon.core.address import ExecutionPath, RunId
 from constructicon.core.channel import ChannelMessage, reply_message_id, request_message_id
 from constructicon.core.control import (
     ChannelMessageSummary,
+    ChannelReplyResult,
     ControlCode,
     ControlRejected,
     DetailRef,
@@ -50,6 +52,7 @@ from examples.change_review import (
     review_graph,
 )
 from examples.change_review_batch_text import render_batch_text
+from examples.change_review_handback_status import read_handback
 
 MAX_FILES = 16
 MAX_RESPONSE_BYTES = 256 * 1024
@@ -444,6 +447,52 @@ def observe(system: Constructicon, control: ControlPlane, run_id: RunId) -> dict
     return bounded_response(response)
 
 
+def observe_handback(
+    control: ControlPlane, response: dict[str, Any], report_path: Path, pin: str,
+) -> dict[str, Any]:
+    report = read_handback(report_path, pin)
+    reply = report.reply_command
+    command_id = reply.command.command_id
+    file = next((item for item in response["files"] if item["file_id"] == report.file_id), None)
+    if (
+        report.batch_root.run_id != response["run_id"]
+        or file is None or file["request"] is None or file["reply"] is None
+        or file["request"]["message_id"] != str(report.request_id)
+        or reply.request_id != report.request_id
+        or file["reply"]["message_id"] != str(reply.message_id)
+        or file["reply"]["detail"] != reply.detail.model_dump(mode="json")
+        or re.fullmatch(r"cmd-[0-9a-f]{64}", command_id) is None
+    ):
+        raise ValueError("batch_handback_reply_mismatch")
+    command = control.commands_status(OPERATOR, command_id)
+    if (
+        isinstance(command, ControlRejected) or command.operation != "channels_reply"
+        or command.actor_id != OPERATOR.actor_id or command.state != "committed"
+        or command.detail is None
+    ):
+        raise ValueError("batch_handback_command_mismatch")
+    completed = ChannelReplyResult.model_validate(read_detail(control, command.detail)["response"])
+    if completed != reply.model_copy(update={
+        "command": reply.command.model_copy(update={"replayed": False}),
+    }):
+        raise ValueError("batch_handback_command_mismatch")
+
+    window = report.native_window
+    return {
+        "source": "pinned_operator_handback",
+        "report_sha256": pin,
+        "file_id": report.file_id,
+        "request_id": str(report.request_id),
+        "reply_message_id": str(reply.message_id),
+        "reply_command_id": command_id,
+        "native_run_id": window.run_id,
+        "accepted_read_sha256": window.accepted_read_sha256,
+        "metering": window.metering.model_dump(mode="json", exclude={"detail"}),
+        "backend_request_count": None,
+        "backend_request_count_coverage": "unknown",
+    }
+
+
 async def wait_for_settlement(
     system: Constructicon,
     control: ControlPlane,
@@ -507,6 +556,10 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
         files = prepare_batch(args.repository, args.before_commit, args.after_commit, args.path)
     elif args.command == "reply" and len(args.advice.encode("utf-8")) > MAX_ADVICE_BYTES:
         raise ValueError("batch_advice_bytes_exceeded: advice exceeds 4096 UTF-8 bytes")
+    report_path = getattr(args, "handback", None)
+    report_pin = getattr(args, "handback_sha256", None)
+    if (report_path is None) != (report_pin is None):
+        raise ValueError("batch_handback_requires_path_and_pin")
     db = args.state / "review.db"
     if files is None and not db.is_file():
         raise ValueError("review_store_missing: submit a review batch first")
@@ -562,6 +615,11 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
             )
             settled = await wait_for_settlement(system, control, run_id, file_id=args.file_id)
         response = observe(system, control, run_id)
+        if args.command == "status":
+            response["native_handback"] = (
+                observe_handback(control, response, report_path, report_pin)
+                if report_path is not None else None
+            )
         if submission is not None:
             response["submission"] = submission.model_dump(mode="json")
         if reply is not None:
@@ -594,6 +652,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     submit.add_argument("--key", required=True)
     status = commands.add_parser("status", help="read retained state without starting recovery")
     status.add_argument("--run-id", required=True)
+    status.add_argument("--handback", type=Path, help="one retained operator handback JSON")
+    status.add_argument("--handback-sha256", help="trusted SHA-256 of the handback file")
     reply = commands.add_parser(
         "reply", help="advise one retained file as the fixed local operator"
     )

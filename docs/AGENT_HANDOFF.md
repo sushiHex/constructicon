@@ -16,6 +16,16 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Batch status can read one pinned operator handback (#493)
+
+The normal batch status command checks an optional pinned handback against the
+matching member, request, reply detail and committed command. Native metering
+stays scoped to that operator-supplied window. Without a report native usage
+is unavailable, and missing cost or request counts stay unknown. The command
+reads retained state without replaying a reply or starting a worker. The batch
+journal has no native-origin binding. The report and its trusted pin remain in
+operator custody.
+
 ## Bounded WRITE workspace population evidence (#348)
 
 The trusted WRITE bootstrap emits exact phase markers for init, index-pack,

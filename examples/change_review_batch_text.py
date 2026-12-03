@@ -107,6 +107,22 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
         "estimate", "estimate_coverage", "confirmed_charge", "confirmed_charge_coverage",
     ))
 
+    if "native_handback" in response:
+        handback = response["native_handback"]
+        if handback is None:
+            lines.append("native_handback: unavailable (no operator report supplied)")
+        else:
+            lines.extend([
+                "native_handback:",
+                "One operator-supplied window. The batch verifies reply correspondence. "
+                "Native observations come from the pinned report and stay separate from the root.",
+                *(f"  {name}: {data(handback[name])}" for name in (
+                    "file_id", "reply_message_id", "native_run_id", "accepted_read_sha256",
+                    "report_sha256", "backend_request_count", "backend_request_count_coverage",
+                )),
+                *(f"  {name}: {data(value)}" for name, value in handback["metering"].items()),
+            ])
+
     # All file identities/statuses remain visible even if optional payloads do
     # not fit. Paths and identities are producer-bounded, not interpreted here.
     for item in response["files"]:
