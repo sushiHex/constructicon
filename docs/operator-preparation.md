@@ -48,3 +48,38 @@ paths, occupied-output refusal, changed-cwd execution/readback agreement and
 repeatable read-only checks that perform no acquisition. This census adds no
 executor, adapter or approval. Until those consumers have that evidence, the
 universal phase-output ownership outcome in #308 remains open.
+
+## Standalone replacement used in #489
+
+The [selected #489 window](https://github.com/sushiHex/constructicon/issues/489)
+used a private, single-window wrapper around the historical installer steps.
+The public preparation entries above have no standalone installation command.
+The wrapper reused the repository's bounded transport capture helper and handed
+off to the existing M9 supervisor after installation.
+
+| Private wrapper step | Producer and readback ownership |
+| --- | --- |
+| Local check, claim and boot discovery | The initial check requires the wrapper directory to contain only its reviewed files and manifest. The one-start claim ties the wrapper to the selected window. Bootstrap records the current boot, and the qualification compile records the selected package before installation starts. |
+| Stage and LR8 | The wrapper claims one guest directory for the pinned install scripts and verifies the copied bytes. LR8 preserves the prior controller workspace, prepares the candidate workspace, and emits the comparison result. The wrapper captures each operation under its own name in an exclusive local capture directory. |
+| Conditional LR9 and R17 | The wrapper checks the retained LR8 comparison before allowing removal. LR9 preserves the comparison workspace; R17 recreates the controller workspace and reports provenance and wheel digests. The wrapper records separate checked results. |
+| R18 and R19 | Staging, judgment and installed-tree verification use the R17 workspace. The service import check also writes its result there. The wrapper reads back each operation through its own captured stdout and retains separate checked results for the qualification handoff. |
+
+The retained #489 records report all eight transports completed, a positive LR8
+mismatch, a verified installed tree with zero differences, and a passing service
+import check. The shared guest workspace is an explicit handoff across phases.
+It does not imply that the phase-specific local captures were shared.
+
+In an offline check of a hash-verified wrapper copy, the service import step
+refused before transport when its predecessor record was missing or present
+only in the caller's current directory. From an unrelated current directory it
+consumed the record at the wrapper-owned location and retained the result there
+using a fake transport. This checks local path binding for one step.
+
+The checked records rely on the wrapper's current-window custody and exclusive
+captures. Taken alone, a predecessor record does not independently establish
+which installation invocation produced it. No historical misexecution was
+observed. Before qualifying a reusable standalone installer, bind each checked
+record to its producer invocation, selected source and boot, and verify that
+binding before the consuming step runs. Exercise the complete chain through a
+closed fake platform, including occupied outputs, interrupted phases and
+repeatable checks that cannot acquire.
