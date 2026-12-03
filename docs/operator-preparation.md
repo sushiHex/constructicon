@@ -61,13 +61,13 @@ off to the existing M9 supervisor after installation.
 | --- | --- |
 | Local check, claim and boot discovery | The initial check requires the wrapper directory to contain only its reviewed files and manifest. The one-start claim ties the wrapper to the selected window. Bootstrap records the current boot, and the qualification compile records the selected package before installation starts. |
 | Stage and LR8 | The wrapper claims one guest directory for the pinned install scripts and verifies the copied bytes. LR8 preserves the prior controller workspace, prepares the candidate workspace, and emits the comparison result. The wrapper captures each operation under its own name in an exclusive local capture directory. |
-| Conditional LR9 and R17 | The wrapper checks the retained LR8 comparison before allowing removal. LR9 preserves the comparison workspace; R17 recreates the controller workspace and reports provenance and wheel digests. The wrapper records separate checked results. |
+| Conditional LR9 and R17 | The wrapper checks the retained LR8 comparison before allowing removal. LR9 preserves the comparison workspace. R17 recreates the controller workspace and reports provenance and wheel digests. The wrapper records separate checked results. |
 | R18 and R19 | Staging, judgment and installed-tree verification use the R17 workspace. The service import check also writes its result there. The wrapper reads back each operation through its own captured stdout and retains separate checked results for the qualification handoff. |
 
 The retained #489 records report all eight transports completed, a positive LR8
 mismatch, a verified installed tree with zero differences, and a passing service
-import check. The shared guest workspace is an explicit handoff across phases.
-It does not imply that the phase-specific local captures were shared.
+import check. The guest workspace carries explicit handoffs across phases, and
+each operation has its own local capture.
 
 In offline checks of a hash-verified wrapper copy, the removal step reproduced
 the checked comparison from retained LR8 evidence. Missing comparison stdout
