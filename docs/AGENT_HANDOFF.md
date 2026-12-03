@@ -16,6 +16,20 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Structural review advice follows the facts available in the packet — #486
+
+For added or removed definitions the instruction requests an observable top-level
+name and kind check on each revision. For a body-only edit it asks for the
+caller input and expected outcome needed to write a behavioral test.
+In a matched offline comparison, blind review accepted the revised advice on
+both retained cases and one previously unused change. The old instruction
+missed the specified criterion on all three. The two proposed structural
+checks ran against both pairs of committed source blobs. This small sample
+does not establish native model behavior or general advice quality.
+
+The summary schema is unchanged. New framing changes instruction and route
+identities. Retained packets and journals use their original pinned tooling.
+
 ## One addressed batch member can use the existing native reply path — #471
 
 The new offline preparation entry selects an explicit retained file identity,
