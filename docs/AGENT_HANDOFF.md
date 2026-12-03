@@ -5053,3 +5053,17 @@ JSON from the independently bound controller and launch workspaces.
 The composition proof covers those two phases. The preparation census retains
 the limits for historical installation, OBSERVE and uncertain-withdrawal
 recovery. Issue #308 remains open.
+
+## Standalone controller installation boundary — #308
+
+The private #489 wrapper used an exclusive local capture directory, a separate
+guest script staging directory and one guest controller workspace with explicit
+handoffs. The retained records establish the scoped installation and import
+check. A hash-verified wrapper copy with fake transport checked the retained
+LR8 comparison handoff and the service import predecessor path from an
+unrelated directory.
+
+The checked records depend on the reviewed wrapper and its window. They do
+not independently establish producer invocation identity when read alone.
+The census now records that boundary. This adds no public installer or
+whole-installation rehearsal. Broader #308 remains open.
