@@ -35,8 +35,10 @@ async def custody(read_custody, monkeypatch):
 
     async def run(self, command, **kwargs):
         assert state["held"] == 1
-        if kwargs.get("input_kind") == "task":
-            state["calls"].append((command, kwargs))
+        if kwargs["input_kind"] == "artifact":
+            return ProcessResult(0, b"checkout:completed\n", b"", 0.01, payload_returncode=0)
+        assert kwargs["input_kind"] == "task"
+        state["calls"].append((command, kwargs))
         return ProcessResult(0, b"worker text", b"", 0.01, payload_returncode=0)
 
     monkeypatch.setattr(LinuxLauncher, "run", run)

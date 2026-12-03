@@ -7,6 +7,8 @@ import copy
 import io
 import os
 import random
+import shutil
+import subprocess
 import sys
 import tarfile
 import threading
@@ -25,12 +27,12 @@ from constructicon.core.identity import digest
 from constructicon.core.manifest import CapabilityBinding, CapabilityLease
 from constructicon.core.run import RunLease
 from constructicon.core.workspace import LeaseContext, StaleAcquisition, acquisition_id_for
-from constructicon.substrate.executors.linux import ProcessLimits
+from constructicon.substrate.executors.linux import ProcessLimits, ProcessResult
 from constructicon.substrate.git.acquisition import AcquisitionPaths, acquisition_guard
 from constructicon.substrate.git.authority import GitAuthority
 from constructicon.substrate.git.contained import ContainedWorkspaceProvider
 from constructicon.substrate.git.process import GitProcess
-from tests.gitworld import push_to_main, seed_authority
+from tests.gitworld import SEED_CALC, push_to_main, seed_authority
 from tests.substrate.test_linux_containment import launcher as launcher
 
 LINUX = pytest.mark.skipif(
@@ -489,6 +491,209 @@ async def test_recovery_cannot_close_the_current_or_an_unrelated_epoch(provider)
     with pytest.raises(ValueError):
         await provider.reconcile(context(epoch=2), (bad,))
     assert not provider.closure.is_closed(acquired.resource.paths)
+
+
+_GIT_PHASES = ("init", "index-pack", "update-ref", "checkout")
+_PRIVATE_DIAGNOSTIC = "credential-like-marker"
+_PORTABLE_STAGING = r"""
+import subprocess
+import sys
+
+run = subprocess.run
+program, executable, failure_phase, reason, private, *arguments = sys.argv[1:]
+
+def launch_git(args, **kwargs):
+    assert args[0] == "/usr/bin/git"
+    if args[1] == failure_phase:
+        print(private, file=sys.stderr)
+        if reason == "spawn-failed":
+            return run(["./missing-test-git", *args[1:]], **kwargs)
+        return run([executable, "--fixture-forced-error", *args[1:]], **kwargs)
+    return run([executable, *args[1:]], **kwargs)
+
+subprocess.run = launch_git
+sys.argv = [sys.argv[0], *arguments]
+exec(program)
+"""
+
+
+async def test_write_population_publishes_checkout_receipt_with_exact_tree(read_export):
+    provider = read_export
+    provider.posture = Posture.WRITE
+    raw_run = _portable_staging_run(provider, "", "")
+
+    async def run(*args, **kwargs):
+        result = await raw_run(*args, **kwargs)
+        assert result.stdout == b"checkout:completed\n", result.stderr
+        assert result.payload_returncode == 0
+        return result
+
+    provider.launcher.run = run
+    acquired = await provider.acquire(context(posture=Posture.WRITE))
+    await acquired.materialize()
+
+    view = acquired.resource
+    stage = Path(view.path)
+    assert view.ready
+    assert (stage / "calc.py").read_text() == SEED_CALC
+    head = subprocess.run(
+        [provider.git, "rev-parse", "HEAD"], cwd=stage, capture_output=True, check=True,
+    )
+    assert head.stdout.decode().strip() == view.base
+
+
+@pytest.mark.parametrize("phase", _GIT_PHASES)
+@pytest.mark.parametrize("reason", ["git-failed", "spawn-failed"])
+async def test_write_population_names_git_failure_and_keeps_raw_detail_private(
+    read_export, phase, reason,
+):
+    provider = read_export
+    provider.posture = Posture.WRITE
+    provider.launcher.run = _portable_staging_run(provider, phase, reason)
+    acquired = await provider.acquire(context(posture=Posture.WRITE))
+
+    with pytest.raises(ContractViolation) as raised:
+        await acquired.materialize()
+
+    view = acquired.resource
+    assert str(raised.value) == (
+        f"contained staging initialization failed [phase={phase}; reason={reason}]"
+    )
+    assert not view.ready
+    assert not (Path(view.path) / "calc.py").exists()
+
+
+def _portable_staging_run(provider, phase, reason):
+    # Substitute the Linux launcher, retaining the actual trusted Python setup
+    # and Git. Each injected subprocess fault occurs at a real invocation.
+    async def run(command, *, workspace, stdin, **kwargs):
+        assert command[:3] == ("/usr/bin/python3", "-I", "-c")
+        assert kwargs["input_kind"] == "artifact"
+        assert kwargs["posture"] is Posture.WRITE
+        os.fstat(kwargs["guard_fds"][0])
+        private = f"{_PRIVATE_DIAGNOSTIC} {workspace}"
+        environment = {
+            key: os.environ[key] for key in ("PATH", "SystemRoot") if key in os.environ
+        }
+        environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        git = shutil.which(provider.git)
+        assert git is not None
+        child = await asyncio.to_thread(
+            subprocess.run, [
+                sys.executable, "-I", "-c", _PORTABLE_STAGING,
+                command[3], git, phase, reason, private, *command[4:],
+            ], input=stdin, cwd=workspace, env=environment,
+            timeout=10, capture_output=True, check=False,
+        )
+        if phase:
+            assert private.encode() in child.stderr, child.stderr
+            assert child.stdout == f"{phase}:{reason}\n".encode()
+        return ProcessResult(
+            child.returncode, child.stdout, child.stderr, 0,
+            payload_returncode=child.returncode,
+        )
+
+    return run
+
+
+@pytest.mark.parametrize(("result", "reason"), [
+    (ProcessResult(0, b"checkout:completed\n", b"", 0, timed_out=True), "timeout"),
+    (ProcessResult(0, b"checkout:completed\n", b"", 0, bound_exceeded="stdout"), "output-bound"),
+    (ProcessResult(0, b"checkout:completed\n", b"", 0), "aborted"),
+    (ProcessResult(0, b"checkout:completed\n", b"", 0, payload_returncode=1), "aborted"),
+    (ProcessResult(1, b"init:git-failed\n", b"", 0), "aborted"),
+    (ProcessResult(1, b"init:git-failed\n", b"", 0, payload_returncode=0), "aborted"),
+    (ProcessResult(0, b"", b"", 0, payload_returncode=None), "aborted"),
+    (ProcessResult(0, b"", b"", 0, payload_returncode=0), "aborted"),
+    (ProcessResult(1, b"checkout:completed\n", b"", 0, payload_returncode=1), "aborted"),
+    (ProcessResult(1, b"init:unknown\n", b"", 0, payload_returncode=1), "aborted"),
+])
+async def test_write_population_refuses_incomplete_launcher_evidence(read_export, result, reason):
+    provider = read_export
+    provider.posture = Posture.WRITE
+
+    async def run(*args, **kwargs):
+        return replace(result, stderr=f"{_PRIVATE_DIAGNOSTIC} {kwargs['workspace']}".encode())
+
+    provider.launcher.run = run
+    acquired = await provider.acquire(context(posture=Posture.WRITE))
+    with pytest.raises(ContractViolation) as raised:
+        await acquired.materialize()
+
+    assert str(raised.value) == (
+        f"contained staging initialization failed [phase=setup; reason={reason}]"
+    )
+    assert not acquired.resource.ready
+
+
+@pytest.mark.parametrize(("error", "reason"), [(OSError, "aborted"), (TimeoutError, "timeout")])
+async def test_write_population_bounds_raised_launcher_errors(read_export, error, reason):
+    provider = read_export
+    provider.posture = Posture.WRITE
+
+    async def run(*args, **kwargs):
+        raise error(f"{_PRIVATE_DIAGNOSTIC} {kwargs['workspace']}")
+
+    provider.launcher.run = run
+    acquired = await provider.acquire(context(posture=Posture.WRITE))
+    with pytest.raises(ContractViolation) as raised:
+        await acquired.materialize()
+
+    assert str(raised.value) == (
+        f"contained staging initialization failed [phase=setup; reason={reason}]"
+    )
+    assert not acquired.resource.ready
+
+
+@pytest.mark.parametrize(("error", "reason"), [
+    (ContractViolation, "failed"), (OSError, "failed"), (TimeoutError, "timeout"),
+])
+async def test_write_population_bounds_pack_export_errors(read_export, monkeypatch, error, reason):
+    provider = read_export
+    provider.posture = Posture.WRITE
+
+    async def export(_process, *args, **kwargs):
+        assert args[0] == "pack-objects"
+        raise error(f"{_PRIVATE_DIAGNOSTIC} {kwargs['cwd']}")
+
+    async def run(*args, **kwargs):
+        pytest.fail("staging ran after pack export failed")
+
+    monkeypatch.setattr(GitProcess, "run", export)
+    provider.launcher.run = run
+    acquired = await provider.acquire(context(posture=Posture.WRITE))
+    with pytest.raises(ContractViolation) as raised:
+        await acquired.materialize()
+
+    assert str(raised.value) == (
+        f"contained staging initialization failed [phase=pack-objects; reason={reason}]"
+    )
+    assert not acquired.resource.ready
+
+
+async def test_write_population_preserves_owner_cancellation(read_export):
+    provider = read_export
+    provider.posture = Posture.WRITE
+    launched = asyncio.Event()
+
+    async def run(*args, **kwargs):
+        launched.set()
+        await asyncio.Event().wait()
+        pytest.fail("the blocked launcher resumed")
+
+    provider.launcher.run = run
+    acquired = await provider.acquire(context(posture=Posture.WRITE))
+    task = asyncio.create_task(acquired.materialize())
+    try:
+        async with asyncio.timeout(5):
+            await launched.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not acquired.resource.ready
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def test_staging_is_initialized_through_the_actual_contained_launcher(provider, launcher):

@@ -45,6 +45,44 @@ from constructicon.substrate.git.acquisition import (
 from constructicon.substrate.git.authority import GitAuthority
 from constructicon.substrate.git.process import GitProcess
 
+_POPULATION_FAILURE = "contained staging initialization failed"
+_SETUP_PHASES = ("init", "index-pack", "update-ref", "checkout")
+_SETUP_FAILURES = {
+    f"{phase}:{reason}\n".encode(): (phase, reason)
+    for phase in _SETUP_PHASES
+    for reason in ("spawn-failed", "git-failed")
+}
+_SETUP_COMPLETED = b"checkout:completed\n"
+
+# Stdout belongs solely to the trusted bootstrap. Git diagnostics cannot
+# masquerade as phase markers, even when they describe repository data.
+_SETUP = """
+import subprocess
+import sys
+
+git = '/usr/bin/git'
+object_format, base = sys.argv[1:]
+for args in (
+    ('init', '--template=', '--initial-branch=work', '--object-format=' + object_format),
+    ('index-pack', '--stdin'),
+    ('update-ref', 'refs/heads/work', base),
+    ('checkout', '--force'),
+):
+    data = sys.stdin.buffer.read() if args[0] == 'index-pack' else None
+    try:
+        subprocess.run([git, *args], check=True, stdout=subprocess.DEVNULL, input=data)
+    except OSError:
+        sys.stdout.buffer.write(args[0].encode('ascii') + b':spawn-failed\\n')
+        sys.exit(1)
+    except subprocess.CalledProcessError:
+        sys.stdout.buffer.write(args[0].encode('ascii') + b':git-failed\\n')
+        sys.exit(1)
+sys.stdout.buffer.write(b'checkout:completed\\n')
+"""
+
+def _population_failure(phase: str, reason: str) -> ContractViolation:
+    return ContractViolation(f"{_POPULATION_FAILURE} [phase={phase}; reason={reason}]")
+
 
 class _WorkspaceReference(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
@@ -266,22 +304,36 @@ class ContainedWorkspaceProvider:
                 # The child/extractor has joined before its claimed tar is removed.
                 archive.unlink(missing_ok=True)
             return
-        content = await self._export(
-            "pack-objects", "--stdout", "--revs", stdin=f"{workspace.base}\n".encode(),
-        )
-        setup = (
-            "import subprocess,sys; "
-            "subprocess.run(['/usr/bin/git','init','--template=','--initial-branch=work',"
-            f"'--object-format={self.authority.environment.object_format}'],check=True); "
-            "subprocess.run(['/usr/bin/git','index-pack','--stdin'],input=sys.stdin.buffer.read(),"
-            "check=True); "
-            f"subprocess.run(['/usr/bin/git','update-ref','refs/heads/work','{workspace.base}'],"
-            "check=True); subprocess.run(['/usr/bin/git','checkout','--force'],check=True)"
-        )
-        result = await self.launcher.run(
-            ("/usr/bin/python3", "-I", "-c", setup), workspace=Path(workspace.path),
-            posture=Posture.WRITE, guard_fds=(guard,), stdin=content, timeout_s=30,
-            input_kind="artifact",
-        )
-        if result.returncode or result.timed_out or result.bound_exceeded:
-            raise ContractViolation("contained staging initialization failed")
+        try:
+            content = await self._export(
+                "pack-objects", "--stdout", "--revs", stdin=f"{workspace.base}\n".encode(),
+            )
+        except TimeoutError:
+            raise _population_failure("pack-objects", "timeout") from None
+        except (ContractViolation, OSError):
+            raise _population_failure("pack-objects", "failed") from None
+
+        try:
+            result = await self.launcher.run(
+                ("/usr/bin/python3", "-I", "-c", _SETUP,
+                 self.authority.environment.object_format, str(workspace.base)),
+                workspace=Path(workspace.path), posture=Posture.WRITE, guard_fds=(guard,),
+                stdin=content, timeout_s=30, input_kind="artifact",
+            )
+        except TimeoutError:
+            raise _population_failure("setup", "timeout") from None
+        except OSError:
+            raise _population_failure("setup", "aborted") from None
+        if result.timed_out:
+            raise _population_failure("setup", "timeout")
+        if result.bound_exceeded:
+            raise _population_failure("setup", "output-bound")
+        if (
+            result.returncode == result.payload_returncode == 0
+            and result.stdout == _SETUP_COMPLETED
+        ):
+            return
+        failure = None
+        if result.returncode == result.payload_returncode == 1:
+            failure = _SETUP_FAILURES.get(result.stdout)
+        raise _population_failure(*(failure or ("setup", "aborted")))
