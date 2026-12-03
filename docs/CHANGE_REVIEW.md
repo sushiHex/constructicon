@@ -330,7 +330,7 @@ not launch a model, VM or window. After that window has finished, supply its
 actual private custody work and nonce-record paths:
 
 ```text
-python -I -B scripts/ops/change_review_batch_reply.py --state BATCH_STATE_DIRECTORY --binding PRIVATE_PACKET_DIRECTORY/binding.json --binding-sha256 PREPARED_BINDING_SHA256 --work NATIVE_CUSTODY_WORK_DIRECTORY --record NATIVE_WINDOW_RECORD_DIRECTORY --key BATCH_REPLY_KEY
+python -I -B scripts/ops/change_review_batch_reply.py --state BATCH_STATE_DIRECTORY --binding PRIVATE_PACKET_DIRECTORY/binding.json --binding-sha256 PREPARED_BINDING_SHA256 --work NATIVE_CUSTODY_WORK_DIRECTORY --record NATIVE_WINDOW_RECORD_DIRECTORY --key BATCH_REPLY_KEY --report-out PRIVATE_REPORT_DIRECTORY/handback.json
 ```
 
 The existing collector checks the window's own retained result, challenge,
@@ -372,9 +372,21 @@ live qualification, production availability or model-quality conclusion.
 
 ### Read batch status with one retained handback
 
-Keep the handback JSON stdout in operator custody and record its raw SHA-256
-when capturing the trusted output. Use that recorded pin to pair the handback
-with the current batch status. Hashing untrusted bytes supplies only a checksum.
+With optional `--report-out`, the bridge reserves a new file in an existing
+private operator directory before submitting the reply. It saves exactly the
+UTF-8 JSON bytes it emits to stdout, including the final LF. On stderr, the
+first line is a JSON receipt with the absolute report path, raw SHA-256 and
+`status_argv`. Paste the second line into PowerShell on Windows or a POSIX
+shell elsewhere to open status from any working directory on the same
+machine. The command uses the same Python environment and checkout as the
+bridge. Keep the receipt and report in operator custody.
+
+An occupied destination refuses before reply dispatch. An interrupted or
+failed capture may leave a file without a receipt. If the reply may have been
+recorded, inspect retained batch state and use the original key and inputs
+with a fresh report destination to recover. Without `--report-out`, the bridge
+continues to emit the report on stdout; retain its raw SHA-256 at capture time
+if saving it separately. Hashing untrusted bytes supplies only a checksum.
 
 ```text
 python -m examples.change_review_batch --state BATCH_STATE_DIRECTORY --format text status --run-id RETAINED_BATCH_RUN_ID --handback CAPTURED_HANDBACK_JSON --handback-sha256 RETAINED_HANDBACK_SHA256

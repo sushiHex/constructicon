@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -284,6 +285,36 @@ def test_actual_collector_advice_at_batch_bound_replies_once_and_keeps_usage_sep
     emitted = capsys.readouterr()
     assert emitted.err == "" and json.loads(emitted.out) == replay
     assert len(emitted.out.encode("utf-8")) <= bridge.MAX_REPLY_BYTES
+
+    # The same retained reply can be captured and opened by another operator
+    # without a checkout-relative cwd, shell redirection, or rehashing.
+    reports = world.root / "reports"
+    reports.mkdir(mode=0o700)
+    capture = reports / "my report's $& \u2018\u2019\u201a\u201b evidence.json"
+    unrelated = world.root / "elsewhere"
+    unrelated.mkdir()
+    monkeypatch.chdir(world.root)
+    assert bridge.main([*argv, "--report-out", str(capture.relative_to(world.root))]) == 0
+    captured = capsys.readouterr()
+    receipt_json, command = captured.err.splitlines()
+    receipt = json.loads(receipt_json)
+    raw = capture.read_bytes()
+    assert raw == producer._wire(replay) == captured.out.encode("utf-8")
+    assert Path(receipt["report_path"]) == capture.resolve()
+    assert receipt["report_sha256"] == hashlib.sha256(raw).hexdigest()
+    invocation = [
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command,
+    ] if os.name == "nt" else ["/bin/sh", "-c", command]
+    for actual_argv in (receipt["status_argv"], invocation):
+        status = subprocess.run(
+            actual_argv, cwd=unrelated, stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=90, check=False,
+        )
+        assert status.returncode == 0, status.stderr
+        assert status.stderr == b""
+        assert b"native_handback:" in status.stdout
+        assert receipt["report_sha256"].encode() in status.stdout
+        assert b'"known_input_tokens":37' in status.stdout
     argv[argv.index(world.binding_sha256)] = "0" * 64
     assert bridge.main(argv) == 1
     emitted = capsys.readouterr()
@@ -348,6 +379,55 @@ def test_actual_collector_advice_at_batch_bound_replies_once_and_keeps_usage_sep
     assert system._journal.channel_reply_for(
         channel_id=source.CHANNEL_ID, request_id=first["request_id"],
     ) == reply
+    assert world.platform.counts == world.counts and world.platform.turns() == 1
+
+
+def test_report_capture_never_overwrites_or_replies_twice(native_world, monkeypatch, capsys):
+    world = native_world()
+    reports = world.root / "reports"
+    reports.mkdir(mode=0o700)
+    occupied = reports / "occupied.json"
+    occupied.write_bytes(b"previous operator capture")
+    argv = ["--state", str(world.state), "--binding", str(world.packet / "binding.json"),
+            "--binding-sha256", world.binding_sha256,
+            "--work", str(world.platform.custody), "--record", str(world.result.record),
+            "--key", "native-handback", "--report-out"]
+    command_id = command_id_for(source.OPERATOR.actor_id, "channels_reply", "native-handback")
+    capsys.readouterr()
+    assert bridge.main([*argv, str(occupied)]) == 1
+    refused = capsys.readouterr()
+    assert refused.err == ""
+    assert json.loads(refused.out) == {
+        "status": "refused", "reason": "batch_report_destination_exists", "partial": False,
+    }
+    assert occupied.read_bytes() == b"previous operator capture"
+    system, _, _ = retained(world)
+    assert system._journal.command(command_id) is None
+
+    def fail_fsync(_fd):
+        raise OSError("fixture capture durability failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bridge.os, "fsync", fail_fsync)
+        assert bridge.main([*argv, str(reports / "uncertain.json")]) == 1
+    unverified = capsys.readouterr()
+    assert unverified.err == ""
+    failure = json.loads(unverified.out)
+    assert failure["status"] == "unverified" and failure["partial"] is True
+    assert failure["reason"] == "batch_report_capture_unverified"
+    assert failure["reply_command"]["command"]["replayed"] is False
+    reply_id = failure["reply_command"]["message_id"]
+    system, _, _ = retained(world)
+    retained_command = system._journal.command(command_id)
+    assert retained_command is not None
+
+    assert bridge.main([*argv, str(reports / "recovered.json")]) == 0
+    recovered = capsys.readouterr()
+    assert json.loads(recovered.err.splitlines()[0])["report_sha256"]
+    reply = json.loads(recovered.out)["reply_command"]
+    assert reply["command"]["replayed"] is True
+    assert reply["message_id"] == reply_id
+    assert system._journal.command(command_id) == retained_command
     assert world.platform.counts == world.counts and world.platform.turns() == 1
 
 
