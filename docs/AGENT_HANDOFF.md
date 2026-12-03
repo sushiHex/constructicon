@@ -16,6 +16,19 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Windows scripted Claude login waits for stdin closure before EOF (#479)
+
+On Windows with CPython 3.13.13, three accepting tests sent EOF when the fake
+write began. The conversation could observe the completed stdout pump before
+handling write completion and closing stdin, so its EOF-first guard refused.
+The accepting scripts now wait for the fake peer's stdin-close event. The
+uncertain-write refusal still sends EOF after write entry and checks that the
+write is cancelled without a retry or stdin close.
+
+This establishes the scripted byte conversation on Windows. The change affects
+the test fixture alone. It establishes no live login, credential persistence,
+subscription mode, or process qualification.
+
 ## Structural review advice follows the facts available in the packet — #486
 
 For added or removed definitions the instruction requests an observable top-level

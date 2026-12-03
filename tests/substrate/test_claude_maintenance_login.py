@@ -15,7 +15,7 @@ class NativeIO:
     def __init__(self) -> None:
         self.output: asyncio.Queue[bytes] = asyncio.Queue()
         self.writes: list[bytes] = []
-        self.closed = False
+        self.stdin_closed = asyncio.Event()
         self.write_entered = asyncio.Event()
         self.write_release = asyncio.Event()
         self.pause_write = False
@@ -45,7 +45,7 @@ class NativeIO:
             raise
 
     async def close_stdin(self) -> None:
-        self.closed = True
+        self.stdin_closed.set()
 
 
 class PrivateIO:
@@ -110,11 +110,12 @@ async def test_prompt_then_one_line_and_native_eof_completes_only_conversation()
             await cancel_and_join(task)
     assert native.writes == []  # Prompt readiness is an operator procedure, not a parser.
     private.line.set_result(b"opaque response\n")
-    await asyncio.wait_for(native.write_entered.wait(), 1)
+    # The scripted peer finishes after the callback closes its stdin.
+    await asyncio.wait_for(native.stdin_closed.wait(), 1)
     native.output.put_nowait(b"private completion")
     native.output.put_nowait(b"")
     await asyncio.wait_for(task, 1)
-    assert native.writes == [b"opaque response\n"] and native.closed
+    assert native.writes == [b"opaque response\n"] and native.stdin_closed.is_set()
     assert private.output == [b"private vendor prompt", b"private completion"]
     assert not private.invalidated and private.active_reads == native.active_reads == 0
     assert asdict(callback.facts) == {
@@ -132,7 +133,7 @@ async def test_exact_4096_byte_line_is_one_permitted_opaque_attempt():
     await asyncio.wait_for(private.output_seen.wait(), 1)
     line = b"x" * 4095 + b"\n"
     private.line.set_result(line)
-    await asyncio.wait_for(native.write_entered.wait(), 1)
+    await asyncio.wait_for(native.stdin_closed.wait(), 1)
     native.output.put_nowait(b"")
     await asyncio.wait_for(task, 1)
     assert native.writes == [line] and callback.facts.input_write_attempted
@@ -145,7 +146,7 @@ async def test_native_eof_before_line_cancels_operator_read_without_write():
     native.output.put_nowait(b"")
     with pytest.raises(login.LoginConversationRefused):
         await asyncio.wait_for(task, 1)
-    assert native.writes == [] and not native.closed
+    assert native.writes == [] and not native.stdin_closed.is_set()
     assert private.read_cancelled and private.active_reads == native.active_reads == 0
     assert callback.facts.stdout_eof and not callback.facts.input_write_attempted
 
@@ -171,7 +172,7 @@ async def test_eof_during_uncertain_write_cancels_and_never_retries():
     with pytest.raises(login.LoginConversationRefused):
         await asyncio.wait_for(task, 1)
     assert native.writes == [b"opaque\n"] and native.write_cancelled
-    assert not native.closed and callback.facts.input_write_attempted
+    assert not native.stdin_closed.is_set() and callback.facts.input_write_attempted
     assert callback.facts.stdout_eof and native.active_reads == private.active_reads == 0
 
 
@@ -365,7 +366,7 @@ async def test_reentry_after_completion_does_not_cancel_owner_later_work():
 
     task = asyncio.create_task(owner())
     private.line.set_result(b"opaque\n")
-    await asyncio.wait_for(native.write_entered.wait(), 1)
+    await asyncio.wait_for(native.stdin_closed.wait(), 1)
     native.output.put_nowait(b"")
     await asyncio.wait_for(completed.wait(), 1)
     assert callback.facts.lifecycle is login.ClaudeLoginConversationLifecycle.COMPLETED
