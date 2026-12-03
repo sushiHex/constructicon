@@ -11,8 +11,12 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 import re
+import shlex
 import sys
+from contextlib import nullcontext
+from io import BufferedWriter
 from pathlib import Path
 from typing import Any
 
@@ -210,6 +214,46 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
         await control.shutdown()
 
 
+def _capture_destination(args: argparse.Namespace) -> tuple[Path, list[str]]:
+    """Resolve the parent without following a possible existing leaf link."""
+    try:
+        path = args.report_out.parent.resolve(strict=True) / args.report_out.name
+        collector._private(path.parent, "batch_report_parent_not_private")
+        status_argv = [
+            str(Path(sys.executable).absolute()), "-I", "-B",
+            str(Path(batch.__file__).resolve()),
+            "--state", str(args.state.resolve()), "--format", "text",
+            "status", "--run-id",
+        ]
+        _require(all(value.isprintable() for value in [*status_argv, str(path)]),
+                 "batch_report_path_invalid")
+    except OSError as error:
+        raise collector.ReplyRefused("batch_report_destination_unavailable") from error
+    return path, status_argv
+
+
+def _reserve_report(path: Path) -> BufferedWriter:
+    def private_create(name: str, flags: int) -> int:
+        return os.open(name, flags, 0o600)
+
+    try:
+        return open(path, "xb", opener=private_create)
+    except FileExistsError as error:
+        raise collector.ReplyRefused("batch_report_destination_exists") from error
+    except OSError as error:
+        raise collector.ReplyRefused("batch_report_destination_unavailable") from error
+
+
+def _status_command(argv: list[str]) -> str:
+    if os.name != "nt":
+        return shlex.join(argv)
+    # PowerShell treats straight and curly single quotes as quote characters.
+    return "& " + " ".join(
+        "'" + re.sub("['\u2018-\u201b]", lambda match: match[0] * 2, arg) + "'"
+        for arg in argv
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--state", type=Path, required=True)
@@ -218,9 +262,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--record", type=Path, required=True)
     parser.add_argument("--key", required=True)
+    parser.add_argument("--report-out", type=Path, help="save exact report bytes to a new file")
     args = parser.parse_args(argv)
+    response = None
     try:
-        response = asyncio.run(execute(args))
+        if args.report_out is None:
+            path, status_argv = None, []
+            report_file = nullcontext()
+        else:
+            path, status_argv = _capture_destination(args)
+            report_file = _reserve_report(path)
+        with report_file as report:
+            response = asyncio.run(execute(args))
+            raw = producer._wire(response)
+            if report is not None:
+                if report.write(raw) != len(raw):
+                    raise OSError("short report write")
+                report.flush()
+                os.fsync(report.fileno())
     except HandbackRefused as error:
         sys.stdout.buffer.write(producer._wire(error.response))
         return 1
@@ -228,6 +287,14 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.buffer.write(producer._wire(error.response))
         return 1
     except (OSError, ValueError, RuntimeError, ContractViolation) as error:
+        if isinstance(error, OSError) and response is not None and path is not None:
+            failure = HandbackUnverified("batch_report_capture_unverified", {
+                "root_run_id": response["batch_root"]["run_id"],
+                "file_id": response["file_id"], "request_id": response["request_id"],
+            }).response
+            failure["reply_command"] = response["reply_command"]
+            sys.stdout.buffer.write(producer._wire(failure))
+            return 1
         # No private path, advice, native capture or account data in diagnostics.
         reason = str(error).partition(":")[0]
         refused = isinstance(error, ValueError) and re.fullmatch(
@@ -244,7 +311,15 @@ def main(argv: list[str] | None = None) -> int:
             "partial": not refused,
         }))
         return 1
-    sys.stdout.buffer.write(producer._wire(response))
+    if path is not None:
+        sha256 = hashlib.sha256(raw).hexdigest()
+        status_argv += [response["batch_root"]["run_id"], "--handback", str(path),
+                        "--handback-sha256", sha256]
+        sys.stderr.buffer.write(producer._wire({
+            "report_path": str(path), "report_sha256": sha256, "status_argv": status_argv,
+        }))
+        sys.stderr.buffer.write((_status_command(status_argv) + "\n").encode("utf-8"))
+    sys.stdout.buffer.write(raw)
     if response["batch_root"]["status"] in {"failed", "cancelled"}:
         return 1
     return 2 if response["partial"] else 0

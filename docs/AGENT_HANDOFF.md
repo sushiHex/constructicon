@@ -5077,3 +5077,12 @@ The checked records depend on the reviewed wrapper and its window. They do
 not independently establish producer invocation identity when read alone.
 The census now records that boundary. This adds no public installer or
 whole-installation rehearsal. Broader #308 remains open.
+
+## Copy-ready native batch handback capture — #495
+
+The local bridge can retain its exact stdout bytes in a new private report
+and emit the raw SHA-256 and ordinary status command together. The offline
+scripted native delivery exercises both the structured arguments and pasted
+command from an unrelated working directory. Capture faults preserve known
+reply identity for exact-key recovery. This checks local retention and readback
+using the existing status verifier. It establishes no new host or model result.

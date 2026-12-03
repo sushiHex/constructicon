@@ -16,6 +16,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+if __name__ == "__main__" and not __package__:
+    root = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(root), str(root / "src")]
+
 from constructicon.api import Constructicon
 from constructicon.api.control import ControlPlane
 from constructicon.api.detail import MAX_DETAIL_BYTES as MAX_DETAIL_CHUNK_BYTES
@@ -455,7 +459,7 @@ def observe_handback(
     command_id = reply.command.command_id
     file = next((item for item in response["files"] if item["file_id"] == report.file_id), None)
     # Handback copies its checked selection and reply in
-    # scripts/ops/change_review_batch_reply.py:179-185. The command ID format
+    # scripts/ops/change_review_batch_reply.py:183-189. The command ID format
     # comes from src/constructicon/core/control.py:1435-1442.
     if (
         report.batch_root.run_id != response["run_id"]

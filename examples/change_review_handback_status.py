@@ -13,14 +13,14 @@ from constructicon.core.control import ChannelReplyResult, MeteringSummary
 from constructicon.core.identity import Digest, parse_json_value
 from constructicon.core.run import RunStatus
 
-# The stdout producer enforces this byte limit in scripts/ops/change_review_batch_reply.py:191.
+# The stdout producer enforces this byte limit in scripts/ops/change_review_batch_reply.py:195.
 MAX_HANDBACK_BYTES = 65_536
 _COUNTS = ("intent_only", "unavailable", "partial", "observed")
 
 
 class _NativeWindow(BaseModel):
     # From scripts/ops/change_review_reply.py:237,283-288, projected by
-    # scripts/ops/change_review_batch_reply.py:185-188.
+    # scripts/ops/change_review_batch_reply.py:189-192.
     model_config = ConfigDict(extra="forbid", strict=True)
 
     run_id: str = Field(pattern=r"^run-[0-9a-f]{32}$")
@@ -42,7 +42,7 @@ class _BatchRoot(BaseModel):
 
 
 class HandbackReport(BaseModel):
-    # Successful stdout shape: scripts/ops/change_review_batch_reply.py:179-190.
+    # Successful stdout shape: scripts/ops/change_review_batch_reply.py:183-194.
     model_config = ConfigDict(extra="forbid", strict=True)
 
     schema_version: Literal[1]
@@ -81,7 +81,7 @@ def read_handback(path: Path, pin: str) -> HandbackReport:
         raise ValueError("batch_handback_report_invalid") from error
     metering = report.native_window.metering
     # The handback sets both wait fields from one observation in
-    # scripts/ops/change_review_batch_reply.py:182. The meter adds one category
+    # scripts/ops/change_review_batch_reply.py:186. The meter adds one category
     # per intent and groups by source in
     # src/constructicon/substrate/journal/_sqlite_metering.py:394-404,448-463.
     if (
