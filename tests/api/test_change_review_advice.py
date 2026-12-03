@@ -380,7 +380,9 @@ def test_the_instruction_requests_a_structural_check_and_missing_caller_contract
     framing, separator, body = instruction.partition("\nSummary: ")
     assert separator
     assert "what to look for at the top level before and after the change" in framing
-    assert "which caller input exercises the edit and what result that caller should observe" in framing
+    assert (
+        "which caller input exercises the edit and what result that caller should observe"
+    ) in framing
     assert body == json.dumps(
         summary.model_dump(mode="json"), sort_keys=True, separators=(",", ":"),
         ensure_ascii=False, allow_nan=False,
