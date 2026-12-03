@@ -369,3 +369,29 @@ This is a trusted local-operator composition of existing contracts. Its checksum
 and private-file checks do not attest against a malicious operator rewriting
 every input or make an atomic filesystem snapshot. It adds no physical authority,
 live qualification, production availability or model-quality conclusion.
+
+### Read batch status with one retained handback
+
+Keep the handback JSON stdout in operator custody and record its raw SHA-256
+when capturing the trusted output. Use that recorded pin to pair the handback
+with the current batch status. Hashing untrusted bytes supplies only a checksum.
+
+```text
+python -m examples.change_review_batch --state BATCH_STATE_DIRECTORY --format text status --run-id RETAINED_BATCH_RUN_ID --handback CAPTURED_HANDBACK_JSON --handback-sha256 RETAINED_HANDBACK_SHA256
+```
+
+Status shows the current batch and file states, retained advice, and root
+metering. With `--handback` and its pin, it verifies the selected batch member,
+request, exact reply detail and committed reply command against the journal.
+It displays native metering for that one window as pinned operator evidence.
+The batch journal does not record native origin, and status does not re-read
+native custody. The report digest pins the bytes supplied by the operator.
+The SHA-256, reply identity and accepted-read identity are visible in the
+output for follow-up. Use the same command without `--format text` for JSON.
+
+Without a report, `native_handback` is null. With a report, native amounts and
+coverage stay separate from the current root and apply only to the selected
+window. There is no per-file allocation or combined total. Null charge and
+backend request count mean unknown. Either the original or the exact-key
+replay handback can be selected. Status reads one report and never replays
+the command or starts a worker. A mismatched report refuses with a named error.

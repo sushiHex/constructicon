@@ -70,7 +70,7 @@ def native_world(tmp_path, monkeypatch, portable_binding, substituted_guard, sou
     monkeypatch.setattr(batch, "POLL_SECONDS", 0.01)
     worlds = []
 
-    def create(answer="Opaque advice: test the empty input."):
+    def create(answer="Opaque advice: test the empty input.", *, emits_usage=True):
         root = tmp_path / f"world-{len(worlds)}"
         root.mkdir()
         repository, before, after = source_commits(
@@ -101,9 +101,8 @@ def native_world(tmp_path, monkeypatch, portable_binding, substituted_guard, sou
         native_root = root / "native"
         native_root.mkdir()
         platform = chain.Platform(native_root, monkeypatch, portable_binding, answer=answer)
-        platform.native = adapter.clean_native(records=[
-            usage_update(input_tokens=37, output_tokens=11), completed(answer=answer),
-        ])
+        records = [usage_update(input_tokens=37, output_tokens=11)] if emits_usage else []
+        platform.native = adapter.clean_native(records=[*records, completed(answer=answer)])
         selection, selection_digest = chain.selection(native_root, summary=raw)
         host, result = platform.window(selection, selection_digest)
         collected = collector.collect(platform.custody, result.record, packet)
@@ -138,6 +137,34 @@ def retained(world):
     system, control = source.assemble(world.state / "review.db")
     run_id = RunId(world.submitted["run_id"])
     return system, control, batch.observe(system, control, run_id)
+
+
+def status_with_report(world, report, *, format="json"):
+    path = world.root / "captured-handback.json"
+    raw = producer._wire(report)
+    path.write_bytes(raw)
+    return entry(
+        world.state, "--format", format, "status", "--run-id", world.submitted["run_id"],
+        "--handback", str(path), "--handback-sha256", hashlib.sha256(raw).hexdigest(),
+    )
+
+
+def test_status_keeps_missing_native_observations_unknown(native_world):
+    world = native_world(emits_usage=False)
+    first = handback(world)
+    status = output(status_with_report(world, first))
+    native_status = status["native_handback"]
+    assert native_status["metering"]["attempt_count"] == 1
+    (group,) = native_status["metering"]["groups"]
+    assert group["known_input_tokens"] is None
+    assert group["known_output_tokens"] is None
+    report = status_with_report(world, first, format="text")
+    assert report.returncode == 0 and not report.stderr
+    native = report.stdout.split("native_handback:\n", 1)[1]
+    assert '"known_input_tokens":null' in native
+    assert '"known_output_tokens":null' in native
+    assert "Null native tokens, charge and backend request count mean unknown." in native
+    assert "confirmed_charge: null" in native and "backend_request_count: null" in native
 
 
 def test_actual_collector_advice_at_batch_bound_replies_once_and_keeps_usage_separate(
@@ -207,6 +234,45 @@ def test_actual_collector_advice_at_batch_bound_replies_once_and_keeps_usage_sep
     writer = system._journal.channel_message_writer(message_id=reply.message_id)
     assert writer is not None and writer.command_id == command_id
     assert world.platform.counts == world.counts and world.platform.turns() == 1
+    # The ordinary status entry is read-only and accepts one explicit receipt.
+    plain = output(entry(world.state, "status", "--run-id", observed["run_id"]))
+    assert plain["native_handback"] is None
+    first_status = output(status_with_report(world, first))
+    replay_status = output(status_with_report(world, replay))
+    for response in (first_status, replay_status):
+        assert response["result"] == plain["result"]
+        assert response["files"] == plain["files"]
+        native_status = response["native_handback"]
+        assert native_status["source"] == "pinned_operator_handback"
+        assert native_status["reply_message_id"] == str(reply.message_id)
+        assert native_status["reply_command_id"] == command_id
+        assert native_status["metering"]["attempt_count"] == 1
+        assert native_status["metering"]["groups"] == [group]
+        assert native_status["metering"]["confirmed_charge"] is None
+        assert native_status["backend_request_count"] is None
+        assert observed["files"] == response["files"]
+    assert first_status["native_handback"]["report_sha256"] != (
+        replay_status["native_handback"]["report_sha256"]
+    )
+    mismatched = {**first, "file_id": next(
+        item["file_id"] for item in observed["files"] if item["path"] == "sibling.py"
+    )}
+    refused = status_with_report(world, mismatched)
+    assert refused.returncode == 1 and not refused.stdout
+    assert json.loads(refused.stderr)["error"] == "batch_handback_reply_mismatch"
+    unknown_command = json.loads(producer._wire(first))
+    unknown_command["reply_command"]["command"]["command_id"] = "cmd-" + "0" * 64
+    refused = status_with_report(world, unknown_command)
+    assert refused.returncode == 1 and not refused.stdout
+    assert json.loads(refused.stderr)["error"] == "batch_handback_command_mismatch"
+    refused = entry(
+        world.state, "status", "--run-id", observed["run_id"],
+        "--handback", str(world.root / "captured-handback.json"),
+        "--handback-sha256", "0" * 64,
+    )
+    assert refused.returncode == 1 and not refused.stdout
+    assert json.loads(refused.stderr)["error"] == "batch_handback_pin_mismatch"
+
     # The actual CLI writes binary UTF-8 JSON, including on Windows. Reuse
     # the original key and real retained evidence, so this spends no turn.
     argv = ["--state", str(world.state), "--binding", str(world.packet / "binding.json"),
