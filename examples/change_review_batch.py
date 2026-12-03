@@ -454,6 +454,9 @@ def observe_handback(
     reply = report.reply_command
     command_id = reply.command.command_id
     file = next((item for item in response["files"] if item["file_id"] == report.file_id), None)
+    # Handback copies its checked selection and reply in
+    # scripts/ops/change_review_batch_reply.py:179-185. The command ID format
+    # comes from src/constructicon/core/control.py:1435-1442.
     if (
         report.batch_root.run_id != response["run_id"]
         or file is None or file["request"] is None or file["reply"] is None
@@ -464,6 +467,8 @@ def observe_handback(
         or re.fullmatch(r"cmd-[0-9a-f]{64}", command_id) is None
     ):
         raise ValueError("batch_handback_reply_mismatch")
+    # The public command view in src/constructicon/api/_control_queries.py:373-384
+    # returns the lifecycle, actor and exact detail reference.
     command = control.commands_status(OPERATOR, command_id)
     if (
         isinstance(command, ControlRejected) or command.operation != "channels_reply"
@@ -472,6 +477,8 @@ def observe_handback(
     ):
         raise ValueError("batch_handback_command_mismatch")
     completed = ChannelReplyResult.model_validate(read_detail(control, command.detail)["response"])
+    # src/constructicon/api/_control_commands.py:1352-1362 commits the
+    # original result with replayed=False. Strip only the replay marker.
     if completed != reply.model_copy(update={
         "command": reply.command.model_copy(update={"replayed": False}),
     }):
