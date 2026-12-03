@@ -5059,8 +5059,9 @@ recovery. Issue #308 remains open.
 The private #489 wrapper used an exclusive local capture directory, a separate
 guest script staging directory and one guest controller workspace with explicit
 handoffs. The retained records establish the scoped installation and import
-check. A hash-verified wrapper copy with fake transport confirmed the local
-predecessor path for the service import step from an unrelated directory.
+check. A hash-verified wrapper copy with fake transport checked the retained
+LR8 comparison handoff and the service import predecessor path from an
+unrelated directory.
 
 The checked records depend on the reviewed wrapper and its window. They do
 not independently establish producer invocation identity when read alone.

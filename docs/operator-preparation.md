@@ -69,11 +69,13 @@ mismatch, a verified installed tree with zero differences, and a passing service
 import check. The shared guest workspace is an explicit handoff across phases.
 It does not imply that the phase-specific local captures were shared.
 
-In an offline check of a hash-verified wrapper copy, the service import step
+In offline checks of a hash-verified wrapper copy, the removal step reproduced
+the checked comparison from retained LR8 evidence. Missing comparison stdout
+stopped it before phase admission or transport. The service import step
 refused before transport when its predecessor record was missing or present
 only in the caller's current directory. From an unrelated current directory it
 consumed the record at the wrapper-owned location and retained the result there
-using a fake transport. This checks local path binding for one step.
+using a fake transport. These checks cover two local predecessor handoffs.
 
 The checked records rely on the wrapper's current-window custody and exclusive
 captures. Taken alone, a predecessor record does not independently establish
