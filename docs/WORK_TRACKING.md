@@ -232,6 +232,12 @@ identify the concrete delivery uncertainty it resolves or the consequential
 boundary it protects. If it does neither, defer it. Prefer existing components
 and the smallest correct design over new general-purpose infrastructure.
 
+Give each wave one owner and one observable finish line. Delegate bounded
+pieces while keeping that owner responsible for integration. When a shared
+record changes, trace it from its producer through each affected consumer,
+including fixtures and the operator-visible result. Run the affected checks
+together before submitting the integrated change to full CI.
+
 Test the real boundary that failed: for example, actual subprocess argument
 transport rather than only string construction. Stop repeating a nondiagnostic
 live run; define a new bounded evidence question first. This does not relax live
@@ -288,6 +294,12 @@ and the next action. Test counts, mutation counts and merged PRs are supporting
 evidence, not delivery milestones. When a gate blocks, diagnose it or use the
 defined review fallback; do not replace the objective with unrelated hardening.
 Measure critical-path time and useful defects found before adding more process.
+
+Report when a milestone lands, a risk changes, or an owner decision is needed.
+Keep routine polling quiet. Request live authority once the exact scope is
+ready, reusing existing approval wherever it applies. If a wave repeats
+avoidable work, use its existing closeout to name the cause and change the
+next wave's approach. Check whether that change helped at the next closeout.
 
 ## Keep the system small
 
