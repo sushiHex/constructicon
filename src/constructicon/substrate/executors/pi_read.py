@@ -1,9 +1,4 @@
-"""One credential-free scripted READ task on the existing owned process seam.
-
-This direct executor publishes no provider descriptor or availability. The leased
-fixture assembly supplies its acquisition guards through the same seam as trusted
-direct tests. No Pi binary or model provider is launched.
-"""
+"""One credential-free Pi READ conversation on the owned process seam."""
 
 from __future__ import annotations
 
@@ -12,6 +7,7 @@ import math
 import secrets
 from collections.abc import Callable
 from pathlib import Path
+from typing import TypedDict
 
 from constructicon.core.errors import ContractViolation
 from constructicon.core.executor import (
@@ -27,6 +23,7 @@ from constructicon.core.process import ProcessIO
 from constructicon.core.workspace import WorkspaceView
 from constructicon.substrate._lifetime import finish_owned
 from constructicon.substrate.executors.linux import LinuxLauncher, ProcessLimits
+from constructicon.substrate.executors.pi_peer import PiPeerRoute
 from constructicon.substrate.executors.pi_protocol import PiDecoder, encoded
 
 PI_LIMITS = ProcessLimits(input_bytes=65536, stdout_bytes=1048576,
@@ -40,6 +37,30 @@ PI_PROFILE = ExecutorProfile(
                                     network_access="none", environment_names=(),
                                     workspace_required=True),
 )
+PI_FIXTURE_MODEL = "fixture/pi-read"
+PI_LOCAL_MODEL = "pi-local/pi-read"
+PI_LOCAL_PROFILE = ExecutorProfile(
+    name="local-pi-read", structured_output=False, postures=PI_PROFILE.postures,
+    isolation=PI_PROFILE.isolation, accepted_efforts=PI_PROFILE.accepted_efforts,
+    grant_policy=ExecutorGrantPolicy(tool_sets=(("read",),), network_modes=("none",),
+                                    network_access="provider_route_only", environment_names=(),
+                                    workspace_required=True),
+)
+
+
+def read_grant_faults(
+    profile: ExecutorProfile, model: str, grants: EffectiveGrants,
+) -> tuple[str, ...]:
+    faults = profile.grant_faults(grants)
+    if grants.model_selection.kind != "explicit" or grants.model_selection.model != model:
+        faults += (f"Pi READ requires {model}",)
+    if grants.effort != "off":
+        faults += ("Pi READ requires explicit effort off",)
+    return faults
+
+
+class _PeerArgument(TypedDict, total=False):
+    pi_peer: PiPeerRoute
 
 
 class PiReadConversation:
@@ -129,12 +150,13 @@ class PiReadConversation:
 
 
 class PiReadExecutor:
-    """Single-use task adapter for an already-owned scripted fixture launch."""
+    """Single-use task adapter for an already-owned Pi launch."""
 
     def __init__(self, launcher: LinuxLauncher, command: tuple[str, ...], *,
                  guard_fds: tuple[int, ...],
                  check_control: Callable[[], None] | None = None,
-                 _deadline: float | None = None) -> None:
+                 _deadline: float | None = None,
+                 _pi_peer: PiPeerRoute | None = None) -> None:
         if launcher.limits != PI_LIMITS or launcher.vendor is not None:
             raise ContractViolation("Pi fixture requires its exact networkless launch profile")
         if not command or not guard_fds:
@@ -146,21 +168,24 @@ class PiReadExecutor:
         if _deadline is not None and not math.isfinite(_deadline):
             raise ContractViolation("Pi fixture deadline must be finite")
         self._deadline = _deadline
+        self._pi_peer = _pi_peer
         self.entered = False
         self.conversation: PiReadConversation | None = None
 
     @property
     def profile(self) -> ExecutorProfile:
-        return PI_PROFILE
+        return PI_PROFILE if self._pi_peer is None else PI_LOCAL_PROFILE
+
+    @property
+    def model(self) -> str:
+        return PI_FIXTURE_MODEL if self._pi_peer is None else PI_LOCAL_MODEL
 
     def validate_grants(self, grants: EffectiveGrants) -> tuple[str, ...]:
-        faults = self.profile.grant_faults(grants)
-        if (grants.model_selection.kind != "explicit"
-                or grants.model_selection.model != "fixture/pi-read"):
-            faults += ("Pi fixture requires fixture/pi-read",)
-        if grants.effort != "off":
-            faults += ("Pi fixture requires explicit effort off",)
-        return faults
+        return read_grant_faults(self.profile, self.model, grants)
+
+    @staticmethod
+    def supports_task(task: TaskSpec) -> bool:
+        return not task.context and task.response_schema is None
 
     async def execute(self, task: TaskSpec, *, workspace: WorkspaceView | None,
                       grants: EffectiveGrants) -> ExecutorOutcome:
@@ -174,7 +199,7 @@ class PiReadExecutor:
         faults = self.validate_grants(grants)
         if not isinstance(workspace, WorkspaceView):
             faults += ("Pi fixture requires an admitted workspace",)
-        if task.context or task.response_schema is not None:
+        if not self.supports_task(task):
             faults += ("Pi fixture supports instruction-only tasks",)
         if self.launcher.limits != PI_LIMITS or self.launcher.vendor is not None:
             faults += ("Pi fixture launch inputs changed",)
@@ -193,11 +218,15 @@ class PiReadExecutor:
             return ExecutorFailure(error=ExecutorError(
                 kind="timeout", detail="Pi fixture deadline expired before launch",
             ))
+        peer_arg: _PeerArgument = {} if self._pi_peer is None else {"pi_peer": self._pi_peer}
         result = await self.launcher.exchange(
             self.command, workspace=Path(workspace.path), posture=Posture.READ,
-            guard_fds=self.guard_fds, conversation=self.conversation,
-            timeout_s=remaining,
+            guard_fds=self.guard_fds, conversation=self.conversation, timeout_s=remaining,
+            **peer_arg,
         )
         if self.check_control is not None:
             self.check_control()
-        return self.conversation.decoder.outcome(result)
+        decoder = self.conversation.decoder
+        if self._pi_peer is not None and len(decoder.calls) != 1:
+            decoder.refused = True
+        return decoder.outcome(result, requested_model=self.model)

@@ -20,7 +20,10 @@ CHECKSUMS = {
     "linux": "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83",
     "windows": "0cdc5b38fe5a8168ed6a25814f5ba43c21d313dd3187314fccb37b7cec46e021",
 }
-SITES = {"verify.yml": 3, "m8-containment.yml": 2, "m8-pi-local-read.yml": 1}
+SITES = {
+    "verify.yml": 3, "m8-containment.yml": 2, "m8-pi-local-read.yml": 1,
+    "pi-durable-local-read.yml": 1,
+}
 # Every runner label a bootstrap job may name, all x86-64.
 RUNNERS = {"ubuntu-latest": "linux", "ubuntu-24.04": "linux", "windows-latest": "windows"}
 

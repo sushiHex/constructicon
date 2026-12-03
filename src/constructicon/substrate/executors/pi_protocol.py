@@ -452,9 +452,11 @@ class PiDecoder:
         else:
             self.models_complete = False
 
-    def outcome(self, result: ProcessResult) -> ExecutorOutcome:
+    def outcome(
+        self, result: ProcessResult, *, requested_model: str = "fixture/pi-read",
+    ) -> ExecutorOutcome:
         observation: dict[str, Any] = {
-            "output": self.final, "raw_reply": self.final, "requested_model": "fixture/pi-read",
+            "output": self.final, "raw_reply": self.final, "requested_model": requested_model,
             "served_model": next(iter(self.models)) if (
                 self.models_complete and len(self.models) == 1
             ) else None,

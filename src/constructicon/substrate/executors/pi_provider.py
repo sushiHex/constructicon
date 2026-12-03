@@ -1,8 +1,4 @@
-"""Leased ownership of one fixed, credential-free scripted READ process.
-
-Assembly supplies and seals the fixture command; this module implements no
-model, vendor route, scheduler or second durable lease inventory.
-"""
+"""Leased ownership of one fixed credential-free Pi READ task."""
 
 from __future__ import annotations
 
@@ -21,6 +17,8 @@ from pydantic import BaseModel, ConfigDict
 from constructicon.core.address import ExecutionPath
 from constructicon.core.errors import ContractViolation
 from constructicon.core.executor import (
+    ExecutorError,
+    ExecutorFailure,
     ExecutorLaunchIdentity,
     ExecutorOutcome,
     ExecutorProfile,
@@ -41,9 +39,19 @@ from constructicon.core.workspace import (
     lease_id_for,
 )
 from constructicon.substrate._lifetime import finish_owned
-from constructicon.substrate.executors import pi_protocol, pi_read
+from constructicon.substrate.executors import pi_local, pi_protocol, pi_read
 from constructicon.substrate.executors.linux import LinuxLauncher
-from constructicon.substrate.executors.pi_read import PI_LIMITS, PI_PROFILE, PiReadExecutor
+from constructicon.substrate.executors.pi_local import LOCAL_COMMAND, LOCAL_TIMEOUT_S, LocalPiPeer
+from constructicon.substrate.executors.pi_peer import PiPeerRoute
+from constructicon.substrate.executors.pi_read import (
+    PI_FIXTURE_MODEL,
+    PI_LIMITS,
+    PI_LOCAL_MODEL,
+    PI_LOCAL_PROFILE,
+    PI_PROFILE,
+    PiReadExecutor,
+    read_grant_faults,
+)
 from constructicon.substrate.git.acquisition import (
     AcquisitionClosure,
     AcquisitionPaths,
@@ -67,12 +75,25 @@ class _Reference(BaseModel):
 
 
 class PiReadProvider:
-    """A genuine scripted provider's identity, never real Pi availability."""
+    """A single acquisition for the scripted or fixed local Pi profile."""
+
+    @classmethod
+    def local(
+        cls, launcher: LinuxLauncher, server_launcher: LinuxLauncher, *,
+        workspace_provider: ContainedWorkspaceProvider, workspace_capability_id: str,
+        workspace_revision: str, acquisition_root: Path,
+    ) -> PiReadProvider:
+        return cls(
+            launcher, LOCAL_COMMAND, workspace_provider=workspace_provider,
+            workspace_capability_id=workspace_capability_id, workspace_revision=workspace_revision,
+            acquisition_root=acquisition_root, _local=LocalPiPeer(server_launcher),
+        )
 
     def __init__(
         self, launcher: LinuxLauncher, command: tuple[str, ...], *,
         workspace_provider: ContainedWorkspaceProvider, workspace_capability_id: str,
         workspace_revision: str, acquisition_root: Path,
+        _local: LocalPiPeer | None = None,
     ) -> None:
         if (launcher.vendor is not None or launcher.limits != PI_LIMITS
                 or type(command) is not tuple or not command
@@ -89,6 +110,10 @@ class PiReadProvider:
                 or not workspace_capability_id.strip() or not workspace_revision.strip()):
             raise ContractViolation("scripted READ requires a canonical root and READ workspace")
         launcher.check_artifacts()  # Assembly fact; exchange owns every subsequent physical probe.
+        if _local is not None:
+            if command != LOCAL_COMMAND:
+                raise ContractViolation("local Pi requires its fixed worker command")
+            _local.check_artifacts(launcher)
         self.launcher = launcher
         self.command = command
         self.workspace_provider = workspace_provider
@@ -99,6 +124,9 @@ class PiReadProvider:
         self._authority_owner = workspace_provider.authority
         self._launcher_owner = launcher
         self._launcher_root = launcher.root
+        self._local = _local
+        self._local_owner = _local
+        self._local_root = None if _local is None else _local.launcher.root
         self.closure = AcquisitionClosure(workspace_provider.authority)
         self._custody = (acquisition_root, workspace_provider.root,
                          workspace_provider.authority.repository_id,
@@ -123,13 +151,21 @@ class PiReadProvider:
         return self.identity.profile
 
     @property
+    def model(self) -> str:
+        return PI_FIXTURE_MODEL if self._local is None else PI_LOCAL_MODEL
+
+    @property
+    def _label(self) -> str:
+        return "scripted READ" if self._local is None else "local Pi READ"
+
+    @property
     def unavailable_reasons(self) -> tuple[str, ...]:
         if not self._qualified:
-            return ("scripted READ assembly probe has not completed",)
-        return ("scripted READ provider acquisition is spent",) if self._acquired else ()
+            return (f"{self._label} assembly probe has not completed",)
+        return (f"{self._label} provider acquisition is spent",) if self._acquired else ()
 
     async def qualify(self, *, check_control: Callable[[], None] | None = None) -> None:
-        """One benign existing-launcher proof before publishing fixture availability."""
+        """Prove the required containment launchers without loading a model."""
         if self._qualification_entered:
             self._qualification_poisoned = True
             self._qualified = False
@@ -141,6 +177,11 @@ class PiReadProvider:
         await self.launcher.probe()
         if check_control is not None:
             check_control()
+        if self._local is not None:
+            self._check_sealed()
+            await self._local.launcher.probe()
+            if check_control is not None:
+                check_control()
         self._check_sealed()
         if self._qualification_poisoned:
             raise ContractViolation("scripted READ qualification was reentered")
@@ -155,6 +196,7 @@ class PiReadProvider:
                 or self.workspace_provider.authority is not self._authority_owner):
             raise ContractViolation("scripted READ assembly changed")
         workspace = self.workspace_provider
+        local = self._local
         configuration: dict[str, Any] = {
             "command": self.command,
             "workspace": {"capability_id": self.workspace_capability_id,
@@ -167,12 +209,14 @@ class PiReadProvider:
             runtime_digest=self.launcher.expected_runtime,
             adapter_revision=digest("pi-read-owned-adapter", 1, (
                 inspect.getsource(sys.modules[__name__]) + inspect.getsource(pi_read)
+                + (inspect.getsource(pi_local) if local is not None else "")
             )),
             decoder_revision=digest("pi-read-decoder", 1, inspect.getsource(pi_protocol)),
             isolation_revision=self.launcher.revision,
             configuration_digest=digest("pi-read-configuration", 1, configuration),
             limits_digest=digest("pi-read-limits", 1, asdict(self.launcher.limits)),
-            profile=PI_PROFILE, provider_route=None,
+            profile=PI_PROFILE if local is None else PI_LOCAL_PROFILE,
+            provider_route=None if local is None else local.identity,
         )
 
     def _check_custody(self) -> None:
@@ -196,16 +240,16 @@ class PiReadProvider:
     def _check_sealed(self) -> None:
         self._check_custody()
         if (self.launcher is not self._launcher_owner or self.launcher.root != self._launcher_root
+                or self._local is not self._local_owner
+                or (self._local is not None and self._local.launcher.root != self._local_root)
                 or self._derive_identity() != self.identity):
             raise ContractViolation("scripted READ content or configuration drifted")
 
     def _check_binding(self, context: LeaseContext) -> None:
         grants = context.binding.effective_grants
         if (not self._qualified or context.binding.revision != self.identity.revision
-                or self.profile.grant_faults(grants)
-                or grants.model_selection.kind != "explicit"
-                or grants.model_selection.model != "fixture/pi-read" or grants.effort != "off"):
-            raise ContractViolation("scripted READ acquisition differs from its sealed invocation")
+                or read_grant_faults(self.profile, self.model, grants)):
+            raise ContractViolation("Pi READ acquisition differs from its sealed invocation")
 
     def _check_context(self, context: LeaseContext) -> None:
         self._check_binding(context)
@@ -336,11 +380,7 @@ class PiReadHandle:
         return self._deadline
 
     def validate_grants(self, grants: EffectiveGrants) -> tuple[str, ...]:
-        faults = self.profile.grant_faults(grants)
-        if (grants.model_selection.kind != "explicit"
-                or grants.model_selection.model != "fixture/pi-read" or grants.effort != "off"):
-            faults += ("scripted READ requires its explicit fixture model and effort",)
-        return faults
+        return read_grant_faults(self.profile, self.provider.model, grants)
 
     def _check(self) -> None:
         self.provider._check_handle(self)
@@ -355,8 +395,10 @@ class PiReadHandle:
         if self.closed or self.entered:
             raise ContractViolation("scripted READ materialization is closed or already entered")
         self.entered = True
-        self._deadline = (asyncio.get_running_loop().time()
-                          + self.context.binding.effective_grants.timeout_s)
+        timeout = self.context.binding.effective_grants.timeout_s
+        if self.provider._local is not None:
+            timeout = min(timeout, LOCAL_TIMEOUT_S)
+        self._deadline = asyncio.get_running_loop().time() + timeout
         self._materialization = asyncio.create_task(self._materialize_owned())
         try:
             async with asyncio.timeout_at(self.deadline):
@@ -441,10 +483,25 @@ class PiReadHandle:
             self.provider.closure.require_open(self.paths)
             self.provider.workspace_provider.closure.require_open(view.paths)
             assert self._guard_fd is not None and self.deadline is not None
-            executor = PiReadExecutor(self.provider.launcher, self.provider.command,
-                                      guard_fds=(self._guard_fd, workspace_guard),
-                                      check_control=self._check, _deadline=self.deadline)
-            result = await executor.execute(task, workspace=view, grants=grants)
+            guards = (self._guard_fd, workspace_guard)
+            deadline = self.deadline
+
+            async def execute(peer: PiPeerRoute | None) -> ExecutorOutcome:
+                executor = PiReadExecutor(
+                    self.provider.launcher, self.provider.command, guard_fds=guards,
+                    check_control=self._check, _deadline=deadline, _pi_peer=peer,
+                )
+                return await executor.execute(task, workspace=view, grants=grants)
+
+            local = self.provider._local
+            if local is not None and not PiReadExecutor.supports_task(task):
+                return ExecutorFailure(error=ExecutorError(
+                    kind="unavailable", detail="local Pi READ supports instruction-only tasks",
+                ))
+            result = await execute(None) if local is None else await local.run(
+                directory=self.paths.payload, guard_fds=guards, deadline=deadline,
+                check_control=self._check, execute=execute,
+            )
             self._check()
             self._workspace(view)
             return result
