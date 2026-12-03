@@ -111,9 +111,13 @@ Accepted [ADR 0028](0028-the-launcher-publishes-a-staged-codex-credential.md)
 allows the Codex launcher to copy opaque credential bytes into a private
 per-run stage and publish a validated replacement after reap. A crash after
 token rotation and before publication may require a new maintenance login.
-The owner accepted both tradeoffs for the Codex lane. On the pinned 0.172.0
-binary, an explicit refresh against a loopback issuer preserved the old bytes
-on a single-file bind and logged a resource-busy error. A writable directory
+The owner accepted both tradeoffs for the Codex lane on 2026-12-02 in a
+private owner/Codex session. The ADR retains its historical proposed status
+and pre-acceptance conditions; this index records the acceptance that
+supersedes them. Condition 2 was addressed by a separate loopback experiment,
+not by capturing the error from the original failing test. On the pinned
+0.172.0 binary, that experiment preserved the old bytes on a single-file
+bind during an explicit refresh and logged a resource-busy error. A writable directory
 accepted the refresh. The login and logout comparison also observed both
 lock files and removal of the credential on logout.
 [Pinned-binary evidence](https://github.com/sushiHex/constructicon/pull/477#issuecomment-7357409854).
