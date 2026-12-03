@@ -72,12 +72,12 @@ for args in (
     try:
         subprocess.run([git, *args], check=True, stdout=subprocess.DEVNULL, input=data)
     except OSError:
-        print(args[0] + ':spawn-failed')
+        sys.stdout.buffer.write(args[0].encode('ascii') + b':spawn-failed\\n')
         sys.exit(1)
     except subprocess.CalledProcessError:
-        print(args[0] + ':git-failed')
+        sys.stdout.buffer.write(args[0].encode('ascii') + b':git-failed\\n')
         sys.exit(1)
-print('checkout:completed')
+sys.stdout.buffer.write(b'checkout:completed\\n')
 """
 
 def _population_failure(phase: str, reason: str) -> ContractViolation:

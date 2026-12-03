@@ -513,7 +513,6 @@ def launch_git(args, **kwargs):
 
 subprocess.run = launch_git
 sys.argv = [sys.argv[0], *arguments]
-sys.stdout.reconfigure(newline='\n')
 exec(program)
 """
 
