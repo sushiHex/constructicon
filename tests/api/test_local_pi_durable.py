@@ -3,6 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -274,3 +275,40 @@ async def test_durable_local_read_joins_peer_before_finalizing_lease(
     assert workspace.authority.read_ref(workspace.target_ref) == before
     assert not list(workspace.root.glob("payloads/*"))
     assert not list(provider.acquisition_root.glob("payloads/*"))
+
+
+async def test_local_peer_preserves_both_exchange_failures_from_one_turn(tmp_path, monkeypatch):
+    exchange = LocalExchange(None, block=False)
+    monkeypatch.setattr(pi_local, "PiPeerRoute", exchange.route)
+    monkeypatch.setattr(pi_local, "_network_namespace", lambda: "net:[1]")
+    worker_error = OSError("worker join failure")
+    server_error = OSError("server join failure")
+
+    class BrokenPeerIO(ReadyIO):
+        async def read(self, maximum=8192):
+            data = await super().read(maximum)
+            if not data:
+                raise server_error
+            return data
+
+    async def server(_command, **kwargs):
+        exchange.peer_calls += 1
+        await kwargs["conversation"](BrokenPeerIO(exchange.peer_eof))
+
+    async def worker(route):
+        assert route is exchange
+        # Wake the server's blocked reader before the worker's done callback.
+        # Both exchanges raise before the waiter can select the primary.
+        exchange.peer_eof.set()
+        raise worker_error
+
+    peer = pi_local.LocalPiPeer(SimpleNamespace(exchange=server))
+    with pytest.raises(ExceptionGroup) as caught:
+        await peer.run(
+            directory=tmp_path / "peer", guard_fds=(17,),
+            deadline=asyncio.get_running_loop().time() + 10,
+            check_control=lambda: None, execute=worker,
+        )
+
+    assert caught.value.exceptions == (server_error, worker_error)
+    assert exchange.revoked.is_set()

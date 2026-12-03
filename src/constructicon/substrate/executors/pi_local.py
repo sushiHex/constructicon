@@ -206,6 +206,7 @@ class LocalPiPeer:
             conversation=observe, timeout_s=remaining,
         ), name="pi-local-model-server")
         worker: asyncio.Task[ExecutorOutcome] | None = None
+        primary: BaseException | None = None
         try:
             async with asyncio.timeout_at(deadline):
                 await _wait_owned((server, ready, lost), check_control)
@@ -221,12 +222,19 @@ class LocalPiPeer:
                 await _wait_owned((server, worker, lost), check_control)
                 self._require_running(server, lost)
                 route.require_current()
+                if worker.cancelled():
+                    raise ContractViolation("local Pi worker cancelled unexpectedly")
                 return worker.result()
+        except BaseException as error:
+            primary = error
+            raise
         finally:
-            await finish_owned(asyncio.create_task(self._close(route, worker, server)))
+            await finish_owned(asyncio.create_task(self._close(route, worker, server, primary)))
 
     @staticmethod
     def _require_running(server: asyncio.Task[object], lost: asyncio.Future[None]) -> None:
+        if server.cancelled():
+            raise ContractViolation("local Pi model server cancelled unexpectedly")
         if server.done():
             server.result()
         if server.done() or lost.done():
@@ -235,20 +243,25 @@ class LocalPiPeer:
     @staticmethod
     async def _close(
         route: PiPeerRoute, worker: asyncio.Task[ExecutorOutcome] | None,
-        server: asyncio.Task[object],
+        server: asyncio.Task[object], primary: BaseException | None,
     ) -> None:
+        errors: list[BaseException] = []
         try:
             route.revoke()
-        finally:
-            tasks = tuple(task for task in (worker, server) if task is not None)
-            pending = tuple(task for task in tasks if not task.done())
-            for task in pending:
+        except BaseException as error:
+            errors.append(error)
+        tasks = tuple(task for task in (worker, server) if task is not None)
+        for task in tasks:
+            if not task.done():
                 task.cancel()
-            # Already completed outcomes are handled by run(); retrieving them here
-            # also consumes errors when both exchanges terminated in the same turn.
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            errors = [result for task, result in zip(tasks, results, strict=True)
-                      if task in pending and isinstance(result, BaseException)
-                      and not isinstance(result, asyncio.CancelledError)]
-            if errors:
-                raise BaseExceptionGroup("local Pi exchange teardown failed", errors)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        # Control loss or one child's failure may have been observed before the
+        # other child's simultaneous failure. Keep both until the caller sees them.
+        for result in results:
+            if (isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError)
+                    and result is not primary and all(result is not error for error in errors)):
+                errors.append(result)
+        if errors:
+            if primary is not None:
+                errors.insert(0, primary)
+            raise BaseExceptionGroup("local Pi exchange teardown failed", errors)
