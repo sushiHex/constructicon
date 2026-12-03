@@ -28,7 +28,10 @@ BOUND = 120
 UPDATE = f"          sudo bash scripts/ci/bounded_apt.sh {BOUND} -q update --error-on=any\n"
 INSTALL = (f"          sudo bash scripts/ci/bounded_apt.sh {BOUND} -q -y install "
            f"--no-install-recommends bubblewrap={qualify_m8_runner.PACKAGE}\n")
-SITES = ("m8-containment.yml", "m8-runner-qualification.yml", "m8-pi-local-read.yml")
+SITES = (
+    "m8-containment.yml", "m8-runner-qualification.yml", "m8-pi-local-read.yml",
+    "pi-durable-local-read.yml",
+)
 KILL_AFTER = 10
 
 

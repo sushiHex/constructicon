@@ -16,6 +16,20 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Durable local Pi READ candidate (#497)
+
+The ordinary workspace READ task can bind an opt-in local Pi acquisition with
+its own profile and sealed worker runtime, model-server runtime, route policy
+and deadline. The executor and workspace guards stay held until the private
+route is revoked and both exchanges join. The scripted fixture retains its
+distinct profile. Offline tests use scripted protocol bytes and portable host
+primitives for the durable lifecycle.
+
+The separate manual workflow prepares the pinned Pi v1.3.0, llama.cpp b12069
+and Qwen3-0.6B Q8_0 profile for a single durable run. It has no model execution
+evidence at this revision. The historical direct vendor result remains tied to
+its original head and harness.
+
 ## Batch status can read one pinned operator handback (#493)
 
 The normal batch status command checks an optional pinned handback against the

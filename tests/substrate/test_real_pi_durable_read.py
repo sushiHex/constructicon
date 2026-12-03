@@ -1,0 +1,284 @@
+"""Opt-in hosted proof of one ordinary durable run through the real local Pi peer."""
+
+import asyncio
+import inspect
+import json
+import os
+import secrets
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from constructicon.api.control import ControlPlane
+from constructicon.api.system import Constructicon
+from constructicon.core.control import CancellationResult, RunSubmission
+from constructicon.core.errors import ContractViolation
+from constructicon.core.grants import ModelSelection, Posture
+from constructicon.core.identity import Digest, digest
+from constructicon.core.manifest import parse_manifest_json
+from constructicon.substrate.executors.linux import LinuxLauncher, ProcessExchangeError
+from constructicon.substrate.executors.pi_local import LOCAL_TIMEOUT_S
+from constructicon.substrate.executors.pi_provider import PiReadProvider
+from constructicon.substrate.executors.pi_read import PI_LOCAL_MODEL
+from constructicon.substrate.git.authority import GitAuthority
+from constructicon.substrate.git.contained import ContainedWorkspaceProvider
+from constructicon.substrate.journal.sqlite import SqliteJournal
+from tests.api.test_common_workspace_read import SCOPE, definition, descriptors, graph, register
+from tests.api.test_control_response_loss import RUN_ACTOR
+from tests.conftest import await_attempt_terminal
+from tests.gitworld import seed_authority
+from tests.substrate.test_linux_containment import launcher as launcher
+from tests.substrate.test_pi_read import grants
+from tests.substrate.test_real_pi_local_read import answer_matches, tool_text_matches
+from tests.substrate.test_real_pi_startup import pi_startup_launcher as pi_startup_launcher
+
+CAPABILITY = "pi-read-local"
+WORKSPACE = "pi-workspace"
+FILENAME = "fixture.txt"
+
+
+@pytest.mark.skipif(os.environ.get("PI_DURABLE_LOCAL_REQUIRED") != "1",
+                    reason="manual durable local READ was not selected")
+async def test_one_durable_local_read(pi_startup_launcher, tmp_path, monkeypatch):
+    directory = Path(os.environ["PI_DURABLE_EVIDENCE_DIRECTORY"])
+    start = time.monotonic()
+    report = {
+        "terminal": None, "durable_answer_matches": None, "tool_result_matches": None,
+        "workspace_unchanged": None, "leases_closed": None, "leases_released": None,
+        "payloads_removed": None, "cancel_status": None, "timed_out_waiting_for_terminal": None,
+        "binding_matches": None, "route_ready": None, "route_revoked": None,
+        "worker_exchanges": 0, "peer_exchanges": 0, "peer_live_at_worker_return": None,
+        "peer_joined": None, "peer_cancelled": None, "peer_returncode": None,
+        "peer_payload_returncode": None, "peer_timed_out": None, "peer_bound_exceeded": None,
+        "worker_joined": None, "worker_exchange_error": None,
+        "same_acquisition_guards": None, "failure_type": None,
+        "worker_returncode": None, "worker_payload_returncode": None, "worker_elapsed_s": None,
+        "worker_timed_out": None, "worker_bound_exceeded": None,
+        "prompt_accepted": None, "stdout_eof": None, "protocol_settled": None,
+        "protocol_damage_count": None, "protocol_refused": None, "read_calls": None,
+        "input_tokens": None, "output_tokens": None, "actions_billed_minutes": None,
+        "provider_api_billable": False,
+    }
+    try:
+        await durable_read(pi_startup_launcher, tmp_path, monkeypatch, report)
+    except Exception as exc:
+        report["failure_type"] = type(exc).__name__[:80]
+        raise
+    finally:
+        report["elapsed_s"] = time.monotonic() - start
+        (directory / "read.json").write_text(
+            json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8",
+        )
+
+
+async def durable_read(pi_startup_launcher, tmp_path, monkeypatch, report):
+    root = Path(os.environ["M8_PI_LOCAL_ROOT"])
+    receipt = json.loads(root.with_suffix(".json").read_text(encoding="utf-8"))
+    worker, _ = pi_startup_launcher
+    server = replace(worker, runtime_root=root, expected_runtime=Digest(receipt["runtime_digest"]))
+    report["runtime"] = {"pi": str(worker.expected_runtime), "server": str(server.expected_runtime)}
+    value = secrets.token_hex(12)
+    authority = GitAuthority(seed_authority(tmp_path, {FILENAME: value}), tmp_path / "legacy")
+    snapshot = ContainedWorkspaceProvider(
+        authority, root=tmp_path / "workspace", target_ref="refs/heads/main",
+        provider_id=WORKSPACE, posture=Posture.READ, launcher=worker,
+    )
+    revision = str(digest("pi-durable-local-workspace", 1, (
+        inspect.getsource(ContainedWorkspaceProvider), snapshot.provider_id,
+        snapshot.target_ref, snapshot.posture.value, worker.revision,
+    )))
+    executor = PiReadProvider.local(
+        worker, server, workspace_provider=snapshot, workspace_capability_id=WORKSPACE,
+        workspace_revision=revision, acquisition_root=tmp_path / "executor",
+    )
+    route_identity = executor.identity.provider_route
+    assert route_identity is not None and route_identity.build_digest == server.expected_runtime
+    report["executor_revision"] = executor.identity.revision
+    report["route_identity"] = route_identity.model_dump(mode="json")
+    report["workspace_revision"] = revision
+    selected_grants = grants().model_copy(update={
+        "model_selection": ModelSelection(kind="explicit", model=PI_LOCAL_MODEL),
+        "timeout_s": LOCAL_TIMEOUT_S,
+    })
+    journal = SqliteJournal(tmp_path / "control.sqlite")
+    system = Constructicon(
+        journal=journal, root_grants=selected_grants,
+        capabilities={CAPABILITY: executor, WORKSPACE: snapshot},
+        catalog=descriptors(CAPABILITY, executor, WORKSPACE, revision),
+    )
+    control = ControlPlane(system=system, store=journal)
+    original = LinuxLauncher.exchange
+    peer_task = route = peer_guards = None
+
+    async def observe_exchange(self, command, **kwargs):
+        # Observe the production exchanges without replacing launch, IO, or teardown.
+        nonlocal peer_task, route, peer_guards
+        if self is server:
+            report["peer_exchanges"] += 1
+            assert report["peer_exchanges"] == 1
+            peer_task = asyncio.current_task()
+            peer_guards = kwargs["guard_fds"]
+            assert kwargs["posture"] is Posture.WRITE and kwargs.get("pi_peer") is None
+            result = None
+            try:
+                result = await original(self, command, **kwargs)
+                return result
+            except ProcessExchangeError as exc:
+                result = exc.result
+                raise
+            finally:
+                if result is not None:
+                    report.update(
+                        peer_returncode=result.returncode, peer_timed_out=result.timed_out,
+                        peer_payload_returncode=result.payload_returncode,
+                        peer_bound_exceeded=result.bound_exceeded is not None,
+                    )
+        assert self is worker and kwargs["posture"] is Posture.READ
+        report["worker_exchanges"] += 1
+        assert report["worker_exchanges"] == 1
+        assert 0 < kwargs["timeout_s"] <= LOCAL_TIMEOUT_S
+        report["same_acquisition_guards"] = (
+            len(kwargs["guard_fds"]) == 2 and kwargs["guard_fds"] == peer_guards
+        )
+        route = kwargs["pi_peer"]
+        route.require_current()
+        report["route_ready"] = True
+        workspace = kwargs["workspace"]
+        unchanged = (sorted(path.name for path in workspace.iterdir()) == [FILENAME]
+                     and (workspace / FILENAME).read_bytes() == value.encode())
+        assert unchanged
+        conversation = kwargs["conversation"]
+        result = None
+        try:
+            result = await original(self, command, **kwargs)
+        except ProcessExchangeError as exc:
+            result = exc.result
+            report["worker_exchange_error"] = True
+            raise
+        else:
+            report["worker_exchange_error"] = False
+        finally:
+            decoder = conversation.decoder
+            report.update(
+                workspace_unchanged=unchanged and (
+                    sorted(path.name for path in workspace.iterdir()) == [FILENAME]
+                    and (workspace / FILENAME).read_bytes() == value.encode()
+                ),
+                peer_live_at_worker_return=peer_task is not None and not peer_task.done(),
+                prompt_accepted=decoder.accepted, stdout_eof=decoder.eof,
+                protocol_settled=decoder.settled, protocol_damage_count=decoder.damage_count,
+                protocol_refused=decoder.refused, read_calls=len(decoder.calls),
+            )
+            if result is not None:
+                report.update(
+                    worker_joined=True, worker_returncode=result.returncode,
+                    worker_payload_returncode=result.payload_returncode,
+                    worker_elapsed_s=result.elapsed_s, worker_timed_out=result.timed_out,
+                    worker_bound_exceeded=result.bound_exceeded is not None,
+                )
+                observed = decoder.outcome(result)
+                if observed.usage is not None:
+                    report["input_tokens"] = observed.usage.input_tokens
+                    report["output_tokens"] = observed.usage.output_tokens
+            if len(decoder.calls) == 1:
+                call, = decoder.calls.values()
+                report["tool_result_matches"] = (
+                    call.arguments == {"path": FILENAME} and call.started and call.ended
+                    and call.result is not None and tool_text_matches(call.content, value)
+                )
+        return result
+
+    monkeypatch.setattr(LinuxLauncher, "exchange", observe_exchange)
+    before = authority.read_ref(snapshot.target_ref)
+    assert before is not None
+    await executor.qualify()
+    await control.startup()
+    submitted = None
+    try:
+        await register(control)
+        submitted = await control.runs_start(
+            RUN_ACTOR, proposal=graph(CAPABILITY, WORKSPACE),
+            inputs={"issue": {"title": FILENAME}}, idempotency_key="durable-local-pi-read",
+        )
+        assert isinstance(submitted, RunSubmission)
+        try:
+            terminal = await await_attempt_terminal(
+                journal, submitted.run_id, baseline_event_seq=0, timeout_s=LOCAL_TIMEOUT_S + 30,
+            )
+        except TimeoutError:
+            report["timed_out_waiting_for_terminal"] = True
+            async with asyncio.timeout(15):
+                cancellation = await control.runs_cancel(
+                    RUN_ACTOR, run_id=submitted.run_id,
+                    idempotency_key="stop-durable-local-pi-read",
+                )
+                assert isinstance(cancellation, CancellationResult)
+                report["cancel_status"] = cancellation.status
+                terminal = await await_attempt_terminal(
+                    journal, submitted.run_id, baseline_event_seq=0, timeout_s=10,
+                )
+                report["terminal"] = terminal.kind
+            raise
+        report["terminal"] = terminal.kind
+    finally:
+        await control.shutdown()
+        if peer_task is not None:
+            report["peer_joined"] = peer_task.done()
+            report["peer_cancelled"] = peer_task.cancelled()
+        if route is not None:
+            try:
+                route.require_current()
+            except ContractViolation:
+                report["route_revoked"] = route._closed and route._fd is None
+            else:
+                report["route_revoked"] = False
+        report["payloads_removed"] = not (
+            list(snapshot.root.glob("payloads/*"))
+            or list(executor.acquisition_root.glob("payloads/*"))
+        )
+        report["workspace_unchanged"] = (report["workspace_unchanged"] is True
+                                         and authority.read_ref(snapshot.target_ref) == before)
+        if isinstance(submitted, RunSubmission):
+            rows = journal.capability_leases(submitted.run_id)
+            report["leases_closed"] = (
+                len(rows) == 2 and {row.binding_id for row in rows} == {"executor", "workspace"}
+                and all(row.state == "closed" for row in rows)
+            )
+            report["leases_released"] = (
+                report["leases_closed"] and all(row.disposition == "released" for row in rows)
+            )
+
+    assert report["terminal"] == "RunSucceeded"
+    manifest_hash = journal.run_manifest_hash(submitted.run_id)
+    assert manifest_hash is not None
+    manifest_json = journal.load_manifest_json(manifest_hash)
+    assert manifest_json is not None
+    manifest = parse_manifest_json(manifest_json)
+    resolved, = manifest.resolved_components
+    bindings = {binding.binding: binding for binding in manifest.capability_bindings}
+    report["binding_matches"] = (
+        resolved.scope == SCOPE and resolved.resolved_version == definition().content_hash()
+        and resolved.implementation_digest == definition().body.source_digest
+        and bindings["executor"].capability_id == CAPABILITY
+        and bindings["executor"].revision == executor.identity.revision
+        and bindings["workspace"].capability_id == WORKSPACE
+        and bindings["workspace"].revision == revision
+        and all(binding.effective_grants == selected_grants for binding in bindings.values())
+    )
+    checkpoint = journal.checkpoint(submitted.run_id, rows[0].path)
+    assert checkpoint is not None
+    answer = checkpoint.outputs["summary"].payload
+    report["durable_answer_matches"] = isinstance(answer, str) and answer_matches(answer, value)
+    assert all(report[key] is True for key in (
+        "durable_answer_matches", "tool_result_matches", "workspace_unchanged", "leases_released",
+        "payloads_removed", "binding_matches", "route_ready", "route_revoked",
+        "peer_live_at_worker_return", "peer_joined", "peer_cancelled", "worker_joined",
+        "prompt_accepted",
+        "stdout_eof", "protocol_settled", "same_acquisition_guards",
+    ))
+    assert report["worker_exchanges"] == report["peer_exchanges"] == report["read_calls"] == 1
+    assert report["worker_returncode"] == report["worker_payload_returncode"] == 0
+    assert report["protocol_damage_count"] == 0 and report["protocol_refused"] is False
+    assert report["worker_timed_out"] is report["worker_bound_exceeded"] is False
