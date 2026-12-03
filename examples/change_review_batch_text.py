@@ -116,6 +116,7 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
                 "native_handback:",
                 "One operator-supplied window. The batch verifies reply correspondence. "
                 "Native observations come from the pinned report and stay separate from the root.",
+                "Null native tokens, charge and backend request count mean unknown.",
                 *(f"  {name}: {data(handback[name])}" for name in (
                     "file_id", "reply_message_id", "native_run_id", "accepted_read_sha256",
                     "report_sha256", "backend_request_count", "backend_request_count_coverage",
