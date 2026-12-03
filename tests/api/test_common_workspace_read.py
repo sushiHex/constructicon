@@ -39,7 +39,10 @@ SCOPE = ScopePath(segments=(NAME, "worker"))
 
 async def read_fixture(ctx, inputs):
     result = await ctx.capability("executor").execute(
-        TaskSpec(instruction=f"Read {inputs['issue']['title']} once and report its contents."),
+        TaskSpec(instruction=(
+            f"Use the read tool once to read {inputs['issue']['title']}. "
+            "Reply with its exact content only, either bare or in a single Markdown code fence."
+        )),
         workspace=ctx.capability("workspace"),
         grants=ctx.grants,
     )
