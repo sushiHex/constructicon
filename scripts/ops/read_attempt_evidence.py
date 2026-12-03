@@ -107,6 +107,28 @@ REASONS = {
     "Claude READ refused [known_refusal=thinking-tokens]": "claude_read_thinking_tokens",
 }
 
+# Exact messages from the trusted WRITE population boundary.
+_POPULATION_REASONS = {
+    "pack-objects": ("timeout", "failed"),
+    "setup": ("timeout", "output-bound", "aborted"),
+    **{phase: ("spawn-failed", "git-failed")
+       for phase in ("init", "index-pack", "update-ref", "checkout")},
+}
+_POPULATION_MESSAGES = {
+    f"contained staging initialization failed [phase={phase}; reason={reason}]": (phase, reason)
+    for phase, reasons in _POPULATION_REASONS.items()
+    for reason in reasons
+}
+
+
+def workspace_population_observation(value):
+    item = _POPULATION_MESSAGES.get(value) if type(value) is str else None
+    if item is None:
+        return None
+    phase, reason = item
+    return {"phase": phase, "reason": reason}
+
+
 # Standalone projection of claude_protocol's closed initialization observation.
 # Equality/coherence are checked exhaustively against that source law in tests.
 INITIALIZE_REASON = "claude_read_initialize"
@@ -601,6 +623,11 @@ def _journal(root, uid, run, maximum, posture, expected_inputs):
                 if initialized is not None:
                     event["reason"] = INITIALIZE_REASON
                     event["initialize_observation"] = initialized
+                if posture == "write" and failure["error_type"] == "ContractViolation":
+                    population = workspace_population_observation(failure["error"])
+                    if population is not None:
+                        event["reason"] = "workspace_staging_failed"
+                        event["workspace_population_observation"] = population
             events.append(event)
         # A closed WAL database may make read-only SQLite create private sidecars.
         # Guard newly present auxiliaries too; appearance alone is not invalidity.

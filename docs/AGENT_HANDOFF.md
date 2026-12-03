@@ -16,6 +16,22 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Bounded WRITE workspace population evidence (#348)
+
+The trusted WRITE bootstrap emits exact phase markers for init, index-pack,
+update-ref and checkout. Materialization requires the explicit checkout
+completion marker. Authority pack-objects errors and setup deadline, output
+bound and abort observations use closed labels. A setup termination without
+a valid phase marker provides no evidence about the interrupted Git command.
+The WRITE metadata reader retains observed failure details without exposing
+subprocess diagnostics. Historical generic staging failures stay readable.
+
+The shared provider source changes the contained WRITE workspace resource
+revision, including Codex, and the Claude READ fixture revision. The
+historical qualification remains tied to its original pins. Requalify the
+affected resource bindings before live use. This slice establishes offline
+behavior only and supplies no new host or vendor evidence.
+
 ## Windows scripted Claude login waits for stdin closure before EOF (#479)
 
 On Windows with CPython 3.13.13, three accepting tests sent EOF when the fake

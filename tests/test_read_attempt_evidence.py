@@ -283,6 +283,80 @@ def test_write_predispatch_reasons_are_closed_source_literals(files, source, mes
     assert events == [{"kind": "NodeFailed", "error_type": "ContractViolation", "reason": reason}]
 
 
+@pytest.mark.parametrize(("status", "terminal_kind"), [
+    ("succeeded", "RunSucceeded"), ("failed", "RunFailed"),
+])
+def test_write_population_projection_preserves_closed_observations(files, status, terminal_kind):
+    from constructicon.substrate.git.contained import _population_failure
+
+    observations = [
+        ("pack-objects", "timeout"), ("pack-objects", "failed"),
+        ("setup", "timeout"), ("setup", "output-bound"), ("setup", "aborted"),
+        *((phase, reason) for phase in ("init", "index-pack", "update-ref", "checkout")
+          for reason in ("spawn-failed", "git-failed")),
+    ]
+    observed = [
+        ("ContractViolation", str(_population_failure(phase, reason)), {
+            "reason": "workspace_staging_failed",
+            "workspace_population_observation": {"phase": phase, "reason": reason},
+        })
+        for phase, reason in observations
+    ]
+    exact = observed[0][1]
+    observed.extend([
+        ("ContractViolation", "contained staging initialization failed",
+         {"reason": "workspace_staging_failed"}),
+        ("ContractViolation", exact + f" {PRIVATE} {files}", {"reason": "other"}),
+        ("ContractViolation", exact.replace("pack-objects", PRIVATE), {"reason": "other"}),
+        ("ContractViolation", exact.replace("timeout", PRIVATE), {"reason": "other"}),
+        ("ContractViolation", exact.replace("timeout", "git-failed"), {"reason": "other"}),
+        ("OSError", exact, {"reason": "other"}),
+    ])
+
+    (files / "read.sqlite").rename(files / "write.sqlite")
+    write_inputs(files)
+    with sqlite3.connect(files / "write.sqlite") as db:
+        db.execute("UPDATE runs SET status=?", (status,))
+        db.execute("DELETE FROM events")
+        db.executemany(
+            "INSERT INTO events VALUES(?,?,?,?,?,?)",
+            [
+                (RUN, seq, "NodeFailed", None, json.dumps({
+                    "error_type": error_type, "error": detail, "private": PRIVATE,
+                }), "fixture")
+                for seq, (error_type, detail, _) in enumerate(observed)
+            ],
+        )
+        db.execute("INSERT INTO events VALUES(?,?,?,?,?,?)", (
+            RUN, len(observed), terminal_kind, None,
+            json.dumps({"error_type": "ContractViolation", "error": exact}), "fixture",
+        ))
+
+    projection = collect_write(files)
+    journal = projection["journal"]
+    assert journal["state"] == "valid" and not journal["partial"]
+    assert journal["run_status"] == status
+    assert journal["events"] == [
+        {"kind": "NodeFailed", "error_type": error_type, **expected}
+        for error_type, _, expected in observed
+    ] + [{"kind": terminal_kind, "error_type": None, "reason": None}]
+    rendered = json.dumps(projection)
+    assert PRIVATE not in rendered and str(files) not in rendered
+
+
+def test_read_projection_does_not_infer_write_population_observation(files):
+    from constructicon.substrate.git.contained import _population_failure
+
+    with sqlite3.connect(files / "read.sqlite") as db:
+        db.execute("UPDATE events SET payload=?", (json.dumps({
+            "error_type": "ContractViolation",
+            "error": str(_population_failure("init", "git-failed")),
+        }),))
+    assert collect(files)["journal"]["events"] == [
+        {"kind": "NodeFailed", "error_type": "ContractViolation", "reason": "other"},
+    ]
+
+
 @pytest.mark.parametrize("posture", ["../write", "", "READ", 1])
 def test_projection_refuses_unselected_posture_before_paths(files, posture):
     with pytest.raises(ValueError, match="invalid retained evidence"):
