@@ -1,5 +1,7 @@
 """An unchanged, declared workspace READ component across compatible profiles."""
 
+import json
+
 from constructicon.api import claude_qualification as claude
 from constructicon.api.control import ControlPlane
 from constructicon.api.run_host import RunHost
@@ -38,9 +40,10 @@ SCOPE = ScopePath(segments=(NAME, "worker"))
 
 
 async def read_fixture(ctx, inputs):
+    arguments = json.dumps({"path": inputs["issue"]["title"]})
     result = await ctx.capability("executor").execute(
         TaskSpec(instruction=(
-            f"Use the read tool once to read {inputs['issue']['title']}. "
+            f"Call the read tool once with these exact JSON arguments: {arguments}. "
             "Reply with its exact content only, either bare or in a single Markdown code fence."
         )),
         workspace=ctx.capability("workspace"),

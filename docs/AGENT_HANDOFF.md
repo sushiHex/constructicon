@@ -16,6 +16,14 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Literal arguments in the durable Pi READ diagnostic (#497)
+
+The workspace READ diagnostic now supplies the read tool's exact JSON arguments,
+with the path serialized from the submitted filename. The offline durable lane
+checks the instruction at the Pi RPC boundary alongside the correlated tool
+result and journal checkpoint. The hosted route and its acceptance predicates
+are unchanged. Model behavior under the new instruction requires a hosted run.
+
 ## Durable Pi READ receipt diagnosis (#497)
 
 The first hosted durable READ saved a successful checkpoint, but the compound
