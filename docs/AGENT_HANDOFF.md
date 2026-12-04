@@ -5126,3 +5126,18 @@ scripted native delivery exercises both the structured arguments and pasted
 command from an unrelated working directory. Capture faults preserve known
 reply identity for exact-key recovery. This checks local retention and readback
 using the existing status verifier. It establishes no new host or model result.
+
+## Durable local Pi peer startup receipt — #497
+
+The third hosted durable READ ended before route readiness with wrapper
+status 1 and zero worker exchanges. That legacy status collapsed spawn
+failure and pre-ready server exit. The exact pinned peer reached readiness
+offline with the curated runtime, private namespaces and fixed resource
+limits. The WSL replay could not exercise the hosted AppArmor transition.
+
+The routed wrapper now distinguishes launch failure, signed server exit
+before readiness, and the health-readiness deadline. The manual receipt
+requires agreement between the launcher status, its private payload exit
+report and the final bounded marker. The receipt keeps raw stderr private.
+The diagnostic instruction and exact READ acceptance criteria are unchanged.
+This change establishes no cause for the hosted failure or durable vendor READ.
