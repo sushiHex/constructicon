@@ -5141,3 +5141,15 @@ requires agreement between the launcher status, its private payload exit
 report and the final bounded marker. The receipt keeps raw stderr private.
 The diagnostic instruction and exact READ acceptance criteria are unchanged.
 This change establishes no cause for the hosted failure or durable vendor READ.
+
+## Hosted loader probe for durable Pi READ — #497
+
+The manual hosted lane now checks the pinned llama-server build under the
+same server launcher and workspace posture before creating a READ fixture.
+The receipt records the matching version signal and supervised exit status.
+For recognized shared-library loader failures it records a fixed failure
+class and an allowlisted library name. The same projection applies to the
+real server's pre-readiness exit. The offline control established that an
+explicit loader listing could pass without procfs while native execution
+of the pinned binary failed. A version check passing leaves model readiness
+and the durable READ to the ordinary proof.
