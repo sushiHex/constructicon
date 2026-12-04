@@ -16,6 +16,24 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Durable Pi READ receipt diagnosis (#497)
+
+The first hosted durable READ saved a successful checkpoint, but the compound
+read check and exact answer check failed. An offline non-root read through the
+production snapshot and launcher arguments read the exact fixture bytes from
+the worker's workspace on WSL Ubuntu 24.04. That probe did not use the hosted
+AppArmor transition, Pi binary or model peer. The direct and durable fixture
+lanes send the same user instruction and use the same launcher working directory.
+
+The manual durable receipt now distinguishes the observed path form, exact
+arguments, correlated result, text shape and exact result content. It records
+the decoder answer check and checkpoint presence separately from the durable
+answer check. The added fields publish only fixed labels, booleans or null.
+Offline tests distinguish path and argument changes from content mismatches.
+The hosted acceptance predicates are unchanged. The first receipt does not
+identify the offending argument or content, and this slice supplies no new
+model run.
+
 ## Durable local Pi READ candidate (#497)
 
 The ordinary workspace READ task can bind an opt-in local Pi acquisition with
