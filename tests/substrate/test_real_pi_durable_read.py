@@ -45,6 +45,13 @@ from tests.substrate.test_real_pi_startup import pi_startup_launcher as pi_start
 CAPABILITY = "pi-read-local"
 WORKSPACE = "pi-workspace"
 FILENAME = "fixture.txt"
+_LINUX_SIGABRT_RETURNCODE = -6
+# GCC 14.2 libstdc++-v3/libsupc++/vterminate.cc:59-78 prints the type and what().
+# glibc 2.39 sysdeps/gnu/errlist.h:261 supplies the English EAGAIN text.
+_RESOURCE_UNAVAILABLE_LINES = [
+    b"terminate called after throwing an instance of 'std::system_error'",
+    b"  what():  Resource temporarily unavailable",
+]
 _LOADER_COMMAND = (
     "/usr/bin/python3", "-I", "-c", "import os, sys; os.execv(sys.argv[1], sys.argv[1:])",
     SERVER_BINARY, "--version",
@@ -112,6 +119,7 @@ async def require_version(server: LinuxLauncher, tmp_path: Path, report: dict) -
 def peer_startup_evidence(result: ProcessResult) -> dict[str, int | str | None]:
     evidence: dict[str, int | str | None] = {
         "peer_startup_failure": None, "peer_launch_errno": None, "peer_child_returncode": None,
+        "peer_abort_diagnostic": None,
     }
     if (result.stdout or result.timed_out or result.bound_exceeded is not None
             or result.payload_returncode != result.returncode):
@@ -130,6 +138,9 @@ def peer_startup_evidence(result: ProcessResult) -> dict[str, int | str | None]:
         evidence.update(
             peer_startup_failure="server_exited_before_ready", peer_child_returncode=value,
         )
+        if (value == _LINUX_SIGABRT_RETURNCODE
+                and result.stderr[:match.start()].splitlines()[-2:] == _RESOURCE_UNAVAILABLE_LINES):
+            evidence["peer_abort_diagnostic"] = "system_error_resource_unavailable"
     elif code == 72 and value is None:
         evidence.update(peer_startup_failure="server_readiness_deadline")
     return evidence
@@ -190,6 +201,7 @@ async def test_one_durable_local_read(pi_startup_launcher, tmp_path, monkeypatch
         "peer_joined": None, "peer_cancelled": None, "peer_returncode": None,
         "peer_payload_returncode": None, "peer_timed_out": None, "peer_bound_exceeded": None,
         "peer_startup_failure": None, "peer_launch_errno": None, "peer_child_returncode": None,
+        "peer_abort_diagnostic": None,
         "peer_loader_error": None, "peer_loader_soname": None,
         "worker_joined": None, "worker_exchange_error": None,
         "same_acquisition_guards": None, "failure_type": None,

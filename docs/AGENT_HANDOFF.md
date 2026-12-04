@@ -16,6 +16,22 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Fixed startup HTTP workers for the durable Pi peer (#497)
+
+The pinned local server starts two fixed HTTP workers and two inference threads.
+Upstream otherwise sizes the fixed HTTP pool from host CPUs independently of
+the inference setting. Its HTTP pool can still create dynamic workers under
+request load. This local profile uses one model slot, polls readiness before
+starting the worker and exposes the peer only to that worker.
+
+The pinned server reproduced SIGABRT under deliberately reduced process/thread
+headroom offline. Reducing the fixed HTTP pool from five workers to two allowed
+startup under the same pressure. The historical hosted runner's limits and
+abort cause are unknown. The manual receipt retains a fixed diagnostic when the
+owned pre-readiness SIGABRT matches the observed two-line C++ resource error.
+The receipt contains no raw stderr. The READ instruction and acceptance
+predicates are unchanged. This offline evidence does not establish hosted READ.
+
 ## Literal arguments in the durable Pi READ diagnostic (#497)
 
 The workspace READ diagnostic now supplies the read tool's exact JSON arguments,
