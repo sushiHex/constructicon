@@ -133,6 +133,8 @@ FRAMING = (
     "For a body-only change, ask which caller input exercises the edit and what result "
     "that caller should observe. Avoid inferring behavior from a name. For other "
     "changes, give the most specific check the reported facts support.\n"
+    "When a docstring changes, name the top-level definition and give a separate before/after "
+    "docstring check with its expected observation.\n"
     "Summary: "
 )
 SCOPE_TEXT = "top-level public definition parts and whole-module AST comparison only"

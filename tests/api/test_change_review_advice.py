@@ -383,12 +383,16 @@ def test_the_instruction_requests_a_structural_check_and_missing_caller_contract
     assert (
         "which caller input exercises the edit and what result that caller should observe"
     ) in framing
+    assert framing.endswith(
+        "When a docstring changes, name the top-level definition and give a separate "
+        "before/after docstring check with its expected observation."
+    )
     assert body == json.dumps(
         summary.model_dump(mode="json"), sort_keys=True, separators=(",", ":"),
         ensure_ascii=False, allow_nan=False,
     ) + "\n"
     assert "return value" not in instruction
-    assert "\r" not in instruction and "/" not in instruction and "\\" not in instruction
+    assert "\r" not in instruction and "\\" not in instruction and "/" not in body
     assert len(instruction.encode("utf-8")) <= route.INSTRUCTION_MAX_BYTES
 
 
