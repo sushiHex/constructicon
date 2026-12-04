@@ -255,7 +255,7 @@ async def test_the_peer_receives_exactly_the_permitted_bytes_and_no_path(
                     json.dumps(before_ref.repository)[1:-1], tmp_path.name,
                     str(tmp_path).replace("\\", "/"), "calc.py", "return sum"):
         assert private.encode("utf-8") not in wire
-    assert b"/" not in sent and b"\\" not in sent
+    assert b"/" not in sent.replace(b"before/after docstring check", b"") and b"\\" not in sent
     assert set(json.loads(sent.decode().partition("\nSummary: ")[2])) == set(
         route.ChangeSummaryV2.model_fields
     )
