@@ -208,6 +208,16 @@ def pi_rpc_usage_evidence(
     return evidence
 
 
+def record_worker_result(report: dict, decoder: PiDecoder, result: ProcessResult) -> None:
+    report.update(
+        worker_joined=True, worker_returncode=result.returncode,
+        worker_payload_returncode=result.payload_returncode,
+        worker_elapsed_s=result.elapsed_s, worker_timed_out=result.timed_out,
+        worker_bound_exceeded=result.bound_exceeded is not None,
+        pi_rpc_usage=pi_rpc_usage_evidence(decoder, result),
+    )
+
+
 @pytest.mark.skipif(os.environ.get("PI_DURABLE_LOCAL_REQUIRED") != "1",
                     reason="manual durable local READ was not selected")
 async def test_one_durable_local_read(pi_startup_launcher, tmp_path, monkeypatch):
@@ -359,13 +369,7 @@ async def durable_read(pi_startup_launcher, tmp_path, monkeypatch, report):
                 protocol_refused=decoder.refused, read_calls=len(decoder.calls),
             )
             if result is not None:
-                report.update(
-                    worker_joined=True, worker_returncode=result.returncode,
-                    worker_payload_returncode=result.payload_returncode,
-                    worker_elapsed_s=result.elapsed_s, worker_timed_out=result.timed_out,
-                    worker_bound_exceeded=result.bound_exceeded is not None,
-                )
-                report["pi_rpc_usage"] = pi_rpc_usage_evidence(decoder, result)
+                record_worker_result(report, decoder, result)
             if decoder.final is not None:
                 report["worker_answer_matches"] = answer_matches(decoder.final, value)
             if len(decoder.calls) == 1:

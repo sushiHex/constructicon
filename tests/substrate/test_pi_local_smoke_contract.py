@@ -15,7 +15,7 @@ from tests.substrate.test_pi_protocol import CLEAN, decoded
 from tests.substrate.test_real_pi_durable_read import (
     loader_evidence,
     peer_startup_evidence,
-    pi_rpc_usage_evidence,
+    record_worker_result,
     tool_evidence,
 )
 from tests.substrate.test_real_pi_local_read import answer_matches, tool_text_matches
@@ -290,7 +290,7 @@ async def test_durable_receipt_labels_rpc_usage(tmp_path, monkeypatch, turn_coun
             raise RuntimeError("worker never started")
         decoder = decoded(transform=usage_events)
         assert decoder.outcome(CLEAN).status == "success"
-        report["pi_rpc_usage"] = pi_rpc_usage_evidence(decoder, CLEAN)
+        record_worker_result(report, decoder, CLEAN)
 
     monkeypatch.setenv("PI_DURABLE_EVIDENCE_DIRECTORY", str(tmp_path))
     monkeypatch.setattr(durable_smoke, "durable_read", replay)
@@ -301,6 +301,7 @@ async def test_durable_receipt_labels_rpc_usage(tmp_path, monkeypatch, turn_coun
         await durable_smoke.test_one_durable_local_read(None, tmp_path, monkeypatch)
     receipt = json.loads((tmp_path / "read.json").read_bytes())
     assert receipt["failure_type"] == ("RuntimeError" if turn_counts is None else None)
+    assert receipt["worker_joined"] is (None if turn_counts is None else True)
     assert receipt["input_tokens"] is receipt["output_tokens"] is None
     assert receipt["pi_rpc_usage"] == {
         "input_tokens": expected[0],
