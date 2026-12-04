@@ -36,9 +36,11 @@ def startup_failure(code, detail):
     raise SystemExit(code)
 
 try:
+    # The HTTP pool is separate from inference and otherwise sizes from host CPUs.
     p = subprocess.Popen(['/opt/pi-local/llama-server', '--host', '/workspace/pi.sock',
                           '-m', '/opt/pi-local/model.gguf', '--ctx-size', '1024',
-                          '--threads', '2', '--parallel', '1', '--n-predict', '128',
+                          '--threads', '2', '--threads-http', '2', '--parallel', '1',
+                          '--n-predict', '128',
                           '--alias', 'pi-read', '--reasoning', 'off', '--jinja'],
                          stdout=subprocess.DEVNULL)
 except OSError as error:

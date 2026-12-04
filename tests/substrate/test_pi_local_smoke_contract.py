@@ -142,6 +142,7 @@ def test_peer_startup_wrapper_retains_bounded_failure_evidence(setup, code, expe
     assert peer_startup_evidence(observed) == {
         "peer_startup_failure": failure, "peer_launch_errno": errno,
         "peer_child_returncode": child_code,
+        "peer_abort_diagnostic": None,
     }
 
 
@@ -165,6 +166,48 @@ def test_peer_startup_evidence_requires_owned_exit_and_exact_terminal_marker(ove
     )
     assert peer_startup_evidence(replace(result, **override)) == {
         "peer_startup_failure": None, "peer_launch_errno": None, "peer_child_returncode": None,
+        "peer_abort_diagnostic": None,
+    }
+
+
+def test_peer_startup_pins_http_pool_separately_from_inference():
+    setup = """
+import subprocess
+def start(argv, **kwargs):
+    assert argv.count('--threads') == argv.count('--threads-http') == 1
+    assert argv[argv.index('--threads') + 1] == '2'
+    assert argv[argv.index('--threads-http') + 1] == '2'
+    raise FileNotFoundError(2, 'test stopped before binary launch')
+subprocess.Popen = start
+"""
+    result = subprocess.run(
+        (sys.executable, "-I", "-c", setup + _SERVER),
+        capture_output=True, timeout=5, check=False,
+    )
+    assert result.returncode == 70
+
+
+@pytest.mark.parametrize(
+    ("child_status", "extra", "expected"),
+    [
+        (-6, b"", "system_error_resource_unavailable"),
+        (-9, b"", None),
+        (-6, b"private suffix\n", None),
+    ],
+)
+def test_peer_abort_keeps_only_observed_resource_signature(child_status, extra, expected):
+    stderr = (
+        b"/private/server-path\n"
+        b"terminate called after throwing an instance of 'std::system_error'\n"
+        b"  what():  Resource temporarily unavailable\n" + extra
+        + f"\npi-local-startup:71:{child_status}\n".encode("ascii")
+    )
+    result = ProcessResult(71, b"", stderr, elapsed_s=0, payload_returncode=71)
+    assert peer_startup_evidence(result) == {
+        "peer_startup_failure": "server_exited_before_ready",
+        "peer_launch_errno": None,
+        "peer_child_returncode": child_status,
+        "peer_abort_diagnostic": expected,
     }
 
 
