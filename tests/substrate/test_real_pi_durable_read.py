@@ -46,7 +46,8 @@ CAPABILITY = "pi-read-local"
 WORKSPACE = "pi-workspace"
 FILENAME = "fixture.txt"
 _LINUX_SIGABRT_RETURNCODE = -6
-# Final libstdc++ lines from the pinned server's constrained-startup abort.
+# GCC 14.2 libstdc++-v3/libsupc++/vterminate.cc:59-78 prints the type and what().
+# glibc 2.39 sysdeps/gnu/errlist.h:261 supplies the English EAGAIN text.
 _RESOURCE_UNAVAILABLE_LINES = [
     b"terminate called after throwing an instance of 'std::system_error'",
     b"  what():  Resource temporarily unavailable",
