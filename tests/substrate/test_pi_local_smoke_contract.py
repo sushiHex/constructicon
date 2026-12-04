@@ -9,7 +9,11 @@ import pytest
 from constructicon.substrate.executors.linux import ProcessResult
 from constructicon.substrate.executors.pi_local import _SERVER
 from constructicon.substrate.executors.pi_protocol import ReadCall
-from tests.substrate.test_real_pi_durable_read import peer_startup_evidence, tool_evidence
+from tests.substrate.test_real_pi_durable_read import (
+    loader_evidence,
+    peer_startup_evidence,
+    tool_evidence,
+)
 from tests.substrate.test_real_pi_local_read import answer_matches, tool_text_matches
 
 
@@ -161,4 +165,45 @@ def test_peer_startup_evidence_requires_owned_exit_and_exact_terminal_marker(ove
     )
     assert peer_startup_evidence(replace(result, **override)) == {
         "peer_startup_failure": None, "peer_launch_errno": None, "peer_child_returncode": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("changes", "passed"),
+    [
+        ({}, True),
+        ({"stderr": b""}, False),
+        ({"stderr": b"version: 0.8.0-dev (build 12069, commit e6192de0b)"}, False),
+        ({"returncode": 127}, False),
+        ({"payload_returncode": None}, False),
+        ({"timed_out": True}, False),
+        ({"bound_exceeded": "stdout"}, False),
+    ],
+)
+def test_loader_probe_requires_pinned_build_and_owned_success(changes, passed):
+    result = ProcessResult(
+        0, b"", b"version: 0.8.0-dev (build 12069, commit e6192de0a)\n"
+        b"built with GNU 11.4.0 for Linux x86_64\n", elapsed_s=0, payload_returncode=0,
+    )
+    assert loader_evidence(replace(result, **changes))["passed"] is passed
+
+
+@pytest.mark.parametrize(
+    ("name", "reason", "expected_name", "expected_error"),
+    [
+        (b"libllama-server-impl.so", b"cannot open shared object file: No such file or directory",
+         "libllama-server-impl.so", "missing_shared_object"),
+        (b"/runner/private/secret.so", b"private diagnostic", None, "shared_object_load_failed"),
+        (b"libstdc++.so.6", b"x" * 129, None, None),
+    ],
+)
+def test_loader_receipt_keeps_only_fixed_diagnostics(name, reason, expected_name, expected_error):
+    result = ProcessResult(
+        127, b"", b"/opt/pi-local/llama-server: error while loading shared libraries: "
+        + name + b": " + reason + b"\n", elapsed_s=0, payload_returncode=127,
+    )
+    assert loader_evidence(result) == {
+        "returncode": 127, "payload_returncode": 127, "timed_out": False, "bound_exceeded": False,
+        "pinned_version_observed": False, "passed": False,
+        "loader_error": expected_error, "loader_soname": expected_name,
     }

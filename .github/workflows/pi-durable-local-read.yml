@@ -72,7 +72,7 @@ jobs:
           sudo chown m8-service:m8-service "$RUNNER_TEMP/pi-durable-evidence"
           sudo chmod 0755 "$RUNNER_TEMP/pi-durable-evidence"
           sudo chmod o+x /home/runner /home/runner/work /home/runner/work/constructicon "$RUNNER_TEMP"
-      - name: Execute one bounded ControlPlane READ
+      - name: Verify the staged server build and execute one bounded ControlPlane READ
         shell: bash
         run: |
           set -euo pipefail

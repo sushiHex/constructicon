@@ -19,15 +19,17 @@ from constructicon.core.errors import ContractViolation
 from constructicon.core.grants import ModelSelection, Posture
 from constructicon.core.identity import Digest, digest
 from constructicon.core.manifest import parse_manifest_json
+from constructicon.core.workspace import acquisition_id_for
 from constructicon.substrate.executors.linux import (
     LinuxLauncher,
     ProcessExchangeError,
     ProcessResult,
 )
-from constructicon.substrate.executors.pi_local import LOCAL_TIMEOUT_S
+from constructicon.substrate.executors.pi_local import LOCAL_TIMEOUT_S, SERVER_BINARY
 from constructicon.substrate.executors.pi_protocol import ReadCall
 from constructicon.substrate.executors.pi_provider import PiReadProvider
 from constructicon.substrate.executors.pi_read import PI_LOCAL_MODEL
+from constructicon.substrate.git.acquisition import AcquisitionPaths, acquisition_guard
 from constructicon.substrate.git.authority import GitAuthority
 from constructicon.substrate.git.contained import ContainedWorkspaceProvider
 from constructicon.substrate.journal.sqlite import SqliteJournal
@@ -43,6 +45,68 @@ from tests.substrate.test_real_pi_startup import pi_startup_launcher as pi_start
 CAPABILITY = "pi-read-local"
 WORKSPACE = "pi-workspace"
 FILENAME = "fixture.txt"
+_LOADER_COMMAND = (
+    "/usr/bin/python3", "-I", "-c", "import os, sys; os.execv(sys.argv[1], sys.argv[1:])",
+    SERVER_BINARY, "--version",
+)
+# Pinned b12069 common/build-info.cpp.in defines the line printed by --version.
+_VERSION = b"version: 0.8.0-dev (build 12069, commit e6192de0a)"
+_LOADER_ERRORS = {
+    b"cannot open shared object file: No such file or directory": "missing_shared_object",
+    b"cannot open shared object file: Permission denied": "shared_object_permission_denied",
+    b"failed to map segment from shared object": "shared_object_mapping_failed",
+}
+_KNOWN_SONAMES = {
+    b"libllama-server-impl.so", b"libllama.so.0", b"libggml.so.0", b"libggml-base.so.0",
+    b"libggml-cpu.so.0", b"libomp.so.5", b"libgomp.so.1", b"libstdc++.so.6",
+    b"libgcc_s.so.1", b"libc.so.6", b"libm.so.6", b"libllama-common.so.0", b"libmtmd.so.0",
+    b"libssl.so.3", b"libcrypto.so.3", b"ld-linux-x86-64.so.2",
+}
+
+
+def loader_error(stderr: bytes) -> dict[str, str | None]:
+    # Publish fixed values only. Unrecognized paths, messages and SONAMEs stay private.
+    match = re.search(
+        rb"^/opt/pi-local/llama-server: error while loading shared libraries: "
+        rb"([^:\r\n]{1,128}): ([^\r\n]{1,128})$",
+        stderr, re.MULTILINE,
+    )
+    if match is None:
+        return {"loader_error": None, "loader_soname": None}
+    soname, message = match.groups()
+    return {
+        "loader_error": _LOADER_ERRORS.get(message, "shared_object_load_failed"),
+        "loader_soname": soname.decode("ascii") if soname in _KNOWN_SONAMES else None,
+    }
+
+
+def loader_evidence(result: ProcessResult) -> dict[str, bool | int | str | None]:
+    version_matches = _VERSION in result.stderr.splitlines()
+    return {
+        "returncode": result.returncode,
+        "payload_returncode": result.payload_returncode,
+        "timed_out": result.timed_out,
+        "bound_exceeded": result.bound_exceeded is not None,
+        "pinned_version_observed": version_matches,
+        "passed": (result.returncode == result.payload_returncode == 0
+                   and not result.timed_out and result.bound_exceeded is None
+                   and version_matches),
+        **loader_error(result.stderr),
+    }
+
+
+async def require_version(server: LinuxLauncher, tmp_path: Path, report: dict) -> None:
+    workspace = tmp_path / "loader-probe"
+    workspace.mkdir(mode=0o700)
+    paths = AcquisitionPaths(tmp_path / "loader-guard", acquisition_id_for("pi-local-loader", 1))
+    async with acquisition_guard(paths) as guard:
+        result = await server.run(
+            _LOADER_COMMAND, workspace=workspace, posture=Posture.WRITE,
+            guard_fds=(guard,), timeout_s=30,
+        )
+    evidence = loader_evidence(result)
+    report["loader_probe"] = evidence
+    assert evidence["passed"] is True
 
 
 def peer_startup_evidence(result: ProcessResult) -> dict[str, int | str | None]:
@@ -121,10 +185,12 @@ async def test_one_durable_local_read(pi_startup_launcher, tmp_path, monkeypatch
         "workspace_unchanged": None, "leases_closed": None, "leases_released": None,
         "payloads_removed": None, "cancel_status": None, "timed_out_waiting_for_terminal": None,
         "binding_matches": None, "route_ready": None, "route_revoked": None,
-        "worker_exchanges": 0, "peer_exchanges": 0, "peer_live_at_worker_return": None,
+        "loader_probe": None, "worker_exchanges": 0, "peer_exchanges": 0,
+        "peer_live_at_worker_return": None,
         "peer_joined": None, "peer_cancelled": None, "peer_returncode": None,
         "peer_payload_returncode": None, "peer_timed_out": None, "peer_bound_exceeded": None,
         "peer_startup_failure": None, "peer_launch_errno": None, "peer_child_returncode": None,
+        "peer_loader_error": None, "peer_loader_soname": None,
         "worker_joined": None, "worker_exchange_error": None,
         "same_acquisition_guards": None, "failure_type": None,
         "worker_returncode": None, "worker_payload_returncode": None, "worker_elapsed_s": None,
@@ -152,6 +218,7 @@ async def durable_read(pi_startup_launcher, tmp_path, monkeypatch, report):
     worker, _ = pi_startup_launcher
     server = replace(worker, runtime_root=root, expected_runtime=Digest(receipt["runtime_digest"]))
     report["runtime"] = {"pi": str(worker.expected_runtime), "server": str(server.expected_runtime)}
+    await require_version(server, tmp_path, report)
     value = secrets.token_hex(12)
     authority = GitAuthority(seed_authority(tmp_path, {FILENAME: value}), tmp_path / "legacy")
     snapshot = ContainedWorkspaceProvider(
@@ -209,6 +276,11 @@ async def durable_read(pi_startup_launcher, tmp_path, monkeypatch, report):
                         peer_bound_exceeded=result.bound_exceeded is not None,
                     )
                     report.update(peer_startup_evidence(result))
+                    if report["peer_startup_failure"] == "server_exited_before_ready":
+                        report.update({
+                            f"peer_{key}": value
+                            for key, value in loader_error(result.stderr).items()
+                        })
         assert self is worker and kwargs["posture"] is Posture.READ
         report["worker_exchanges"] += 1
         assert report["worker_exchanges"] == 1
