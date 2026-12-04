@@ -5169,3 +5169,18 @@ real server's pre-readiness exit. The offline control established that an
 explicit loader listing could pass without procfs while native execution
 of the pinned binary failed. A version check passing leaves model readiness
 and the durable READ to the ordinary proof.
+
+
+## Pi RPC counters in the durable local READ receipt — #504
+
+New diagnostic receipts keep the legacy top-level token fields null.
+`pi_rpc_usage` records the decoder's input and output counters when available.
+The receipt also counts assistant turns and those with an all-zero Pi RPC
+total, including the cache counters in that test. A zero count on an individual
+axis does not make the entire turn zero. Pi can normalize upstream omissions
+to zeros, so `upstream_completeness` stays `unknown`, including when all
+observed totals are positive. If RPC usage is unavailable, the counters and
+turn counts are null. The offline replay exercises this distinction, including
+equal aggregates with different distributions of observed RPC zeros.
+The accepted #497 artifact retains its original 762 input and 48 output RPC
+observation. This change leaves the ordinary run report unmeasured for Pi.
