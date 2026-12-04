@@ -33,10 +33,12 @@ from constructicon.substrate.executors import _supervisor, linux
 from constructicon.substrate.executors.linux import (
     SUPERVISOR_PATH,
     LinuxLauncher,
+    ProcessExchangeError,
     ProcessLimits,
     runtime_digest,
     runtime_inventory,
 )
+from constructicon.substrate.executors.pi_local import _SERVER, _read_ready
 from constructicon.substrate.git.acquisition import (
     AcquisitionClosure,
     AcquisitionPaths,
@@ -240,6 +242,36 @@ async def test_payload_exit_is_an_owned_fact_not_stdout_or_a_reserved_code(
     result = await run(launcher, tmp_path, f"import os; os.write(1,b'\\x00'*4); os._exit({code})")
     assert result.returncode == code and result.payload_returncode == code
     assert result.stdout == b"\x00" * 4  # These bytes cannot forge the private exit fact.
+
+
+async def test_pi_startup_child_exit_survives_native_exchange_framing(launcher, tmp_path):
+    # Substitute only the model binary. Its log exceeds stderr retention and
+    # lacks a trailing newline, and its signal status must keep its sign.
+    child = (
+        "import os, signal; os.write(2, b'x' * 100000); "
+        "os.kill(os.getpid(), signal.SIGKILL)"
+    )
+    prefix = f"""
+import subprocess
+launch = subprocess.Popen
+subprocess.Popen = lambda command, **kw: launch(
+    ["/usr/bin/python3", "-I", "-c", {child!r}], **kw)
+"""
+    paths = AcquisitionPaths(tmp_path, acquisition_id_for("pi-startup-exit", 1))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    async with acquisition_guard(paths) as guard:
+        with pytest.raises(ProcessExchangeError) as raised:
+            await launcher.exchange(
+                ("/usr/bin/python3", "-I", "-c", prefix + _SERVER),
+                workspace=workspace, posture=Posture.WRITE, guard_fds=(guard,),
+                conversation=_read_ready, timeout_s=10,
+            )
+    result = raised.value.result
+    assert result.returncode == result.payload_returncode == 71
+    assert not result.timed_out and result.bound_exceeded is None and result.stdout == b""
+    assert len(result.stderr) == launcher.limits.stderr_bytes
+    assert result.stderr.endswith(b"\npi-local-startup:71:-9\n")
 
 
 async def test_missing_executable_has_no_payload_exit_fact(launcher, tmp_path):

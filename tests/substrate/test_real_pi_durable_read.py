@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import json
 import os
+import re
 import secrets
 import time
 from dataclasses import replace
@@ -18,7 +19,11 @@ from constructicon.core.errors import ContractViolation
 from constructicon.core.grants import ModelSelection, Posture
 from constructicon.core.identity import Digest, digest
 from constructicon.core.manifest import parse_manifest_json
-from constructicon.substrate.executors.linux import LinuxLauncher, ProcessExchangeError
+from constructicon.substrate.executors.linux import (
+    LinuxLauncher,
+    ProcessExchangeError,
+    ProcessResult,
+)
 from constructicon.substrate.executors.pi_local import LOCAL_TIMEOUT_S
 from constructicon.substrate.executors.pi_protocol import ReadCall
 from constructicon.substrate.executors.pi_provider import PiReadProvider
@@ -38,6 +43,30 @@ from tests.substrate.test_real_pi_startup import pi_startup_launcher as pi_start
 CAPABILITY = "pi-read-local"
 WORKSPACE = "pi-workspace"
 FILENAME = "fixture.txt"
+
+
+def peer_startup_evidence(result: ProcessResult) -> dict[str, int | str | None]:
+    evidence: dict[str, int | str | None] = {
+        "peer_startup_failure": None, "peer_launch_errno": None, "peer_child_returncode": None,
+    }
+    if (result.stdout or result.timed_out or result.bound_exceeded is not None
+            or result.payload_returncode != result.returncode):
+        return evidence
+    # The supervisor attests the wrapper status. Only the final wrapper
+    # marker supplies the bounded detail; server log text is never published.
+    match = re.search(rb"\npi-local-startup:(70|71|72):(-?[0-9]{1,3})?\n\Z", result.stderr)
+    if match is None or int(match[1]) != result.payload_returncode:
+        return evidence
+    code, value = int(match[1]), int(match[2]) if match[2] is not None else None
+    if code == 70 and (value is None or 1 <= value <= 255):
+        evidence.update(peer_startup_failure="server_launch_failed", peer_launch_errno=value)
+    elif code == 71 and value is not None and -64 <= value <= 255:
+        evidence.update(
+            peer_startup_failure="server_exited_before_ready", peer_child_returncode=value,
+        )
+    elif code == 72 and value is None:
+        evidence.update(peer_startup_failure="server_readiness_deadline")
+    return evidence
 
 
 def tool_evidence(call: ReadCall, value: str) -> dict[str, bool | str | None]:
@@ -93,6 +122,7 @@ async def test_one_durable_local_read(pi_startup_launcher, tmp_path, monkeypatch
         "worker_exchanges": 0, "peer_exchanges": 0, "peer_live_at_worker_return": None,
         "peer_joined": None, "peer_cancelled": None, "peer_returncode": None,
         "peer_payload_returncode": None, "peer_timed_out": None, "peer_bound_exceeded": None,
+        "peer_startup_failure": None, "peer_launch_errno": None, "peer_child_returncode": None,
         "worker_joined": None, "worker_exchange_error": None,
         "same_acquisition_guards": None, "failure_type": None,
         "worker_returncode": None, "worker_payload_returncode": None, "worker_elapsed_s": None,
@@ -176,6 +206,7 @@ async def durable_read(pi_startup_launcher, tmp_path, monkeypatch, report):
                         peer_payload_returncode=result.payload_returncode,
                         peer_bound_exceeded=result.bound_exceeded is not None,
                     )
+                    report.update(peer_startup_evidence(result))
         assert self is worker and kwargs["posture"] is Posture.READ
         report["worker_exchanges"] += 1
         assert report["worker_exchanges"] == 1

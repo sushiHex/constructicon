@@ -1,9 +1,15 @@
 """Offline checks for the local Pi smoke acceptance contract."""
 
+import subprocess
+import sys
+from dataclasses import replace
+
 import pytest
 
+from constructicon.substrate.executors.linux import ProcessResult
+from constructicon.substrate.executors.pi_local import _SERVER
 from constructicon.substrate.executors.pi_protocol import ReadCall
-from tests.substrate.test_real_pi_durable_read import tool_evidence
+from tests.substrate.test_real_pi_durable_read import peer_startup_evidence, tool_evidence
 from tests.substrate.test_real_pi_local_read import answer_matches, tool_text_matches
 
 
@@ -58,4 +64,80 @@ def test_durable_receipt_distinguishes_read_evidence(arguments, texts, correlate
         "read_single_text_block": single_text,
         "read_content_matches": content_match,
         "tool_result_matches": tool_match,
+    }
+
+
+@pytest.mark.parametrize(
+    "setup, code, expected",
+    [
+        ("""
+def fail_launch(*args, **kwargs):
+    raise FileNotFoundError(2, 'private binary')
+subprocess.Popen = fail_launch
+""", 70, ("server_launch_failed", 2, None)),
+        ("""
+class Exited:
+    def poll(self):
+        print('private server output', file=sys.stderr)
+        return 0
+subprocess.Popen = lambda *args, **kwargs: Exited()
+""", 71, ("server_exited_before_ready", None, 0)),
+        ("""
+class Exited:
+    def poll(self):
+        return -9
+subprocess.Popen = lambda *args, **kwargs: Exited()
+""", 71, ("server_exited_before_ready", None, -9)),
+        ("""
+class Running:
+    def poll(self):
+        return None
+    def terminate(self):
+        print('private shutdown log', file=sys.stderr)
+    def wait(self, timeout):
+        assert timeout == 5
+        return -15
+subprocess.Popen = lambda *args, **kwargs: Running()
+clock = iter((0, 180))
+time.monotonic = lambda: next(clock)
+""", 72, ("server_readiness_deadline", None, None)),
+    ],
+)
+def test_peer_startup_wrapper_retains_bounded_failure_evidence(setup, code, expected):
+    prefix = "import subprocess, sys, time\n" + setup
+    exited = subprocess.run(
+        (sys.executable, "-I", "-c", prefix + _SERVER),
+        capture_output=True, timeout=5, check=False,
+    )
+    assert exited.returncode == code and exited.stdout == b""
+    observed = ProcessResult(
+        exited.returncode, exited.stdout, exited.stderr.replace(b"\r\n", b"\n"),
+        elapsed_s=0, payload_returncode=code,
+    )
+    failure, errno, child_code = expected
+    assert peer_startup_evidence(observed) == {
+        "peer_startup_failure": failure, "peer_launch_errno": errno,
+        "peer_child_returncode": child_code,
+    }
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"payload_returncode": None},
+        {"payload_returncode": 70},
+        {"timed_out": True},
+        {"bound_exceeded": "stdout"},
+        {"stderr": b"\npi-local-startup:71:-9\nextra"},
+        {"stderr": b"\npi-local-startup:71:-999\n"},
+        {"stderr": b"\npi-local-startup:70:2\n"},
+        {"stderr": b"\npi-local-startup:71:private text\n"},
+    ],
+)
+def test_peer_startup_evidence_requires_owned_exit_and_exact_terminal_marker(override):
+    result = ProcessResult(
+        71, b"", b"private logs\npi-local-startup:71:-9\n", elapsed_s=0, payload_returncode=71,
+    )
+    assert peer_startup_evidence(replace(result, **override)) == {
+        "peer_startup_failure": None, "peer_launch_errno": None, "peer_child_returncode": None,
     }

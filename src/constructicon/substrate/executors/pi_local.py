@@ -28,18 +28,29 @@ SERVER_BINARY = "/opt/pi-local/llama-server"
 MODEL_FILE = "/opt/pi-local/model.gguf"
 
 _SERVER = r"""
-import http.client, json, os, socket, subprocess, time
+import http.client, json, os, socket, subprocess, sys, time
 
-p = subprocess.Popen(['/opt/pi-local/llama-server', '--host', '/workspace/pi.sock',
-                      '-m', '/opt/pi-local/model.gguf', '--ctx-size', '1024',
-                      '--threads', '2', '--parallel', '1', '--n-predict', '128',
-                      '--alias', 'pi-read', '--reasoning', 'off', '--jinja'],
-                     stdout=subprocess.DEVNULL)
+def startup_failure(code, detail):
+    # Stderr can contain server logs. End with a fixed, non-sensitive marker.
+    print(f'\npi-local-startup:{code}:{detail}', file=sys.stderr, flush=True)
+    raise SystemExit(code)
+
+try:
+    p = subprocess.Popen(['/opt/pi-local/llama-server', '--host', '/workspace/pi.sock',
+                          '-m', '/opt/pi-local/model.gguf', '--ctx-size', '1024',
+                          '--threads', '2', '--parallel', '1', '--n-predict', '128',
+                          '--alias', 'pi-read', '--reasoning', 'off', '--jinja'],
+                         stdout=subprocess.DEVNULL)
+except OSError as error:
+    startup_failure(70, error.errno if error.errno is not None else '')
+status = None
+timed_out = False
 try:
     until = time.monotonic() + 180
     while time.monotonic() < until:
-        if p.poll() is not None:
-            raise RuntimeError('server exited before ready')
+        status = p.poll()
+        if status is not None:
+            break
         try:
             with socket.socket(socket.AF_UNIX) as s:
                 s.settimeout(1)
@@ -57,12 +68,17 @@ try:
             pass
         time.sleep(.2)
     else:
-        raise RuntimeError('server readiness deadline')
-    p.wait()
+        timed_out = True
+    if status is None and not timed_out:
+        p.wait()
 finally:
     if p.poll() is None:
         p.terminate()
         p.wait(timeout=5)
+if status is not None:
+    startup_failure(71, status)
+if timed_out:
+    startup_failure(72, '')
 """
 
 _BOOT = r"""
