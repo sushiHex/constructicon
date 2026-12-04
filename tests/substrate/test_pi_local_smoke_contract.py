@@ -1,5 +1,6 @@
 """Offline checks for the local Pi smoke acceptance contract."""
 
+import json
 import subprocess
 import sys
 from dataclasses import replace
@@ -9,9 +10,12 @@ import pytest
 from constructicon.substrate.executors.linux import ProcessResult
 from constructicon.substrate.executors.pi_local import _SERVER
 from constructicon.substrate.executors.pi_protocol import ReadCall
+from tests.substrate import test_real_pi_durable_read as durable_smoke
+from tests.substrate.test_pi_protocol import CLEAN, decoded
 from tests.substrate.test_real_pi_durable_read import (
     loader_evidence,
     peer_startup_evidence,
+    pi_rpc_usage_evidence,
     tool_evidence,
 )
 from tests.substrate.test_real_pi_local_read import answer_matches, tool_text_matches
@@ -249,4 +253,59 @@ def test_loader_receipt_keeps_only_fixed_diagnostics(name, reason, expected_name
         "returncode": 127, "payload_returncode": 127, "timed_out": False, "bound_exceeded": False,
         "pinned_version_observed": False, "passed": False,
         "loader_error": expected_error, "loader_soname": expected_name,
+    }
+
+
+@pytest.mark.parametrize(
+    ("turn_counts", "expected"),
+    [
+        pytest.param(None, (None, None, None, None), id="early-failure"),
+        pytest.param((None, None), (None, None, None, None), id="missing-rpc-usage"),
+        pytest.param((None, (6, 4, 0)), (None, None, None, None), id="partly-missing-rpc-usage"),
+        pytest.param(((0, 0, 0), (0, 0, 0)), (0, 0, 2, 2), id="rpc-zero"),
+        pytest.param(((3, 2, 0), (3, 2, 0)), (6, 4, 2, 0), id="rpc-positive"),
+        pytest.param(((0, 0, 0), (6, 4, 0)), (6, 4, 2, 1), id="rpc-zero-plus-positive"),
+        pytest.param(((6, 4, 0), (0, 0, 0)), (6, 4, 2, 1), id="rpc-positive-plus-zero"),
+        pytest.param(((0, 0, 5), (0, 0, 5)), (0, 0, 2, 0), id="rpc-cache-only"),
+    ],
+)
+async def test_durable_receipt_labels_rpc_usage(tmp_path, monkeypatch, turn_counts, expected):
+    def usage_events(events):
+        (final_event,) = (event for event in events if event["type"] == "agent_end")
+        assistants = (msg for msg in final_event["messages"] if msg["role"] == "assistant")
+        # The fixture shares completed assistant messages across protocol events.
+        for message, counts in zip(assistants, turn_counts, strict=True):
+            if counts is None:
+                del message["usage"]
+            else:
+                input_tokens, output_tokens, cache_read = counts
+                message["usage"] = {
+                    "input": input_tokens, "output": output_tokens,
+                    "cacheRead": cache_read, "cacheWrite": 0, "totalTokens": sum(counts),
+                }
+        return events
+
+    async def replay(_launcher, _workspace, _monkeypatch, report):
+        if turn_counts is None:
+            raise RuntimeError("worker never started")
+        decoder = decoded(transform=usage_events)
+        assert decoder.outcome(CLEAN).status == "success"
+        report["pi_rpc_usage"] = pi_rpc_usage_evidence(decoder, CLEAN)
+
+    monkeypatch.setenv("PI_DURABLE_EVIDENCE_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(durable_smoke, "durable_read", replay)
+    if turn_counts is None:
+        with pytest.raises(RuntimeError, match="worker never started"):
+            await durable_smoke.test_one_durable_local_read(None, tmp_path, monkeypatch)
+    else:
+        await durable_smoke.test_one_durable_local_read(None, tmp_path, monkeypatch)
+    receipt = json.loads((tmp_path / "read.json").read_bytes())
+    assert receipt["failure_type"] == ("RuntimeError" if turn_counts is None else None)
+    assert receipt["input_tokens"] is receipt["output_tokens"] is None
+    assert receipt["pi_rpc_usage"] == {
+        "input_tokens": expected[0],
+        "output_tokens": expected[1],
+        "assistant_turns": expected[2],
+        "all_zero_turns": expected[3],
+        "upstream_completeness": "unknown",
     }

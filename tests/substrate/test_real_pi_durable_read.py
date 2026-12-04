@@ -26,7 +26,7 @@ from constructicon.substrate.executors.linux import (
     ProcessResult,
 )
 from constructicon.substrate.executors.pi_local import LOCAL_TIMEOUT_S, SERVER_BINARY
-from constructicon.substrate.executors.pi_protocol import ReadCall
+from constructicon.substrate.executors.pi_protocol import PiDecoder, ReadCall
 from constructicon.substrate.executors.pi_provider import PiReadProvider
 from constructicon.substrate.executors.pi_read import PI_LOCAL_MODEL
 from constructicon.substrate.git.acquisition import AcquisitionPaths, acquisition_guard
@@ -182,6 +182,32 @@ def tool_evidence(call: ReadCall, value: str) -> dict[str, bool | str | None]:
     }
 
 
+def pi_rpc_usage_evidence(
+    decoder: PiDecoder | None = None, result: ProcessResult | None = None,
+) -> dict[str, int | str | None]:
+    evidence: dict[str, int | str | None] = {
+        "input_tokens": None,
+        "output_tokens": None,
+        "assistant_turns": None,
+        "all_zero_turns": None,
+        # Pi RPC may normalize upstream omissions to zero, even in a nonzero aggregate.
+        "upstream_completeness": "unknown",
+    }
+    if decoder is not None and result is not None:
+        usage = decoder.outcome(result).usage
+        if usage is not None:
+            # The decoder has verified every assistant's usage tuple and total.
+            totals = [message["usage"]["totalTokens"] for message in decoder.messages
+                      if message["role"] == "assistant"]
+            evidence.update(
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                assistant_turns=len(totals),
+                all_zero_turns=totals.count(0),
+            )
+    return evidence
+
+
 @pytest.mark.skipif(os.environ.get("PI_DURABLE_LOCAL_REQUIRED") != "1",
                     reason="manual durable local READ was not selected")
 async def test_one_durable_local_read(pi_startup_launcher, tmp_path, monkeypatch):
@@ -209,7 +235,10 @@ async def test_one_durable_local_read(pi_startup_launcher, tmp_path, monkeypatch
         "worker_timed_out": None, "worker_bound_exceeded": None,
         "prompt_accepted": None, "stdout_eof": None, "protocol_settled": None,
         "protocol_damage_count": None, "protocol_refused": None, "read_calls": None,
-        "input_tokens": None, "output_tokens": None, "actions_billed_minutes": None,
+        # Keep the legacy total fields nullable for readers of older receipts.
+        "input_tokens": None, "output_tokens": None,
+        "pi_rpc_usage": pi_rpc_usage_evidence(),
+        "actions_billed_minutes": None,
         "provider_api_billable": False,
     }
     try:
@@ -336,10 +365,7 @@ async def durable_read(pi_startup_launcher, tmp_path, monkeypatch, report):
                     worker_elapsed_s=result.elapsed_s, worker_timed_out=result.timed_out,
                     worker_bound_exceeded=result.bound_exceeded is not None,
                 )
-                observed = decoder.outcome(result)
-                if observed.usage is not None:
-                    report["input_tokens"] = observed.usage.input_tokens
-                    report["output_tokens"] = observed.usage.output_tokens
+                report["pi_rpc_usage"] = pi_rpc_usage_evidence(decoder, result)
             if decoder.final is not None:
                 report["worker_answer_matches"] = answer_matches(decoder.final, value)
             if len(decoder.calls) == 1:
