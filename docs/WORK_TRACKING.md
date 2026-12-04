@@ -137,6 +137,13 @@ not the invariants, accepted decisions, explicit owner restrictions or required
 repository checks. A stricter task-specific requirement still applies; record
 why it applies rather than generalizing it into a new universal gate.
 
+### Plan and assess each work wave
+
+1. Choose one user-visible outcome for the milestone. Use existing runs to identify the largest gap between the operator's request and an accepted result.
+2. Give one owner responsibility from request through release. Organize the four tasks around that outcome. Delegate independent work in parallel and bring in a second reviewer when their judgment could change the decision.
+3. Test the uncertainty that determines the next action first. Prefer existing offline evidence, state when to stop, and revisit an intermittent failure when new evidence supports a different intervention.
+4. Report diagnosis, user-facing delivery, and release health separately. Use existing records for accepted results per attempt, elapsed time, operator interventions, and usage. Mark missing measurements unknown. End with the next observable milestone and one adjustment to carry forward.
+
 ### 1. Match verification to risk
 
 Before implementation, state the observable delivery outcome, risk tier and
