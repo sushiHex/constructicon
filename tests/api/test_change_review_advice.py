@@ -255,7 +255,7 @@ async def test_the_peer_receives_exactly_the_permitted_bytes_and_no_path(
                     json.dumps(before_ref.repository)[1:-1], tmp_path.name,
                     str(tmp_path).replace("\\", "/"), "calc.py", "return sum"):
         assert private.encode("utf-8") not in wire
-    assert b"/" not in sent and b"\\" not in sent
+    assert b"/" not in sent.replace(b"before/after docstring check", b"") and b"\\" not in sent
     assert set(json.loads(sent.decode().partition("\nSummary: ")[2])) == set(
         route.ChangeSummaryV2.model_fields
     )
@@ -383,12 +383,16 @@ def test_the_instruction_requests_a_structural_check_and_missing_caller_contract
     assert (
         "which caller input exercises the edit and what result that caller should observe"
     ) in framing
+    assert framing.endswith(
+        "When a docstring changes, name the top-level definition and give a separate "
+        "before/after docstring check with its expected observation."
+    )
     assert body == json.dumps(
         summary.model_dump(mode="json"), sort_keys=True, separators=(",", ":"),
         ensure_ascii=False, allow_nan=False,
     ) + "\n"
     assert "return value" not in instruction
-    assert "\r" not in instruction and "/" not in instruction and "\\" not in instruction
+    assert "\r" not in instruction and "\\" not in instruction and "/" not in body
     assert len(instruction.encode("utf-8")) <= route.INSTRUCTION_MAX_BYTES
 
 

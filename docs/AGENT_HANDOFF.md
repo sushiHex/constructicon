@@ -125,6 +125,17 @@ does not establish native model behavior or general advice quality.
 The summary schema is unchanged. New framing changes instruction and route
 identities. Retained packets and journals use their original pinned tooling.
 
+## Structural review advice requests a separate docstring check — #507
+
+The #489 live sample missed the expected docstring observation on a mixed
+body and docstring edit. The instruction now asks for the top-level definition
+and a separate before-and-after docstring check with an expected observation.
+A blinded offline comparison accepted the new advice on #489 and missed
+with the previous framing. Both body-only responses asked one compound question,
+and both API responses specified the right definition presence and absence.
+The new API response added one supported follow-up question. The comparison
+had one response per arm per case and establishes no live quality result.
+
 ## One addressed batch member can use the existing native reply path — #471
 
 The new offline preparation entry selects an explicit retained file identity,
