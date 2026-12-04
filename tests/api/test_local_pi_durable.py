@@ -253,9 +253,12 @@ async def test_durable_local_read_joins_peer_before_finalizing_lease(
 
     assert exchange.peer_joined.is_set() and not worker.held_guards
     assert exchange.worker_calls == exchange.peer_calls == 1
-    assert [json.loads(data)["type"] for data in exchange.worker_io.writes] == [
-        "get_state", "prompt",
-    ]
+    state, prompt = map(json.loads, exchange.worker_io.writes)
+    assert state["type"] == "get_state" and prompt["type"] == "prompt"
+    assert prompt["message"] == (
+        'Call the read tool once with these exact JSON arguments: {"path": "fixture.txt"}. '
+        "Reply with its exact content only, either bare or in a single Markdown code fence."
+    )
     manifest_hash = journal.run_manifest_hash(run_id)
     assert manifest_hash is not None
     manifest_json = journal.load_manifest_json(manifest_hash)
