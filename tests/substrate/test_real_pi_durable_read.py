@@ -54,6 +54,8 @@ def peer_startup_evidence(result: ProcessResult) -> dict[str, int | str | None]:
         return evidence
     # The supervisor attests the wrapper status. Only the final wrapper
     # marker supplies the bounded detail; server log text is never published.
+    # src/constructicon/substrate/executors/pi_local.py:33 writes the marker;
+    # :45 binds launch errno, :85 binds poll status, and :87 binds the deadline.
     match = re.search(rb"\npi-local-startup:(70|71|72):(-?[0-9]{1,3})?\n\Z", result.stderr)
     if match is None or int(match[1]) != result.payload_returncode:
         return evidence
