@@ -74,7 +74,13 @@ try:
 finally:
     if p.poll() is None:
         p.terminate()
-        p.wait(timeout=5)
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            if not timed_out:
+                raise
+            p.kill()
+            p.wait(timeout=5)
 if status is not None:
     startup_failure(71, status)
 if timed_out:

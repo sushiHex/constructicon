@@ -101,6 +101,26 @@ subprocess.Popen = lambda *args, **kwargs: Running()
 clock = iter((0, 180))
 time.monotonic = lambda: next(clock)
 """, 72, ("server_readiness_deadline", None, None)),
+        ("""
+class Running:
+    def __init__(self):
+        self.killed = False
+    def poll(self):
+        return None
+    def terminate(self):
+        pass
+    def kill(self):
+        print('private forced shutdown log', file=sys.stderr)
+        self.killed = True
+    def wait(self, timeout):
+        assert timeout == 5
+        if not self.killed:
+            raise subprocess.TimeoutExpired('private command', timeout)
+        return -9
+subprocess.Popen = lambda *args, **kwargs: Running()
+clock = iter((0, 180))
+time.monotonic = lambda: next(clock)
+""", 72, ("server_readiness_deadline", None, None)),
     ],
 )
 def test_peer_startup_wrapper_retains_bounded_failure_evidence(setup, code, expected):
@@ -127,6 +147,7 @@ def test_peer_startup_wrapper_retains_bounded_failure_evidence(setup, code, expe
         {"payload_returncode": None},
         {"payload_returncode": 70},
         {"timed_out": True},
+        {"stdout": b"unexpected readiness"},
         {"bound_exceeded": "stdout"},
         {"stderr": b"\npi-local-startup:71:-9\nextra"},
         {"stderr": b"\npi-local-startup:71:-999\n"},
