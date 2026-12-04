@@ -20,6 +20,7 @@ from constructicon.core.identity import Digest, digest
 from constructicon.core.manifest import parse_manifest_json
 from constructicon.substrate.executors.linux import LinuxLauncher, ProcessExchangeError
 from constructicon.substrate.executors.pi_local import LOCAL_TIMEOUT_S
+from constructicon.substrate.executors.pi_protocol import ReadCall
 from constructicon.substrate.executors.pi_provider import PiReadProvider
 from constructicon.substrate.executors.pi_read import PI_LOCAL_MODEL
 from constructicon.substrate.git.authority import GitAuthority
@@ -39,13 +40,53 @@ WORKSPACE = "pi-workspace"
 FILENAME = "fixture.txt"
 
 
+def tool_evidence(call: ReadCall, value: str) -> dict[str, bool | str | None]:
+    path = call.arguments.get("path")
+    if path == FILENAME:
+        path_form = "bare"
+    elif path == f"./{FILENAME}":
+        path_form = "dot_relative"
+    elif path == f"/workspace/{FILENAME}":
+        path_form = "workspace_absolute"
+    elif "path" not in call.arguments:
+        path_form = "missing"
+    else:
+        path_form = "other"
+    arguments_match = call.arguments == {"path": FILENAME}
+    # A correlated tool-result message is retained only after validating isError=false.
+    success_observed = call.result is not None
+    content = call.content
+    single_text_block = None
+    if content is not None:
+        single_text_block = (
+            isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict)
+            and content[0].get("type") == "text" and isinstance(content[0].get("text"), str)
+        )
+    content_matches = tool_text_matches(content, value) if content is not None else None
+    return {
+        "read_path_form": path_form,
+        "read_arguments_match": arguments_match,
+        "read_correlated_success_observed": success_observed,
+        "read_single_text_block": single_text_block,
+        "read_content_matches": content_matches,
+        "tool_result_matches": (
+            arguments_match and call.started and call.ended and success_observed
+            and content_matches is True
+        ),
+    }
+
+
 @pytest.mark.skipif(os.environ.get("PI_DURABLE_LOCAL_REQUIRED") != "1",
                     reason="manual durable local READ was not selected")
 async def test_one_durable_local_read(pi_startup_launcher, tmp_path, monkeypatch):
     directory = Path(os.environ["PI_DURABLE_EVIDENCE_DIRECTORY"])
     start = time.monotonic()
     report = {
-        "terminal": None, "durable_answer_matches": None, "tool_result_matches": None,
+        "terminal": None, "checkpoint_observed": None,
+        "worker_answer_matches": None, "durable_answer_matches": None,
+        "read_path_form": None, "read_arguments_match": None,
+        "read_correlated_success_observed": None,
+        "read_single_text_block": None, "read_content_matches": None, "tool_result_matches": None,
         "workspace_unchanged": None, "leases_closed": None, "leases_released": None,
         "payloads_removed": None, "cancel_status": None, "timed_out_waiting_for_terminal": None,
         "binding_matches": None, "route_ready": None, "route_revoked": None,
@@ -182,12 +223,11 @@ async def durable_read(pi_startup_launcher, tmp_path, monkeypatch, report):
                 if observed.usage is not None:
                     report["input_tokens"] = observed.usage.input_tokens
                     report["output_tokens"] = observed.usage.output_tokens
+            if decoder.final is not None:
+                report["worker_answer_matches"] = answer_matches(decoder.final, value)
             if len(decoder.calls) == 1:
                 call, = decoder.calls.values()
-                report["tool_result_matches"] = (
-                    call.arguments == {"path": FILENAME} and call.started and call.ended
-                    and call.result is not None and tool_text_matches(call.content, value)
-                )
+                report.update(tool_evidence(call, value))
         return result
 
     monkeypatch.setattr(LinuxLauncher, "exchange", observe_exchange)
@@ -268,6 +308,7 @@ async def durable_read(pi_startup_launcher, tmp_path, monkeypatch, report):
         and all(binding.effective_grants == selected_grants for binding in bindings.values())
     )
     checkpoint = journal.checkpoint(submitted.run_id, rows[0].path)
+    report["checkpoint_observed"] = checkpoint is not None
     assert checkpoint is not None
     answer = checkpoint.outputs["summary"].payload
     report["durable_answer_matches"] = isinstance(answer, str) and answer_matches(answer, value)
