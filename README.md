@@ -321,6 +321,11 @@ For HTTP, Constructicon is authenticated or unavailable. Actor identity comes
 from a verified OAuth bearer token, never from a caller-controlled tool
 argument.
 
+## Rehearse the M9 comparison offline
+
+Run the fixed synthetic comparison and reconstruct its paired verdict from a
+separate process using the [offline operator commands](docs/m9-offline-comparison.md).
+
 ## What is implemented
 
 Constructicon `0.1.0` is a developer preview, not a hosted coding-agent service.
