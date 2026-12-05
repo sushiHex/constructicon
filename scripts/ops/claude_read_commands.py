@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import stat
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC
@@ -576,7 +577,14 @@ def operator_revision():
         ROOT / "scripts/check_claude_phase.py",
     ]
     paths += [ROOT / "docs/plans/handoffs" / name for name, _ in DOCUMENTS.values()]
+    from constructicon.substrate.executors import claude_lane
+
+    # The qualification law also measures two definitions from codex_lane.
+    for name in (*claude_lane._QUALIFICATION_SOURCES, claude_lane.EvidenceFile.__module__):
+        expected = ROOT / "src" / Path(*name.split(".")).with_suffix(".py")
+        require(Path(sys.modules[name].__file__).resolve() == expected)
     return sha(
+        str(claude_lane.qualification_revision()).encode() + b"\0" +
         b"".join(
             path.relative_to(ROOT).as_posix().encode() + b"\0" + path.read_bytes() + b"\0"
             for path in paths

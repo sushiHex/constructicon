@@ -11,6 +11,7 @@ import copy
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -718,6 +719,91 @@ def _prepare_cli(*args):
         [sys.executable, "-I", "-B", str(Path(session.__file__)), *map(str, args)],
         stdin=subprocess.DEVNULL, capture_output=True, check=False,
     )
+
+
+@pytest.mark.parametrize("case", ["reviewed", "line-endings", "foreign-origin"])
+def test_isolated_transport_binds_qualification_source(tmp_path, case):
+    root = tmp_path / "reviewed-checkout"
+    for directory in ("scripts", "src/constructicon", "docs/plans/handoffs"):
+        shutil.copytree(commands.ROOT / directory, root / directory,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+    revision = commands.operator_revision()
+    record = binding_record()
+    phase = "d2-preserve"
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    package, manifest, pins, bindings = build(tmp_path, record, phase, evidence)
+    target, alias = "fixture@127.0.0.1", "offline-fixture"
+    grant = tmp_path / "grant.json"
+    write(grant, {
+        "schema_version": 1, "phase": phase, "package_manifest": manifest,
+        "operator_revision": revision, "controller_commit": bindings.controller_commit,
+        "bindings_sha256": pins["bindings_sha256"], "boot": bindings.values["EXPECTED_BOOT"],
+        "target_sha256": commands.sha((target + "\0" + alias).encode()),
+        "checks": dict.fromkeys(commands.COMMON_CHECKS | commands.PHASES[phase].checks, True),
+    })
+    entry = root / "scripts/ops/claude_read_session.py"
+    launcher = """
+import importlib.util, runpy, subprocess, sys
+from pathlib import Path
+
+calls, entry, foreign, *args = sys.argv[1:]
+if foreign:
+    sys.path.insert(0, str(Path(entry).parents[2] / 'src'))
+    name = 'constructicon.substrate.executors.claude_lane'
+    spec = importlib.util.spec_from_file_location(name, foreign)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+
+real_run = subprocess.run
+def fake_transport(argv, **kwargs):
+    program = Path(argv[0]).stem
+    if program not in ('ssh', 'scp'):
+        return real_run(argv, **kwargs)
+    with Path(calls).open('a', encoding='utf-8') as stream:
+        stream.write(program + '\\n')
+    return subprocess.CompletedProcess(argv, 0)
+
+subprocess.run = fake_transport
+sys.argv = [entry, *args]
+runpy.run_path(entry, run_name='__main__')
+"""
+
+    source = root / "src/constructicon/substrate/executors/claude_lane.py"
+    reviewed = source.read_bytes()
+    foreign_source = ""
+    if case == "line-endings":
+        lf = reviewed.replace(b"\r\n", b"\n")
+        drifted = lf.replace(b"\n", b"\r\n") if lf == reviewed else lf
+        assert reviewed != drifted and reviewed.splitlines() == drifted.splitlines()
+        source.write_bytes(drifted)
+    elif case == "foreign-origin":
+        foreign = tmp_path / "foreign" / source.name
+        foreign.parent.mkdir()
+        foreign.write_bytes(reviewed)
+        foreign_source = str(foreign)
+
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    calls = captures / "transport.txt"
+    child = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", launcher, str(calls), str(entry),
+         foreign_source, "transport", "--package", str(package), "--manifest", manifest,
+         "--evidence", str(evidence), "--operator-revision", revision, "--captures", str(captures),
+         "--target", target, "--alias", alias, "--grant", str(grant), "--grant-sha256",
+         commands.sha(grant.read_bytes())],
+        stdin=subprocess.DEVNULL, capture_output=True, check=False,
+    )
+    if case == "reviewed":
+        assert child.returncode == 0 and child.stderr == b""
+        assert json.loads(child.stdout) == {"completed": True, "returncode": 0, "timed_out": False}
+        assert calls.read_text(encoding="utf-8").splitlines() == ["ssh", "ssh", "scp", "ssh"]
+    else:
+        assert not calls.exists()
+        assert child.returncode == 1 and child.stdout == b""
+        assert child.stderr.strip() == b"Claude READ operator step refused"
+        assert not list(captures.iterdir())
 
 
 def _installation(record):
