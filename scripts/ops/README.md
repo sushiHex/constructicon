@@ -343,6 +343,10 @@ python -I -S -B scripts/ops/reviewed_source.py verify \
   --source PRIVATE_SOURCE_DIR < /dev/null
 ```
 
+The Claude READ operator revision also binds the qualification law measured from
+its own source tree. Select the revision from the verified image. A translated
+qualification module or a foreign import refuses before transport.
+
 Keep session evidence, bindings, grants and captures outside that source tree.
 Run its Python entries with `-B` so bytecode caches do not change the inventory.
 The parent directory still needs the existing private custody checks. The

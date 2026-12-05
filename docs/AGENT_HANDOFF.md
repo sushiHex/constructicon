@@ -5222,3 +5222,5 @@ The accepted #497 artifact retains its original 762 input and 48 output RPC
 observation. This change leaves the ordinary run report unmeasured for Pi.
 
 The credential-free M8 evidence-checker tests compare every successful child result with the digest of the supplied evidence and require empty stderr. A real child warning previously passed the login test. This exercises the documented checker locally.
+
+The Claude READ operator revision now includes the raw local qualification source files and checks the origins of its measured modules before transport. The controller still checks actual qualification evidence later. Earlier operator revisions remain bound to their original tooling.

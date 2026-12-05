@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import stat
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC
@@ -106,6 +107,12 @@ RESERVED = {
 
 class Refused(ValueError):
     """Finite operator refusal, never containing a private value."""
+
+
+class SourceOriginRefused(Refused):
+    """A measured module is outside the selected source tree."""
+
+    reason = "qualification-source-origin-mismatch"
 
 
 @dataclass(frozen=True)
@@ -576,6 +583,16 @@ def operator_revision():
         ROOT / "scripts/check_claude_phase.py",
     ]
     paths += [ROOT / "docs/plans/handoffs" / name for name, _ in DOCUMENTS.values()]
+    from constructicon.substrate.executors import claude_lane
+
+    # The qualification law also measures two definitions from codex_lane.
+    helper_module = claude_lane.EvidenceFile.__module__
+    for name in (*claude_lane._QUALIFICATION_SOURCES, helper_module):
+        expected = ROOT / "src" / Path(*name.split(".")).with_suffix(".py")
+        origin = getattr(sys.modules.get(name), "__file__", None)
+        if origin is None or Path(origin).resolve() != expected:
+            raise SourceOriginRefused()
+        paths.append(expected)
     return sha(
         b"".join(
             path.relative_to(ROOT).as_posix().encode() + b"\0" + path.read_bytes() + b"\0"
