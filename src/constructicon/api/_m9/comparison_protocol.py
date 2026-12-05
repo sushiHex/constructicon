@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from constructicon.api._m9.fixture import Case, Diagnosis, instruction
 from constructicon.core.executor import TaskSpec
+from constructicon.core.grants import EffectiveGrants, ModelSelection, Posture
 from constructicon.core.identity import canonical_json, digest, parse_json_value
 
 BASELINE = "Classify the observation as network or storage."
@@ -264,8 +265,9 @@ class ComparisonScore(_Frozen):
     baseline_passes: int
     candidate_passes: int
     pairs: tuple[PairedScore, ...]
-    observed_order: tuple[AttemptIndex, ...]
+    observed_order: tuple[int, ...]
     provenance_faults: tuple[str, ...]
+    stop_reason: str | None
 
 
 def output_sha256(output: bytes) -> str:
@@ -319,8 +321,11 @@ def score_comparison(
     package: ComparisonPackage, evidence: Sequence[AttemptEvidence]
 ) -> ComparisonScore:
     expected = package.attempts()
-    observed_order = tuple(row.spec.index for row in evidence)
     faults: list[str] = []
+    if len(evidence) > package.max_dispatches:
+        faults.append("retained evidence exceeds the frozen dispatch limit")
+        evidence = evidence[: package.max_dispatches]
+    observed_order = tuple(row.spec.index for row in evidence)
     if observed_order != tuple(attempt.index for attempt in expected)[: len(evidence)]:
         faults.append("evidence does not follow the frozen dispatch order")
     index_counts = Counter(observed_order)
@@ -328,6 +333,7 @@ def score_comparison(
     retained = {row.spec.index: row for row in evidence}
     scores: dict[int, AttemptScore] = {}
     previous_finish: datetime | None = None
+    stop_reason: str | None = None
     for attempt in expected:
         row = retained.get(attempt.index)
         if row is None:
@@ -357,6 +363,8 @@ def score_comparison(
         previous_finish = row.finished_at
         case = package.exam.cases[(attempt.index - 1) // 2]
         reason = _answer_reason(case, row, attempt.max_output_bytes)
+        if stop_reason is None and (row.status != "success" or reason == "malformed"):
+            stop_reason = f"attempt {attempt.index}: {reason}"
         scores[attempt.index] = AttemptScore(
             index=attempt.index,
             arm=attempt.arm,
@@ -381,7 +389,7 @@ def score_comparison(
     baseline_passes = sum(pair.baseline.passed for pair in pairs)
     candidate_passes = sum(pair.candidate.passed for pair in pairs)
     verdict: Verdict = "no demonstrated improvement"
-    if faults:
+    if faults or stop_reason is not None:
         verdict = "inconclusive"
     elif candidate_passes == 4 and baseline_passes <= 3:
         verdict = "exploratory improvement"
@@ -394,6 +402,7 @@ def score_comparison(
         pairs=pairs,
         observed_order=observed_order,
         provenance_faults=tuple(faults),
+        stop_reason=stop_reason,
     )
 
 
@@ -436,7 +445,7 @@ def synthetic_comparison_package() -> ComparisonPackage:
         assembly_digest=str(digest("m9-offline-fixture", 1, "assembly")),
         baseline_manifest=str(digest("m9-offline-fixture", 1, "baseline")),
         candidate_manifest=str(digest("m9-offline-fixture", 1, "candidate")),
-        grants_digest=str(digest("m9-offline-fixture", 1, "grants")),
+        grants_digest=str(digest("m9-comparison-grants", 1, synthetic_grants())),
         provider="offline-fixture",
         model="synthetic",
         generation="offline-v1",
@@ -447,17 +456,40 @@ def synthetic_comparison_package() -> ComparisonPackage:
     )
 
 
+def synthetic_grants() -> EffectiveGrants:
+    return EffectiveGrants(
+        posture=Posture.READ,
+        model_selection=ModelSelection(kind="explicit", model="synthetic"),
+        effort=None,
+        allowed_tools=(),
+        env_allowlist=(),
+        network="none",
+        timeout_s=5,
+    )
+
+
+def synthetic_replies(package: ComparisonPackage) -> dict[str, dict[str, str | None]]:
+    """Script exact delivered instructions for the fixed synthetic cases."""
+    cases = {case.case_id: case for case in package.exam.cases}
+    replies: dict[str, dict[str, str | None]] = {}
+    for spec in package.attempts():
+        case = cases[spec.case_id]
+        omit_citation = spec.arm == "baseline" and case.case_id == "case-a"
+        replies[spec.instruction] = {
+            "classification": case.expected_label,
+            "evidence_id": None if omit_citation else case.evidence_id,
+        }
+    return replies
+
+
 def synthetic_attempt_evidence(spec: AttemptSpec) -> AttemptEvidence:
-    """Produce scripted evidence for the offline entry with no provider connection."""
+    """Produce a direct fixture receipt for tests of protocol and custody."""
     started_at = datetime.now(UTC)
     package = synthetic_comparison_package()
     expected = package.attempts()[spec.index - 1]
     if expected != spec:
         raise ValueError("synthetic task does not match the frozen fixture")
-    case = package.exam.cases[(spec.index - 1) // 2]
-    evidence_id = case.evidence_id if spec.index != 1 else None
-    output = canonical_json({"classification": case.expected_label, "evidence_id": evidence_id})
-    raw = output.encode("utf-8")
+    raw = canonical_json(synthetic_replies(package)[spec.instruction]).encode("utf-8")
     return AttemptEvidence.capture(
         spec=spec,
         run_id=f"synthetic-run-{spec.index}",

@@ -15,7 +15,10 @@ cases, and stores the evidence in `comparison.sqlite3` inside the directory.
 `report` reads that record in a fresh process and reconstructs the ordered
 attempts, paired outcomes, counts, and verdict. It can also report retained
 partial evidence after an interruption. An incomplete or uncertain comparison
-is inconclusive. Keep the directory and use `report` after a stopped run.
+is inconclusive. If a crash interrupts a SQLite commit, keep the database and its
+rollback journal together in a writable directory. SQLite can then discard the
+uncommitted transaction before the report reads the last committed evidence. Keep the directory
+and use `report` after a stopped run.
 `run` refuses to reuse an existing comparison record.
 
 The synthetic package exercises the protocol and scoring using local code. The

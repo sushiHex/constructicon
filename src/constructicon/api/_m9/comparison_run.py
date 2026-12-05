@@ -63,27 +63,29 @@ def _settle_task(task: asyncio.Task[AttemptEvidence]) -> None:
         task.exception()
 
 
-async def _invoke(
-    dispatch: Callable[[AttemptSpec], Awaitable[AttemptEvidence]],
-    spec: AttemptSpec,
-) -> AttemptEvidence:
-    return await dispatch(spec)
-
-
 async def _call(
     dispatch: Callable[[AttemptSpec], Awaitable[AttemptEvidence]],
     spec: AttemptSpec,
-) -> tuple[AttemptEvidence | None, StopReason | None]:
+) -> tuple[datetime | None, AttemptEvidence | None, StopReason | None]:
+    dispatched_at = None
+
+    async def invoke() -> AttemptEvidence:
+        nonlocal dispatched_at
+        dispatched_at = _now()
+        return await dispatch(spec)
+
     loop = asyncio.get_running_loop()
     deadline = loop.time() + spec.deadline_seconds
-    task = asyncio.create_task(_invoke(dispatch, spec))
+    task = asyncio.create_task(invoke())
     try:
         done, _ = await asyncio.wait((task,), timeout=spec.deadline_seconds)
         if not done or loop.time() > deadline:
-            return None, "deadline"
-        return task.result(), None
+            return dispatched_at, None, "deadline"
+        if task.cancelled():
+            return dispatched_at, None, "uncertain"
+        return dispatched_at, task.result(), None
     except Exception:
-        return None, "uncertain"
+        return dispatched_at, None, "uncertain"
     finally:
         if not task.done():
             task.cancel()
@@ -102,13 +104,24 @@ def _answer_stop(spec: AttemptSpec, evidence: AttemptEvidence) -> StopReason | N
 
 def _verified_evidence(
     package: ComparisonPackage,
-    spec: AttemptSpec,
-    evidence: AttemptEvidence,
+    receipt: RecordedAttempt,
     run_ids: set[str],
 ) -> AttemptEvidence:
+    evidence = receipt.evidence
+    if evidence is None or not isinstance(evidence.output, bytes):
+        raise ValueError("comparison response has no retained output bytes")
+    if len(evidence.output) > receipt.spec.max_output_bytes:
+        raise ValueError("comparison response exceeds the retained output bound")
     # Round-trip mutable nested model values through strict serialized validation.
     evidence = AttemptEvidence.model_validate_json(evidence.model_dump_json())
-    validate_evidence(package, spec, evidence)
+    validate_evidence(package, receipt.spec, evidence)
+    if (
+        receipt.dispatched_at is None
+        or receipt.completed_at is None
+        or not receipt.dispatched_at <= evidence.started_at
+        <= evidence.finished_at <= receipt.completed_at
+    ):
+        raise ValueError("comparison evidence falls outside the observed dispatch interval")
     if evidence.run_id in run_ids:
         raise ValueError("comparison run identity is already recorded")
     return evidence
@@ -132,8 +145,10 @@ async def run_comparison(
         conn.execute("PRAGMA synchronous=FULL")
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("CREATE TABLE package (value TEXT NOT NULL)")
-            conn.execute("INSERT INTO package VALUES (?)", (package.model_dump_json(),))
+            conn.execute("CREATE TABLE package (digest TEXT NOT NULL, value TEXT NOT NULL)")
+            conn.execute(
+                "INSERT INTO package VALUES (?, ?)", (package.digest, package.model_dump_json())
+            )
             conn.execute(
                 "CREATE TABLE attempt (position INTEGER PRIMARY KEY, value TEXT NOT NULL)"
             )
@@ -144,28 +159,27 @@ async def run_comparison(
                 conn.execute(
                     "INSERT INTO attempt VALUES (?, ?)", (spec.index, claim.model_dump_json())
                 )
-            dispatched_at = _now()
-            response, stop_reason = await _call(dispatch, spec)
-            completed_at = _now()
-            evidence = None
+            dispatched_at, response, stop_reason = await _call(dispatch, spec)
+            receipt = RecordedAttempt(
+                spec=spec,
+                claimed_at=claim.claimed_at,
+                dispatched_at=dispatched_at,
+                completed_at=_now(),
+            )
             if stop_reason is None:
                 try:
                     if not isinstance(response, AttemptEvidence):
                         raise ValueError("comparison response has no typed evidence")
-                    evidence = _verified_evidence(package, spec, response, run_ids)
+                    evidence = _verified_evidence(
+                        package, receipt.model_copy(update={"evidence": response}), run_ids
+                    )
                 except ValueError:
                     stop_reason = "invalid_evidence"
                 else:
                     run_ids.add(evidence.run_id)
                     stop_reason = _answer_stop(spec, evidence)
-            receipt = RecordedAttempt(
-                spec=spec,
-                claimed_at=claim.claimed_at,
-                dispatched_at=dispatched_at,
-                completed_at=completed_at,
-                evidence=evidence,
-                stop_reason=stop_reason,
-            )
+                    receipt = receipt.model_copy(update={"evidence": evidence})
+            receipt = receipt.model_copy(update={"stop_reason": stop_reason})
             with conn:
                 conn.execute(
                     "UPDATE attempt SET value = ? WHERE position = ?",
@@ -176,21 +190,40 @@ async def run_comparison(
     return read_comparison(directory)
 
 
-def read_comparison(directory: Path) -> ComparisonReport:
-    """Verify and project retained comparison evidence without dispatch or writes."""
-    database = directory / _DATABASE
-    if not database.is_file():
-        raise FileNotFoundError(database)
-    with closing(_open(database, "ro")) as conn:
+def _read_rows(
+    database: Path, mode: Literal["ro", "rw"],
+) -> tuple[ComparisonPackage, list[tuple[int, str]]]:
+    with closing(_open(database, mode)) as conn:
+        if mode == "rw":
+            # SQLite can roll back an abandoned transaction in query-only mode.
+            # The connection cannot issue application writes.
+            conn.execute("PRAGMA query_only=ON")
         conn.execute("BEGIN")
-        package_rows = conn.execute("SELECT value FROM package LIMIT 2").fetchall()
+        package_rows = conn.execute("SELECT digest, value FROM package LIMIT 2").fetchall()
         if len(package_rows) != 1:
             raise ValueError("comparison package record is missing or duplicated")
-        package = ComparisonPackage.model_validate_json(package_rows[0][0])
+        package_digest, package_value = package_rows[0]
+        package = ComparisonPackage.model_validate_json(package_value)
+        if package.digest != package_digest:
+            raise ValueError("comparison package differs from its retained digest")
         rows = conn.execute(
             "SELECT position, value FROM attempt ORDER BY position LIMIT ?",
             (package.max_dispatches + 1,),
         ).fetchall()
+        return package, rows
+
+
+def read_comparison(directory: Path) -> ComparisonReport:
+    """Replay committed evidence. Recover an abandoned SQLite write if needed."""
+    database = directory / _DATABASE
+    if not database.is_file():
+        raise FileNotFoundError(database)
+    try:
+        package, rows = _read_rows(database, "ro")
+    except sqlite3.OperationalError as exc:
+        if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
+            raise
+        package, rows = _read_rows(database, "rw")
 
     attempts: list[RecordedAttempt] = []
     evidence: list[AttemptEvidence] = []
@@ -205,10 +238,9 @@ def read_comparison(directory: Path) -> ComparisonReport:
                 raise ValueError("comparison claim carries unexpected terminal evidence")
             stop_reason = "uncertain"
         else:
-            if (
-                attempt.dispatched_at is None
-                or attempt.completed_at is None
-                or not attempt.claimed_at <= attempt.dispatched_at <= attempt.completed_at
+            if attempt.completed_at is None or not (
+                attempt.claimed_at <= (attempt.dispatched_at or attempt.completed_at)
+                <= attempt.completed_at
             ):
                 raise ValueError("comparison attempt timing changed")
             stop_reason = attempt.stop_reason
@@ -216,7 +248,7 @@ def read_comparison(directory: Path) -> ComparisonReport:
                 if stop_reason not in ("uncertain", "deadline", "invalid_evidence"):
                     raise ValueError("comparison terminal evidence is missing")
             else:
-                retained = _verified_evidence(package, expected, attempt.evidence, run_ids)
+                retained = _verified_evidence(package, attempt, run_ids)
                 if stop_reason != _answer_stop(expected, retained):
                     raise ValueError("comparison stop reason differs from retained evidence")
                 evidence.append(retained)

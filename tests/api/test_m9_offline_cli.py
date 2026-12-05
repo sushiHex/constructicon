@@ -48,3 +48,30 @@ def test_offline_comparison_run_and_read_only_report(tmp_path):
     assert json.loads(occupied.stderr)["code"] == "M9_OFFLINE_STATE_OCCUPIED"
     assert (retained.read_bytes(), retained.stat().st_mtime_ns) == original
     assert list(directory.iterdir()) == [retained]
+
+
+def test_offline_entry_rejects_a_different_delivered_instruction(tmp_path, monkeypatch, capsys):
+    from constructicon.api import m9_offline
+    from constructicon.api._m9.comparison_protocol import synthetic_comparison_package
+    from constructicon.substrate.executors.fake import FakeExecutor
+
+    baseline, candidate = synthetic_comparison_package().attempts()[:2]
+    execute = FakeExecutor.execute
+    routed = []
+
+    async def substitute(self, task, *, workspace, grants):
+        assert task == baseline.task()
+        outcome = await execute(self, candidate.task(), workspace=workspace, grants=grants)
+        assert outcome.status == "success"
+        assert outcome.output["evidence_id"] == "ticket-orange"
+        routed.extend(self.calls)
+        return outcome
+
+    monkeypatch.setattr(FakeExecutor, "execute", substitute)
+    directory = tmp_path / "crossed"
+    assert m9_offline.main(["run", "--directory", str(directory)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert routed == [candidate.task()]
+    assert report["score"]["verdict"] == "inconclusive"
+    assert report["stop_reason"] == "invalid_evidence"
+    assert report["score"]["baseline_passes"] == report["score"]["candidate_passes"] == 0

@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import sqlite3
+import subprocess
+import sys
+from contextlib import closing
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +20,6 @@ from constructicon.api._m9 import comparison_run
 from constructicon.api._m9.comparison_protocol import (
     AttemptEvidence,
     AttemptSpec,
-    output_sha256,
     synthetic_attempt_evidence,
     synthetic_comparison_package,
 )
@@ -42,6 +46,7 @@ async def test_all_eight_attempts_and_single_use_readback(tmp_path: Path) -> Non
         "baseline", "candidate", "candidate", "baseline",
     ]
     assert report.stop_reason is None
+    assert report.score.verdict == "exploratory improvement"
     assert all(
         row.dispatched_at is not None and row.completed_at is not None
         and row.claimed_at <= row.dispatched_at <= row.completed_at
@@ -107,17 +112,24 @@ async def test_invalid_or_partial_response_stops_before_next_dispatch(
             case "wrong_generation":
                 updates = {"spec": spec.model_copy(update={"generation": "wrong generation"})}
             case "altered_output":
-                updates = {"output": b"altered"}
+                return response.model_copy(update={"output": b"altered"})
             case "crossed_arm":
                 updates = {"spec": package.attempts()[1]}
             case "partial":
                 updates = {"status": "partial"}
             case "over_limit":
-                output = b"x" * (spec.max_output_bytes + 1)
-                updates = {"output": output, "output_digest": output_sha256(output)}
+                updates = {"output": b"x" * (spec.max_output_bytes + 1)}
             case _:
                 pytest.fail(f"unexpected fault {fault}")
-        return response.model_copy(update=updates)
+        return AttemptEvidence.capture(**({
+            "spec": spec,
+            "run_id": response.run_id,
+            "checkpoint": response.checkpoint,
+            "status": response.status,
+            "output": response.output,
+            "started_at": response.started_at,
+            "finished_at": response.finished_at,
+        } | updates))
 
     report = await run_comparison(tmp_path, package, faulty)
     assert len(dispatch.calls) == len(report.attempts) == 1
@@ -192,6 +204,109 @@ async def test_lost_reply_halts_without_substitute(tmp_path: Path) -> None:
     with pytest.raises(FileExistsError):
         await run_comparison(tmp_path, package, dispatch)
     assert len(dispatch.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_deadline_prohibits_later_dispatch_and_late_receipt(tmp_path: Path) -> None:
+    package = synthetic_comparison_package().model_copy(update={"deadline_seconds": 1})
+    calls: list[AttemptSpec] = []
+    canceled = asyncio.Event()
+
+    async def over_deadline(spec: AttemptSpec) -> AttemptEvidence:
+        calls.append(spec)
+        started = datetime.now(UTC)
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            canceled.set()
+        return AttemptEvidence.capture(
+            spec=spec,
+            run_id="late-run",
+            checkpoint="late-terminal",
+            status="success",
+            output=b'{"classification":"network","evidence_id":null}',
+            started_at=started,
+            finished_at=datetime.now(UTC),
+        )
+
+    report = await run_comparison(tmp_path, package, over_deadline)
+    await asyncio.wait_for(canceled.wait(), timeout=2)
+    assert len(calls) == len(report.attempts) == 1
+    assert report.attempts[0].dispatched_at is not None
+    assert report.attempts[0].evidence is None
+    assert report.stop_reason == "deadline"
+    assert read_comparison(tmp_path) == report
+
+
+@pytest.mark.parametrize("hot_journal", (False, True))
+def test_process_death_after_dispatch_reopens_without_redispatch(
+    tmp_path: Path, hot_journal: bool,
+) -> None:
+    child = """
+import asyncio
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+from constructicon.api._m9.comparison_protocol import (
+    synthetic_attempt_evidence, synthetic_comparison_package,
+)
+from constructicon.api._m9.comparison_run import read_comparison, run_comparison
+
+directory = Path(sys.argv[2])
+package = synthetic_comparison_package()
+
+async def dispatch(spec):
+    answer = synthetic_attempt_evidence(spec)
+    print(answer.run_id, flush=True)
+    if sys.argv[3] == 'True':
+        conn = sqlite3.connect(directory / 'comparison.sqlite3')
+        conn.execute('PRAGMA cache_size=1')
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute('UPDATE attempt SET value = zeroblob(1000000) WHERE position = 1')
+    os._exit(27)
+
+if sys.argv[1] == 'run':
+    asyncio.run(run_comparison(directory, package, dispatch))
+else:
+    print(read_comparison(directory).model_dump_json())
+    try:
+        asyncio.run(run_comparison(directory, package, dispatch))
+    except FileExistsError:
+        pass
+    else:
+        sys.exit(2)
+"""
+    interrupted = subprocess.run(
+        [sys.executable, "-c", child, "run", str(tmp_path), str(hot_journal)],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert interrupted.returncode == 27, interrupted.stderr
+    assert len(interrupted.stdout.strip().splitlines()) == 1
+    assert interrupted.stdout.strip()
+    database = tmp_path / "comparison.sqlite3"
+    journal = tmp_path / "comparison.sqlite3-journal"
+    if hot_journal:
+        assert journal.is_file()
+        with (
+            closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as conn,
+            pytest.raises(sqlite3.OperationalError) as failed_read,
+        ):
+            conn.execute("SELECT value FROM attempt").fetchall()
+        assert failed_read.value.sqlite_errorcode == sqlite3.SQLITE_READONLY_ROLLBACK
+    replayed = subprocess.run(
+        [sys.executable, "-c", child, "replay", str(tmp_path), str(hot_journal)],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert replayed.returncode == 0, replayed.stderr
+    report = json.loads(replayed.stdout)
+    assert report["stop_reason"] == "uncertain"
+    assert report["score"]["verdict"] == "inconclusive"
+    assert len(report["attempts"]) == 1
+    assert report["attempts"][0]["evidence"] is None
+    assert report["attempts"][0]["dispatched_at"] is None
+    assert not journal.exists()
 
 
 @pytest.mark.asyncio
