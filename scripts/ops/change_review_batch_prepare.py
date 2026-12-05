@@ -83,8 +83,8 @@ def prepare_batch_input(
     before, after = binding["before_ref"], binding["after_ref"]
     repository, path = Path(before["repository"]), before["paths"][0]
     try:
-        before_ref, left = source.committed_source(repository, before["commit"], path)
-        after_ref, right = source.committed_source(repository, after["commit"], path)
+        before_ref, left = source.committed_source(repository, before["commit"], path, side="before")
+        after_ref, right = source.committed_source(repository, after["commit"], path, side="after")
     except (OSError, ValueError) as error:
         raise ValueError("batch_source_unreadable: exact retained source cannot be read") from error
     regenerated = source.ReviewInput(

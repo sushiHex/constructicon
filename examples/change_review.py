@@ -372,7 +372,7 @@ def git(repository: Path, *arguments: str) -> bytes:
     return result.stdout
 
 
-def committed_source(repository: Path, commit: str, path: str) -> tuple[GitRef, str]:
+def committed_source(repository: Path, commit: str, path: str, *, side: str = "selected") -> tuple[GitRef, str]:
     if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) is None:
         raise ValueError("review_commit_invalid: supply a full lowercase commit SHA")
     if (not path or len(path) > 200 or path.startswith("/") or ":" in path
@@ -388,7 +388,10 @@ def committed_source(repository: Path, commit: str, path: str) -> tuple[GitRef, 
         raise ValueError("review_source_invalid: selected object is not a file blob")
     size = int(git(repository, "cat-file", "-s", selector))
     if size > SOURCE_BYTES:
-        raise ValueError(f"source_bytes_exceeded: maximum {SOURCE_BYTES} UTF-8 bytes per file")
+        raise ValueError(
+            f"source_bytes_exceeded: {json.dumps(path, ensure_ascii=True)} at {side} revision "
+            f"{commit} is {size} bytes (maximum {SOURCE_BYTES} bytes per file)"
+        )
     source = git(repository, "cat-file", "blob", selector).decode("utf-8-sig")
     reference = GitRef(repository=str(repository.resolve()), commit=GitSha(commit), paths=(path,))
     return reference, source
@@ -431,8 +434,8 @@ async def model_advice(args: argparse.Namespace) -> dict[str, Any]:
     """
     from constructicon.api import change_review_advice as advice
 
-    _, before = committed_source(args.repository, args.before_commit, args.path)
-    _, after = committed_source(args.repository, args.after_commit, args.path)
+    _, before = committed_source(args.repository, args.before_commit, args.path, side="before")
+    _, after = committed_source(args.repository, args.after_commit, args.path, side="after")
     summary = advice.ChangeSummaryV2.model_validate(compare_advice_sources(before, after))
     return await advice.dispatch(args, summary)
 
@@ -443,16 +446,16 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
         return await model_advice(args)
     if args.command == "demo":
         repository, before_commit, after_commit = demo_commits(args.state)
-        before_ref, before = committed_source(repository, before_commit, "calc.py")
-        after_ref, after = committed_source(repository, after_commit, "calc.py")
+        before_ref, before = committed_source(repository, before_commit, "calc.py", side="before")
+        after_ref, after = committed_source(repository, after_commit, "calc.py", side="after")
         if before != DEMO_BEFORE or after != DEMO_AFTER:
             raise ValueError("review_demo_changed: use a fresh state directory for the example")
         change = ReviewInput(**compare_sources(before, after).model_dump(),
                              before_ref=before_ref, after_ref=after_ref)
     elif args.command == "submit":
         # Read immutable blobs and validate before opening or creating the durable store.
-        before_ref, before = committed_source(args.repository, args.before_commit, args.path)
-        after_ref, after = committed_source(args.repository, args.after_commit, args.path)
+        before_ref, before = committed_source(args.repository, args.before_commit, args.path, side="before")
+        after_ref, after = committed_source(args.repository, args.after_commit, args.path, side="after")
         change = ReviewInput(**compare_sources(before, after).model_dump(),
                              before_ref=before_ref, after_ref=after_ref)
     db = args.state / "review.db"
