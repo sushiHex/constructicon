@@ -288,6 +288,9 @@ def _check_evidence(
     """Run those exact bytes with only the installed-controller search path substituted."""
 
     entry = "import sys; sys.path[:0] = sys.argv[1:3]; del sys.argv[1:3]; exec(sys.stdin.read())"
+    if os.name == "nt":
+        # The documented checker runs on Linux. Use its native print terminator.
+        entry = "import sys; sys.stdout.reconfigure(newline='\\n'); " + entry
     result = subprocess.run(
         [
             sys.executable, "-I", "-S", "-B", "-c", entry,
@@ -296,13 +299,15 @@ def _check_evidence(
             # installs its ``runtime.json`` there.
             mode, str(path), custody, expected, str(policy), str(directory), str(directory),
         ],
-        input=_evidence_program(), capture_output=True, text=True, timeout=30, check=False,
+        input=_evidence_program().encode(), capture_output=True, timeout=30, check=False,
     )
     if result.returncode == 0:
         evidence = json.loads(path.read_bytes())
         revision = digest(codex_lane.EVIDENCE_DOMAIN, 1, evidence)
-        assert (result.stdout, result.stderr) == (f"{revision}\n", "")
-    return result
+        assert (result.stdout, result.stderr) == (f"{revision}\n".encode(), b"")
+    return subprocess.CompletedProcess(
+        result.args, result.returncode, result.stdout.decode(), result.stderr.decode(),
+    )
 
 
 INSTALLED_CATALOG = b'{"models": [{"slug": "gpt-6.1-sol", "tool_mode": "code_mode_only"}]}'
