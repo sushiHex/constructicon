@@ -38,33 +38,27 @@ uv run python -m constructicon.api.m9_offline preflight --exam PATH --exam-diges
 The command checks the exact file bytes and prints only the exam digest, ordered
 task digests, arm graph hashes, local assembly and grant pins, and the live
 decision. Exit status zero means preparation succeeded. The printed live decision
-is **no-go** while placement for this diagnostic consumer and current qualification
-are unavailable. These source hashes describe the checkout used for preparation.
-A live package needs matching reviewed and installed artifacts.
+is **no-go** because offline preparation cannot establish current host qualification
+or select spending. Source hashes describe the checkout used for preparation.
 
-The public report command renders only the bundled synthetic package. The comparison
-ledger and native journals may contain case text and answers. Keep any future
-private run artifacts under custodian access controls. Rehearsal checks the run
-journal, spent attempt and closed lease when capturing evidence. Later ledger
-replay checks retained receipts. Independent verification against retained
-native journals is still needed for a live result.
+The fixed diagnostic consumer uses eight separately qualified one-turn READ
+permits in the frozen order. The host operator mints a candidate and retains
+its exact selection and permit files privately. The spending decision binds
+that selection digest and exposure. See the [operator commands](../scripts/ops/README.md)
+and [ADR 0029](adr/0029-supervise-enumerated-diagnostic-reads.md).
+Token counts are observational. Actual monetary cost and backend request count
+can remain unknown.
 
-Each case changes the admitted graph inputs. Eight READs therefore require
-eight execution manifests, eight one-run permits, a qualified provider and
-an unused durable attempt for each run. The installed selector and change-advice
-commands cover different tasks. The stop conditions include any loss of
-provenance, timeout, uncertain dispatch, drift, or cleanup failure. A future
-subscription decision must identify the exact package and exposure: token
-usage is observational, backend request count and monetary cost may be unknown,
-and bounding application dispatches does not enforce a monetary ceiling.
+After the writers have stopped, verify the private retained candidate against
+the settled native journals at their original paths:
 
-The current decision is **no-go for live dispatch**. ADR 0025 allows this permit
-for named consumers and describes a window containing several separately selected
-permits. The standing change-advice approval in ADR 0026 applies to its own
-consumer. The proposed next decision is one fixed diagnostic consumer and one
-reviewed window containing eight enumerated one-turn permits, spent serially in
-the frozen order. A failed or uncertain attempt ends the comparison. Choosing
-this design would still require qualifying that window and approving its exact
-exposure. The classifier's score supplies evidence for a human decision.
-[ADR 0025](adr/0025-consumer-runs-earn-a-permit.md) ·
-[ADR 0026](adr/0026-consumer-reads-spend-a-standing-approval.md)
+```bash
+uv run python -m constructicon.api.m9_offline verify --custody ARCHIVE --selection-digest SHA256
+```
+
+The verifier reconstructs each arm from its admitted manifest and journal. Its
+summary gives the four paired outcomes, order, timestamps and available usage.
+Missing evidence leaves the comparison inconclusive. Keep the ledger, native
+journals, answers and exam under custodian access controls. The synthetic
+report command remains available for examples. Host withdrawal, park and
+custody release require independent evidence before closing a live window.

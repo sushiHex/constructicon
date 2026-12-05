@@ -21,7 +21,7 @@ from constructicon.api._m9.comparison_protocol import (
     synthetic_replies,
 )
 from constructicon.api._m9.comparison_run import read_comparison, run_comparison
-from constructicon.core.identity import digest
+from constructicon.core.identity import Digest, digest
 from constructicon.substrate.executors.fake import FakeExecutor
 
 
@@ -48,6 +48,49 @@ async def _dispatch_synthetic(spec: AttemptSpec) -> AttemptEvidence:
     )
 
 
+def _verify(custody: Path, expected_digest: str) -> dict[str, object]:
+    from constructicon.api._m9.comparison_journal import reconstruct_comparison
+    from constructicon.api._m9.comparison_supervisor import LIMIT, parse_selection
+    from constructicon.substrate.executors.qualification import MAX_AUTHORIZATION_BYTES
+
+    def retained(name: str, limit: int) -> bytes:
+        with (custody / name).open("rb") as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("retained selection exceeds limit")
+        return raw
+
+    selection, permits = parse_selection(
+        retained("selection.json", LIMIT),
+        tuple(retained(f"permit-{i:02}.json", MAX_AUTHORIZATION_BYTES) for i in range(1, 9)),
+        expected_digest,
+    )
+    report = read_comparison(Path(permits[0].journal).parent, recover=False)
+    verified = reconstruct_comparison(
+        report, selection.package, expected_package_digest=selection.package.digest,
+        expected_manifests=tuple(Digest(pin) for pin in selection.manifests),
+        authorizations=permits,
+    )
+    score = verified.score
+    return {
+        "usage": [row.model_dump() if row is not None else None for row in verified.usage],
+        "cost": None, "backend_requests": None,
+        "status": "verified", "selection_digest": expected_digest,
+        "verdict": score.verdict, "baseline_passes": score.baseline_passes,
+        "candidate_passes": score.candidate_passes,
+        "observed_order": score.observed_order,
+        "pairs": [
+            {
+                attempt.arm: attempt.model_dump(
+                    mode="json", include={"index", "passed", "started_at", "finished_at"}
+                )
+                for attempt in (pair.baseline, pair.candidate)
+            }
+            for pair in score.pairs
+        ],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="operation", required=True)
@@ -57,11 +100,23 @@ def main(argv: list[str] | None = None) -> int:
     prepare = commands.add_parser("preflight", allow_abbrev=False)
     prepare.add_argument("--exam", required=True, type=Path)
     prepare.add_argument("--exam-digest", required=True)
+    verify = commands.add_parser("verify", allow_abbrev=False)
+    verify.add_argument("--custody", required=True, type=Path)
+    verify.add_argument("--selection-digest", required=True)
     options = parser.parse_args(argv)
 
     def refuse(code: str) -> None:
         body = {"status": "refused", "operation": options.operation, "code": code}
         parser.exit(1, json.dumps(body, sort_keys=True) + "\n")
+
+    if options.operation == "verify":
+        try:
+            result = _verify(options.custody, options.selection_digest)
+        except (ValueError, OSError, sqlite3.DatabaseError):
+            print(json.dumps({"status": "inconclusive", "verdict": "inconclusive"}))
+            return 1
+        print(json.dumps(result, sort_keys=True))
+        return 0
 
     try:
         if options.operation == "preflight":
@@ -89,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
                 },
                 "exam_digest": exam.digest,
                 "live_decision": "no-go",
-                "reason": "comparison consumer placement and current qualification required",
+                "reason": "offline preparation requires separate current host pins and spending selection",
                 "tasks": [
                     {"position": i, "arm": arm,
                      "task_digest": str(digest("m9-comparison-task", 1, task))}

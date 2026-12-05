@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from constructicon.api._m9.comparison_entry import preflight_qualified_comparison
+from constructicon.api._m9.comparison_journal import reconstruct_comparison
 from constructicon.api._m9.comparison_protocol import (
     synthetic_comparison_package,
     synthetic_replies,
@@ -139,6 +140,26 @@ async def test_qualified_comparison_runs_all_eight_delivered_tasks(
         "timeout" if timeout_last else "pass"
     )
     assert read_comparison(directory) == report
+    permits = tuple(provider.qualification for provider in providers)
+    verified = reconstruct_comparison(
+        report, package, expected_package_digest=package.digest,
+        expected_manifests=pins, authorizations=permits,
+    )
+    assert verified.score == report.score
+    assert len(verified.usage) == 8
+    forged = report.model_copy(update={"score": report.score.model_copy(update={
+        "baseline_passes": 0,
+    })})
+    with pytest.raises(ValueError, match="comparison-verifier-operator-score"):
+        reconstruct_comparison(
+            forged, package, expected_package_digest=package.digest,
+            expected_manifests=pins, authorizations=permits,
+        )
+    with pytest.raises(ValueError, match="comparison-native-run-cardinality"):
+        reconstruct_comparison(
+            report, package, expected_package_digest=package.digest,
+            expected_manifests=pins, authorizations=tuple(reversed(permits)),
+        )
     with pytest.raises(FileExistsError):
         await run_qualified_comparison(directory, package, providers, expected_manifests=pins)
     assert [len(provider.launcher.calls) for provider in providers] == [1] * 8

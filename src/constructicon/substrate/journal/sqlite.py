@@ -39,8 +39,11 @@ class SqliteJournal(
     _SqliteRegistryMixin,
     _SqliteBase,
 ):
-    def __init__(self, db_path: Path | str, *, now_fn: Callable[[], datetime] = utc_now) -> None:
-        super().__init__(db_path, now_fn=now_fn)
+    def __init__(
+        self, db_path: Path | str, *, now_fn: Callable[[], datetime] = utc_now,
+        read_only: bool = False,
+    ) -> None:
+        super().__init__(db_path, now_fn=now_fn, read_only=read_only)
 
 
 __all__ = [

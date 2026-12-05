@@ -121,3 +121,7 @@ bind during an explicit refresh and logged a resource-busy error. A writable dir
 accepted the refresh. The login and logout comparison also observed both
 lock files and removal of the credential on logout.
 [Pinned-binary evidence](https://github.com/sushiHex/constructicon/pull/477#issuecomment-7357409854).
+
+[ADR 0029](0029-supervise-enumerated-diagnostic-reads.md) selects the fixed M9
+diagnostic comparison for implementation with eight exact one-run permits in one
+supervised window. Live spending requires separate selection of the actual pins.

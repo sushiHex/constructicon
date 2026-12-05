@@ -16,6 +16,13 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Supervised M9 comparison (#513)
+
+[ADR 0029](adr/0029-supervise-enumerated-diagnostic-reads.md) records the
+fixed comparison consumer and its eight individually selected permits. Its
+scope covers implementation and credential-free verification. The live
+decision requires actual installation, qualification and a spending selection.
+
 ## M9 comparison READ preflight (#511)
 
 The [operator preflight](m9-offline-comparison.md) binds a frozen private exam
