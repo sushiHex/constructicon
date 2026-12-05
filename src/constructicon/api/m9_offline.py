@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sqlite3
+import stat
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -54,7 +56,16 @@ def _verify(custody: Path, expected_digest: str) -> dict[str, object]:
     from constructicon.substrate.executors.qualification import MAX_AUTHORIZATION_BYTES
 
     def retained(name: str, limit: int) -> bytes:
-        with (custody / name).open("rb") as stream:
+        path = custody / name
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("retained selection requires a regular file")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(path, flags | getattr(os, "O_BINARY", 0))
+        with os.fdopen(fd, "rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(before, opened):
+                raise ValueError("retained selection file identity changed")
             raw = stream.read(limit + 1)
         if len(raw) > limit:
             raise ValueError("retained selection exceeds limit")
@@ -144,7 +155,9 @@ def main(argv: list[str] | None = None) -> int:
                 },
                 "exam_digest": exam.digest,
                 "live_decision": "no-go",
-                "reason": "offline preparation requires separate current host pins and spending selection",
+                "reason": (
+                    "current host pins and a separate spending selection required"
+                ),
                 "tasks": [
                     {"position": i, "arm": arm,
                      "task_digest": str(digest("m9-comparison-task", 1, task))}

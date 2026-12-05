@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -86,10 +87,10 @@ def topology(tmp_path, portable_binding, substituted_guard, monkeypatch):
     return host, arrange_peer
 
 
-def _fresh_read(custody, selection):
+def _fresh_read(custody, selection_digest):
     return subprocess.run(
         [sys.executable, "-m", "constructicon.api.m9_offline", "verify",
-         "--custody", str(custody), "--selection-digest", selection.digest],
+         "--custody", str(custody), "--selection-digest", selection_digest],
         capture_output=True, text=True, encoding="utf-8", timeout=30,
     )
 
@@ -138,7 +139,7 @@ async def test_supervised_comparison_delivers_exactly_eight_and_reconstructs_in_
         assert turn["params"]["input"] == [{"type": "text", "text": row.spec.instruction}]
         assert row.evidence.run_id == bound_read_attempt(selection.package, row.spec).run_id
         assert row.evidence.execution_manifest == manifest
-    reader = _fresh_read(custody, selection)
+    reader = _fresh_read(custody, selection.digest)
     assert reader.returncode == 0 and not reader.stderr, reader
     public = json.loads(reader.stdout)
     assert public["status"] == "verified"
@@ -156,7 +157,7 @@ async def test_supervised_comparison_delivers_exactly_eight_and_reconstructs_in_
         (run_id,) = connection.execute("SELECT run_id FROM checkpoints").fetchone()
         assert run_id == report.attempts[-1].evidence.run_id
         connection.execute("DELETE FROM checkpoints WHERE run_id = ?", (run_id,))
-    reader = _fresh_read(custody, selection)
+    reader = _fresh_read(custody, selection.digest)
     assert reader.returncode == 1 and not reader.stderr, reader
     assert json.loads(reader.stdout) == {"status": "inconclusive", "verdict": "inconclusive"}
     assert [len(launcher.calls) for launcher in launchers] == [1] * 8
@@ -178,11 +179,22 @@ async def test_supervised_timeout_stops_before_any_later_turn(topology):
     assert [path.name for path in directory.glob("run-*.sqlite")] == ["run-01.sqlite"]
     before = {path.name: hashlib.sha256(path.read_bytes()).digest()
               for path in directory.iterdir() if path.is_file()}
-    reader = _fresh_read(custody, selection)
+    reader = _fresh_read(custody, selection.digest)
     assert reader.returncode == 1 and not reader.stderr, reader
     assert json.loads(reader.stdout) == {"status": "inconclusive", "verdict": "inconclusive"}
     assert {path.name: hashlib.sha256(path.read_bytes()).digest()
             for path in directory.iterdir() if path.is_file()} == before
+
+
+def test_verifier_refuses_nonregular_selection(tmp_path):
+    selection = tmp_path / "selection.json"
+    if sys.platform == "win32":
+        selection.mkdir()
+    else:
+        os.mkfifo(selection)
+    reader = _fresh_read(tmp_path, "sha256:" + "0" * 64)
+    assert reader.returncode == 1 and not reader.stderr, reader
+    assert json.loads(reader.stdout) == {"status": "inconclusive", "verdict": "inconclusive"}
 
 
 async def test_supervised_selection_drift_fences_next_turn(topology, monkeypatch):
