@@ -721,7 +721,7 @@ def _prepare_cli(*args):
     )
 
 
-@pytest.mark.parametrize("case", ["reviewed", "line-endings", "foreign-origin"])
+@pytest.mark.parametrize("case", ["reviewed", "line-endings", "helper-line-endings", "foreign-origin"])
 def test_isolated_transport_binds_qualification_source(tmp_path, case):
     root = tmp_path / "reviewed-checkout"
     for directory in ("scripts", "src/constructicon", "docs/plans/handoffs"):
@@ -771,9 +771,11 @@ runpy.run_path(entry, run_name='__main__')
 """
 
     source = root / "src/constructicon/substrate/executors/claude_lane.py"
+    if case == "helper-line-endings":
+        source = source.with_name("codex_lane.py")
     reviewed = source.read_bytes()
     foreign_source = ""
-    if case == "line-endings":
+    if case in ("line-endings", "helper-line-endings"):
         lf = reviewed.replace(b"\r\n", b"\n")
         drifted = lf.replace(b"\n", b"\r\n") if lf == reviewed else lf
         assert reviewed != drifted and reviewed.splitlines() == drifted.splitlines()

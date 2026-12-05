@@ -580,9 +580,12 @@ def operator_revision():
     from constructicon.substrate.executors import claude_lane
 
     # The qualification law also measures two definitions from codex_lane.
-    for name in (*claude_lane._QUALIFICATION_SOURCES, claude_lane.EvidenceFile.__module__):
+    helper_module = claude_lane.EvidenceFile.__module__
+    for name in (*claude_lane._QUALIFICATION_SOURCES, helper_module):
         expected = ROOT / "src" / Path(*name.split(".")).with_suffix(".py")
         require(Path(sys.modules[name].__file__).resolve() == expected)
+    # inspect.getsource normalizes newlines in the two shared definitions.
+    paths.append(Path(sys.modules[helper_module].__file__).resolve())
     return sha(
         str(claude_lane.qualification_revision()).encode() + b"\0" +
         b"".join(
