@@ -314,6 +314,9 @@ def main(argv=None, *, external=None):
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
+    except commands.SourceOriginRefused:
+        print(commands.SourceOriginRefused.reason + "; retain claims and discharge any cleanup duty", file=sys.stderr)
+        raise SystemExit(1) from None
     except Exception:
         print("Claude READ window refused; retain claims and discharge any cleanup duty",
               file=sys.stderr)

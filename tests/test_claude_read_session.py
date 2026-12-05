@@ -804,7 +804,9 @@ runpy.run_path(entry, run_name='__main__')
     else:
         assert not calls.exists()
         assert child.returncode == 1 and child.stdout == b""
-        assert child.stderr.strip() == b"Claude READ operator step refused"
+        reason = (b"qualification-source-origin-mismatch" if case == "foreign-origin"
+                  else b"Claude READ operator step refused")
+        assert child.stderr.splitlines() == [reason]
         assert not list(captures.iterdir())
 
 

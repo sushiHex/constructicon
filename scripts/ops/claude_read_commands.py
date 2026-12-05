@@ -109,6 +109,12 @@ class Refused(ValueError):
     """Finite operator refusal, never containing a private value."""
 
 
+class SourceOriginRefused(Refused):
+    """A measured module is outside the selected source tree."""
+
+    reason = "qualification-source-origin-mismatch"
+
+
 @dataclass(frozen=True)
 class Phase:
     stdout: bytes
@@ -583,7 +589,9 @@ def operator_revision():
     helper_module = claude_lane.EvidenceFile.__module__
     for name in (*claude_lane._QUALIFICATION_SOURCES, helper_module):
         expected = ROOT / "src" / Path(*name.split(".")).with_suffix(".py")
-        require(Path(sys.modules[name].__file__).resolve() == expected)
+        origin = getattr(sys.modules.get(name), "__file__", None)
+        if origin is None or Path(origin).resolve() != expected:
+            raise SourceOriginRefused()
         paths.append(expected)
     return sha(
         b"".join(
