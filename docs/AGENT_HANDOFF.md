@@ -16,6 +16,15 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Offline M9 paired comparison (#509)
+
+The [offline command](m9-offline-comparison.md) runs four synthetic paired
+cases, binds scripted answers to delivered tasks, and reconstructs the verdict
+from retained evidence in a fresh process. Reports preserve uncertain or
+incomplete attempts. The verdict establishes behavior of the rehearsal protocol
+and scorer. Model quality and independent exam provenance require separate
+evidence.
+
 ## Fixed startup HTTP workers for the durable Pi peer (#497)
 
 The pinned local server starts two fixed HTTP workers and two inference threads.
