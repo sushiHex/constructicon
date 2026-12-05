@@ -584,10 +584,8 @@ def operator_revision():
     for name in (*claude_lane._QUALIFICATION_SOURCES, helper_module):
         expected = ROOT / "src" / Path(*name.split(".")).with_suffix(".py")
         require(Path(sys.modules[name].__file__).resolve() == expected)
-    # inspect.getsource normalizes newlines in the two shared definitions.
-    paths.append(Path(sys.modules[helper_module].__file__).resolve())
+        paths.append(expected)
     return sha(
-        str(claude_lane.qualification_revision()).encode() + b"\0" +
         b"".join(
             path.relative_to(ROOT).as_posix().encode() + b"\0" + path.read_bytes() + b"\0"
             for path in paths
