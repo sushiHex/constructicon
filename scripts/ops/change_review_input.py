@@ -56,8 +56,8 @@ def prepare(repository: Path, controller: str, before: str, after: str,
         if observed != selected:
             raise ValueError("consumer input imported source differs from the selected commit")
         sources[name] = hashlib.sha256(selected).hexdigest()
-    _, left = change_review.committed_source(repository, before, path, side="before")
-    _, right = change_review.committed_source(repository, after, path, side="after")
+    _, left = change_review.committed_source(repository, before, path)
+    _, right = change_review.committed_source(repository, after, path)
     summary = advice.ChangeSummaryV2.model_validate(
         change_review.compare_advice_sources(left, right))
     raw = _wire(summary.model_dump(mode="json"))
