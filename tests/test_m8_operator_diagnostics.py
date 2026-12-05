@@ -25,7 +25,7 @@ HANDOFFS = Path(__file__).resolve().parents[1] / "docs/plans/handoffs"
 WARNING = "synthetic undeclared verifier warning\n"
 
 
-@pytest.mark.parametrize("mode", ["initial", "qualify", "active"])
+@pytest.mark.parametrize("mode", ["initial", "qualify", "active", "login"])
 async def test_existing_acceptance_rejects_real_child_warning(
     evidence_world, monkeypatch, mode,
 ):
@@ -50,7 +50,10 @@ async def test_existing_acceptance_rejects_real_child_warning(
     test = (operator.test_documented_checker_accepts_actual_active_startup if mode == "active"
             else operator.test_documented_evidence_checker_accepts_actual_clean_qualification)
     with pytest.raises(AssertionError):
-        await test(evidence_world, "pro")
+        if mode == "login":
+            await operator.test_documented_checker_accepts_actual_login_record(evidence_world)
+        else:
+            await test(evidence_world, "pro")
     assert len(injected) == 1
     code, stdout, stderr = injected[0]
     assert code == 0 and stdout.startswith("sha256:") and stdout.endswith("\n")
