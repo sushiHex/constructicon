@@ -13,11 +13,15 @@ from pathlib import Path
 from constructicon.api._m9.comparison_protocol import (
     AttemptEvidence,
     AttemptSpec,
+    Exam,
+    ordered_tasks,
+    output_sha256,
     synthetic_comparison_package,
     synthetic_grants,
     synthetic_replies,
 )
 from constructicon.api._m9.comparison_run import read_comparison, run_comparison
+from constructicon.core.identity import digest
 from constructicon.substrate.executors.fake import FakeExecutor
 
 
@@ -46,8 +50,13 @@ async def _dispatch_synthetic(spec: AttemptSpec) -> AttemptEvidence:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("operation", choices=("run", "report"))
-    parser.add_argument("--directory", required=True, type=Path)
+    commands = parser.add_subparsers(dest="operation", required=True)
+    for name in ("run", "report"):
+        cmd = commands.add_parser(name, allow_abbrev=False)
+        cmd.add_argument("--directory", required=True, type=Path)
+    prepare = commands.add_parser("preflight", allow_abbrev=False)
+    prepare.add_argument("--exam", required=True, type=Path)
+    prepare.add_argument("--exam-digest", required=True)
     options = parser.parse_args(argv)
 
     def refuse(code: str) -> None:
@@ -55,6 +64,39 @@ def main(argv: list[str] | None = None) -> int:
         parser.exit(1, json.dumps(body, sort_keys=True) + "\n")
 
     try:
+        if options.operation == "preflight":
+            # The largest valid canonical Exam fits comfortably below this bound.
+            with options.exam.open("rb") as stream:
+                raw = stream.read(131073)
+            if len(raw) > 131072 or output_sha256(raw) != options.exam_digest:
+                raise ValueError("exam bytes differ from frozen input")
+            exam = Exam.model_validate_json(raw)
+            if exam.canonical_bytes != raw:
+                raise ValueError("noncanonical exam")
+            from constructicon.api._m9.comparison_read import (
+                read_assembly_digest,
+                read_grants_digest,
+                read_graph,
+            )
+            from constructicon.core.manifest import source_graph_hash_for
+
+            print(json.dumps({
+                "assembly_digest": str(read_assembly_digest()),
+                "grants_digest": str(read_grants_digest()),
+                "arm_graphs": {
+                    "baseline": str(source_graph_hash_for(read_graph("baseline"))),
+                    "candidate": str(source_graph_hash_for(read_graph("candidate"))),
+                },
+                "exam_digest": exam.digest,
+                "live_decision": "no-go",
+                "reason": "comparison consumer placement and current qualification required",
+                "tasks": [
+                    {"position": i, "arm": arm,
+                     "task_digest": str(digest("m9-comparison-task", 1, task))}
+                    for i, (_, arm, task) in enumerate(ordered_tasks(exam), 1)
+                ],
+            }, sort_keys=True))
+            return 0
         if options.operation == "run":
             report = asyncio.run(
                 run_comparison(
@@ -65,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             report = read_comparison(options.directory)
+            if report.package != synthetic_comparison_package():
+                raise ValueError("only public synthetic reports may be rendered")
     except FileExistsError:
         refuse("M9_OFFLINE_STATE_OCCUPIED")
     except FileNotFoundError:
