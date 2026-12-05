@@ -213,7 +213,7 @@ def _read_rows(
         return package, rows
 
 
-def read_comparison(directory: Path) -> ComparisonReport:
+def read_comparison(directory: Path, *, recover: bool = True) -> ComparisonReport:
     """Replay committed evidence. Recover an abandoned SQLite write if needed."""
     database = directory / _DATABASE
     if not database.is_file():
@@ -221,7 +221,7 @@ def read_comparison(directory: Path) -> ComparisonReport:
     try:
         package, rows = _read_rows(database, "ro")
     except sqlite3.OperationalError as exc:
-        if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
+        if not recover or exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
             raise
         package, rows = _read_rows(database, "rw")
 

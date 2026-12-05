@@ -505,15 +505,21 @@ class _SqliteBase:
         db_path: Path | str,
         *,
         now_fn: Callable[[], datetime] = utc_now,
+        read_only: bool = False,
     ) -> None:
         self._db_path = str(db_path)
         self._now = now_fn
+        self._read_only = read_only
         # No-op hook tests arm to simulate death at named points.
         self.fault_probe: Callable[[str], None] = lambda name: None
-        self._migrate()
+        if not read_only:
+            self._migrate()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path, timeout=10.0)
+        if self._read_only:
+            conn = _open_quiescent_database(Path(self._db_path))
+        else:
+            conn = sqlite3.connect(self._db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=10000")
         conn.create_function(
@@ -562,3 +568,15 @@ class _SqliteBase:
 
     def _now_iso(self) -> str:
         return self._now().isoformat()
+
+
+def _open_quiescent_database(path: Path) -> sqlite3.Connection:
+    """Open settled evidence without recovery or creating SQLite sidecars."""
+    if not path.is_file():
+        raise FileNotFoundError("evidence-database-missing")
+    if any(Path(str(path) + suffix).exists() or Path(str(path) + suffix).is_symlink()
+           for suffix in ("-wal", "-shm", "-journal")):
+        raise ValueError("evidence-database-unsettled")
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    conn.execute("PRAGMA query_only=ON")
+    return conn

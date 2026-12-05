@@ -1,5 +1,58 @@
 # READ operator tooling
 
+## M9 paired diagnostic
+
+The installed guest entry `constructicon.api._m9.comparison_host` supports
+one fixed four-case diagnostic exam. The procedure requires a fresh qualified
+boot, private custody and an owner decision selecting the exact candidate
+digest and subscription exposure. Prepare withdrawal before activation. Use
+the existing operator custody, park and idle-observation procedures.
+
+Invoke the entry with the designated OS actor and the installed controller on
+the isolated interpreter's import path.
+
+```bash
+/usr/bin/python3 -I -S -B -c '
+import sys
+sys.path.insert(0, "/opt/constructicon-m8-controller")
+from constructicon.api._m9.comparison_host import main
+raise SystemExit(main())
+' STAGE OPTIONS < /dev/null
+```
+
+1. Prepare the existing READ state and reserve an empty `paired-diagnostic`
+   child directory owned by `m8-service` with mode `0700`. In a clean interpreter
+   under that service account, invoke the installed entry with `mint`, the fixed
+   `--store-key n4-codex-pro`, and the `--session`, `--sealed`, `--qualification`
+   and `--state` paths from this boot. Supply a unique `--window-id`, the private
+   `--exam`, the independently retained `--exam-digest`, a private fresh `--out`
+   directory, `--not-after` as an offset-aware timestamp, and the installed
+   supervisor's exact `EXPOSURE` text as `--subscription-acceptance`. The
+   timestamp is the end of the whole window. Permits expire 740 seconds earlier
+   to reserve time for closure, withdrawal and park.
+2. Review `selection.json` and `permit-01.json` through `permit-08.json` in the
+   candidate directory. The selection pins the exam, boot, source identities,
+   provider generation, configuration, ordered admission manifests and permit
+   digests. Keep a private copy for independent verification. The owner decision
+   pins the exact selection digest from the installed host.
+3. In a clean interpreter under root, invoke `place-run` with the same host and
+   `--window-id` arguments, `--candidate` naming that private directory, and
+   `--selection-digest` set to the owner-selected digest. This reserves the
+   frozen exam under root custody, places the eight permit files exclusively,
+   and runs the fixed service entry once. Preserve the durable root reservation.
+   It prevents placement under another window name on this host. The service
+   runs serially and stops at the first operational failure.
+4. The root entry removes the eight exact permits after affirmative service join
+   and leaves `closure-required`. It reports `withdrawal-and-park-required`
+   with exit status 2. Complete generation withdrawal and park under the
+   already prepared operator procedure. Verify park and idle observations
+   before releasing custody. A lost join, failed removal or unresolved withdrawal
+   requires custody retention and the existing recovery procedure. Never reissue
+   `place-run` to recover a result.
+5. Preserve the original private attempt journals, native attempt records and
+   comparison ledger under `paired-diagnostic`, the candidate files, and the
+   separate withdrawal and park receipts for independent verification.
+
 ## M9 Codex READ
 
 For staged Codex credentials, use the [current operator evidence checker](../../docs/codex-operator-checker.md).
