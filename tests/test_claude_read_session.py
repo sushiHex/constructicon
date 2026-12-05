@@ -721,7 +721,9 @@ def _prepare_cli(*args):
     )
 
 
-@pytest.mark.parametrize("case", ["reviewed", "line-endings", "helper-line-endings", "foreign-origin"])
+@pytest.mark.parametrize(
+    "case", ["reviewed", "line-endings", "helper-line-endings", "foreign-origin"],
+)
 def test_isolated_transport_binds_qualification_source(tmp_path, case):
     root = tmp_path / "reviewed-checkout"
     for directory in ("scripts", "src/constructicon", "docs/plans/handoffs"):
