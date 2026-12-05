@@ -75,3 +75,65 @@ def test_offline_entry_rejects_a_different_delivered_instruction(tmp_path, monke
     assert report["score"]["verdict"] == "inconclusive"
     assert report["stop_reason"] == "invalid_evidence"
     assert report["score"]["baseline_passes"] == report["score"]["candidate_passes"] == 0
+
+def test_preflight_binds_exact_exam_and_exposes_only_task_pins(tmp_path, capsys):
+    import pytest
+
+    from constructicon.api._m9.comparison_protocol import (
+        output_sha256,
+        synthetic_comparison_package,
+    )
+    from constructicon.api.m9_offline import main
+    from constructicon.core.identity import digest
+
+    package = synthetic_comparison_package()
+    path = tmp_path / "exam.json"
+    path.write_bytes(package.exam.canonical_bytes)
+    args = ["preflight", "--exam", str(path), "--exam-digest"]
+    assert main([*args, package.exam.digest]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert set(result) == {"exam_digest", "live_decision", "reason", "tasks",
+                           "assembly_digest", "grants_digest", "arm_graphs"}
+    assert result["live_decision"] == "no-go"
+    assert result["exam_digest"] == package.exam.digest
+    assert result["tasks"] == [
+        {"position": a.index, "arm": a.arm,
+         "task_digest": str(digest("m9-comparison-task", 1, a.task()))}
+        for a in package.attempts()
+    ]
+    path.write_bytes(package.exam.canonical_bytes + b"\n")
+    for pin in (package.exam.digest, output_sha256(path.read_bytes())):
+        with pytest.raises(SystemExit) as failure:
+            main([*args, pin])
+        assert failure.value.code == 1
+        captured = capsys.readouterr()
+        assert not captured.out
+        assert json.loads(captured.err)["code"] == "M9_OFFLINE_STATE_INVALID"
+
+
+def test_report_refuses_private_package_before_rendering(tmp_path, capsys):
+    import asyncio
+
+    import pytest
+
+    from constructicon.api._m9.comparison_protocol import synthetic_comparison_package
+    from constructicon.api._m9.comparison_run import run_comparison
+    from constructicon.api.m9_offline import main
+
+    package = synthetic_comparison_package()
+    private = package.model_copy(update={"exam": package.exam.model_copy(
+        update={"case_source": "private provenance marker"}
+    )})
+
+    async def interrupted(spec):
+        raise RuntimeError("fixture interruption")
+
+    asyncio.run(run_comparison(tmp_path, private, interrupted))
+    with pytest.raises(SystemExit) as failure:
+        main(["report", "--directory", str(tmp_path)])
+    assert failure.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert json.loads(captured.err) == {
+        "status": "refused", "operation": "report", "code": "M9_OFFLINE_STATE_INVALID",
+    }

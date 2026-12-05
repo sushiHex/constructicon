@@ -85,6 +85,23 @@ class Exam(_Frozen):
         return output_sha256(self.canonical_bytes)
 
 
+def treatment_instruction(arm: Arm, case: Case) -> str:
+    prompt = BASELINE if arm == "baseline" else f"{BASELINE} {CITATION}"
+    return instruction(f"{prompt}\n{FORMAT}", case)
+
+
+def ordered_tasks(exam: Exam) -> tuple[tuple[ExamCase, Arm, TaskSpec], ...]:
+    """Freeze order and delivered instructions before provider pins are available."""
+    tasks: list[tuple[ExamCase, Arm, TaskSpec]] = []
+    for position, case in enumerate(exam.cases, 1):
+        arms: tuple[Arm, Arm] = (
+            ("baseline", "candidate") if position % 2 else ("candidate", "baseline")
+        )
+        for arm in arms:
+            tasks.append((case, arm, TaskSpec(instruction=treatment_instruction(arm, case.input))))
+    return tuple(tasks)
+
+
 class AttemptSpec(_Frozen):
     index: AttemptIndex
     package_digest: Sha256
@@ -153,33 +170,28 @@ class ComparisonPackage(_Frozen):
     def attempts(self) -> tuple[AttemptSpec, ...]:
         package_digest = self.digest
         attempts: list[AttemptSpec] = []
-        for position, case in enumerate(self.exam.cases, 1):
-            arms: tuple[Arm, Arm] = (
-                ("baseline", "candidate") if position % 2 else ("candidate", "baseline")
-            )
+        for case, arm, task in ordered_tasks(self.exam):
             input_digest = str(digest("m9-comparison-case-input", 1, case.input))
-            for arm in arms:
-                prompt = BASELINE if arm == "baseline" else f"{BASELINE} {CITATION}"
-                manifest = self.baseline_manifest if arm == "baseline" else self.candidate_manifest
-                attempts.append(
-                    AttemptSpec(
-                        index=len(attempts) + 1,
-                        package_digest=package_digest,
-                        case_id=case.case_id,
-                        input_digest=input_digest,
-                        arm=arm,
-                        manifest=manifest,
-                        assembly_digest=self.assembly_digest,
-                        grants_digest=self.grants_digest,
-                        provider=self.provider,
-                        model=self.model,
-                        configuration_digest=self.configuration_digest,
-                        generation=self.generation,
-                        instruction=instruction(f"{prompt}\n{FORMAT}", case.input),
-                        deadline_seconds=self.deadline_seconds,
-                        max_output_bytes=self.max_output_bytes,
-                    )
+            manifest = self.baseline_manifest if arm == "baseline" else self.candidate_manifest
+            attempts.append(
+                AttemptSpec(
+                    index=len(attempts) + 1,
+                    package_digest=package_digest,
+                    case_id=case.case_id,
+                    input_digest=input_digest,
+                    arm=arm,
+                    manifest=manifest,
+                    assembly_digest=self.assembly_digest,
+                    grants_digest=self.grants_digest,
+                    provider=self.provider,
+                    model=self.model,
+                    configuration_digest=self.configuration_digest,
+                    generation=self.generation,
+                    instruction=task.instruction,
+                    deadline_seconds=self.deadline_seconds,
+                    max_output_bytes=self.max_output_bytes,
                 )
+            )
         return tuple(attempts)
 
 
@@ -187,6 +199,7 @@ class AttemptEvidence(_Frozen):
     spec: AttemptSpec
     run_id: Text
     checkpoint: Text
+    execution_manifest: Sha256 | None = None
     status: Status
     output: Annotated[bytes, Field(max_length=MAX_OUTPUT_BYTES)]
     output_digest: Sha256
@@ -205,6 +218,7 @@ class AttemptEvidence(_Frozen):
         output: bytes,
         started_at: datetime,
         finished_at: datetime,
+        execution_manifest: str | None = None,
     ) -> AttemptEvidence:
         payload = {
             "spec": spec,
@@ -215,6 +229,8 @@ class AttemptEvidence(_Frozen):
             "started_at": started_at.isoformat(),
             "finished_at": finished_at.isoformat(),
         }
+        if execution_manifest is not None:
+            payload["execution_manifest"] = execution_manifest
         return cls.model_validate(
             {
                 **payload,
@@ -236,6 +252,8 @@ class AttemptEvidence(_Frozen):
             "started_at": self.started_at.isoformat(),
             "finished_at": self.finished_at.isoformat(),
         }
+        if self.execution_manifest is not None:
+            payload["execution_manifest"] = self.execution_manifest
         return str(digest("m9-comparison-receipt", 1, payload))
 
 

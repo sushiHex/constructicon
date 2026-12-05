@@ -16,6 +16,15 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## M9 comparison READ preflight (#511)
+
+The [operator preflight](m9-offline-comparison.md) binds a frozen private exam
+to eight ordered task digests. The two arm graph hashes identify treatments.
+Each case and arm needs its own admitted execution manifest and one-run permit.
+The fixed selector and advice commands do not place those permits for this
+comparison. Historical qualification and synthetic scores do not establish
+live availability or model quality.
+
 ## Offline M9 paired comparison (#509)
 
 The [offline command](m9-offline-comparison.md) runs four synthetic paired
