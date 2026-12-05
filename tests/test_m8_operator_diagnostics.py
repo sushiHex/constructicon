@@ -25,7 +25,7 @@ HANDOFFS = Path(__file__).resolve().parents[1] / "docs/plans/handoffs"
 WARNING = "synthetic undeclared verifier warning\n"
 
 
-@pytest.mark.parametrize("mode", ["initial", "qualify", "active"])
+@pytest.mark.parametrize("mode", ["initial", "qualify", "active", "login", "login-crlf"])
 async def test_existing_acceptance_rejects_real_child_warning(
     evidence_world, monkeypatch, mode,
 ):
@@ -37,10 +37,12 @@ async def test_existing_acceptance_rejects_real_child_warning(
         # The child itself emits stderr; a fake CompletedProcess cannot prove it.
         selected = (isinstance(argv, (list, tuple)) and len(argv) > 8
                     and isinstance(argv[5], str) and "exec(sys.stdin.read())" in argv[5]
-                    and argv[8] == mode)
+                    and argv[8] == mode.removesuffix("-crlf"))
         if selected:
             prefix = "import sys\nsys.stderr.buffer.write(" + repr(WARNING.encode()) + ")\n"
-            kwargs["input"] = prefix + kwargs["input"]
+            if mode == "login-crlf":
+                prefix = "import sys\nsys.stdout.reconfigure(newline='\\r\\n')\n"
+            kwargs["input"] = prefix.encode() + kwargs["input"]
         result = original(argv, **kwargs)
         if selected:
             injected.append((result.returncode, result.stdout, result.stderr))
@@ -50,11 +52,16 @@ async def test_existing_acceptance_rejects_real_child_warning(
     test = (operator.test_documented_checker_accepts_actual_active_startup if mode == "active"
             else operator.test_documented_evidence_checker_accepts_actual_clean_qualification)
     with pytest.raises(AssertionError):
-        await test(evidence_world, "pro")
+        if mode.startswith("login"):
+            await operator.test_documented_checker_accepts_actual_login_record(evidence_world)
+        else:
+            await test(evidence_world, "pro")
     assert len(injected) == 1
     code, stdout, stderr = injected[0]
-    assert code == 0 and stdout.startswith("sha256:") and stdout.endswith("\n")
-    assert len(stdout) == 72 and stderr == WARNING
+    assert code == 0
+    expected_end = b"\r\n" if mode == "login-crlf" else b"\n"
+    assert stdout.startswith(b"sha256:") and stdout[71:] == expected_end
+    assert stderr == (b"" if mode == "login-crlf" else WARNING.encode())
 
 
 @pytest.mark.parametrize("damage", ["none", "stderr", "stdout"])

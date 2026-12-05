@@ -288,7 +288,10 @@ def _check_evidence(
     """Run those exact bytes with only the installed-controller search path substituted."""
 
     entry = "import sys; sys.path[:0] = sys.argv[1:3]; del sys.argv[1:3]; exec(sys.stdin.read())"
-    return subprocess.run(
+    if os.name == "nt":
+        # The documented checker runs on Linux. Use its native print terminator.
+        entry = "import sys; sys.stdout.reconfigure(newline='\\n'); " + entry
+    result = subprocess.run(
         [
             sys.executable, "-I", "-S", "-B", "-c", entry,
             str(ROOT / "src"), sysconfig.get_paths()["purelib"],
@@ -296,7 +299,14 @@ def _check_evidence(
             # installs its ``runtime.json`` there.
             mode, str(path), custody, expected, str(policy), str(directory), str(directory),
         ],
-        input=_evidence_program(), capture_output=True, text=True, timeout=30, check=False,
+        input=_evidence_program().encode(), capture_output=True, timeout=30, check=False,
+    )
+    if result.returncode == 0:
+        evidence = json.loads(path.read_bytes())
+        revision = digest(codex_lane.EVIDENCE_DOMAIN, 1, evidence)
+        assert (result.stdout, result.stderr) == (f"{revision}\n".encode(), b"")
+    return subprocess.CompletedProcess(
+        result.args, result.returncode, result.stdout.decode(), result.stderr.decode(),
     )
 
 
@@ -352,12 +362,11 @@ async def test_documented_evidence_checker_accepts_actual_clean_qualification(
     path = directory / "qualification.json"
     revision = write_evidence(path, evidence)
     result = _check_evidence("initial", path, "maintenance", "-", policy, directory)
-    assert (result.returncode, result.stdout, result.stderr) == (0, str(revision) + "\n", "")
+    assert (result.returncode, result.stdout) == (0, str(revision) + "\n")
     # Only the first qualification is unsealed: a requalification compares the
     # account with the prior seal, and the first one has none to compare with.
     requalified = _check_evidence("qualify", path, "maintenance", seal(plan), policy, directory)
-    assert (requalified.returncode, requalified.stdout, requalified.stderr) == (
-        0, str(revision) + "\n", "")
+    assert (requalified.returncode, requalified.stdout) == (0, str(revision) + "\n")
     for mode, expected in (("qualify", "-"), ("initial", seal(plan)),
                            ("qualify", seal(plan, OTHER_ACCOUNT))):
         refused = _check_evidence(mode, path, "maintenance", expected, policy, directory)
@@ -500,7 +509,7 @@ async def test_documented_checker_accepts_actual_active_startup(
     path = directory / "active.json"
     revision = write_evidence(path, evidence)
     result = _check_evidence("active", path, "active", seal(plan), policy, directory)
-    assert (result.returncode, result.stdout, result.stderr) == (0, str(revision) + "\n", "")
+    assert (result.returncode, result.stdout) == (0, str(revision) + "\n")
     assert _check_evidence("active", path, "active", "wrong", policy, directory).returncode != 0
     # The account, not just the plan: another account's seal, or none, never passes.
     for mode, custody, expected in (

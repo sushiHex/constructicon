@@ -5220,3 +5220,5 @@ turn counts are null. The offline replay exercises this distinction, including
 equal aggregates with different distributions of observed RPC zeros.
 The accepted #497 artifact retains its original 762 input and 48 output RPC
 observation. This change leaves the ordinary run report unmeasured for Pi.
+
+The credential-free M8 evidence-checker tests compare every successful child result with the digest of the supplied evidence and require empty stderr. A real child warning previously passed the login test. This exercises the documented checker locally.
