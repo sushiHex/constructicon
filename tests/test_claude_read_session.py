@@ -136,8 +136,9 @@ def consumer_world(tmp_path):
     return record, evidence
 
 
-@pytest.mark.parametrize("occupied", [False, True], ids=["compose", "occupied-launch-drift"])
-def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, occupied):
+@pytest.mark.parametrize("fault", [None, "occupied-launch-drift", "launch-readback-warning"],
+                         ids=["compose", "occupied-launch-drift", "launch-readback-warning"])
+def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fault):
     """Run the generated Bash and guard behind a closed, synthetic host transport."""
     bash = git_bash()
     record = binding_record()
@@ -187,6 +188,8 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, oc
     target, alias = "fixture@127.0.0.1", "offline-fixture"
 
     def execute(phase, role):
+        diagnostic = (b"synthetic readback warning\n"
+                      if fault == "launch-readback-warning" and phase == "launch-verify" else b"")
         package, manifest, pins, bindings = build(tmp_path, record, phase, evidence)
         captures = tmp_path / (phase + "-captures")
         captures.mkdir()
@@ -230,8 +233,10 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, oc
                 relative = Path(guest_path).relative_to("/home/fixture")
                 raw = (home / relative).read_bytes()
                 assert len(raw) <= int(limit)
-                kwargs["stdout"].write(raw)
-                return subprocess.CompletedProcess(argv, 0)
+                child = ("import sys; "
+                         f"sys.stdout.buffer.write({raw!r}); "
+                         f"sys.stderr.buffer.write({diagnostic!r})")
+                return subprocess.run([sys.executable, "-I", "-S", "-B", "-c", child], **kwargs)
             if program.startswith('cd "$HOME/'):
                 # Substitute only the synthetic host's fixed absolute resources.
                 source = (directory / "phase.sh").read_bytes()
@@ -249,7 +254,7 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, oc
                     script = script.replace(old, new)
                 assert "sudo " not in script and "/usr/local/bin/m8-host-drift" not in script
                 (directory / "fixture-phase.sh").write_bytes(script.encode())
-                if occupied and phase == "launch-verify":
+                if fault == "occupied-launch-drift" and phase == "launch-verify":
                     (directory / "drift").mkdir()
                     (directory / "drift/stdout").write_bytes(b"prior capture")
                 # Keep the real cd and package checksum checks. The copied script
@@ -270,7 +275,7 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, oc
             commands.sha(grant_path.read_bytes()), run=fake_host,
         )
         assert len(argv_seen) == 4
-        if occupied and phase == "launch-verify":
+        if fault == "occupied-launch-drift" and phase == "launch-verify":
             assert status == {"completed": True, "returncode": 1, "timed_out": False}
             assert (evidence / "launch-verify.stderr").read_bytes() == b"drift-guard-refused\n"
             assert (evidence / "launch-verify.stdout").read_bytes() == b""
@@ -283,17 +288,37 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, oc
                 commands.check_phase_receipt(bindings, phase, evidence)
             return directory
 
-        assert commands.completed_zero(status), (evidence / (phase + ".stderr")).read_bytes()
-        assert commands.completed_zero(session.readback(
-            package, manifest, revision, evidence, "verification", captures, target, alias,
-            run=fake_host,
-        ))
+        zero = {"completed": True, "returncode": 0, "timed_out": False}
+        assert status == zero
+        assert (evidence / (phase + ".stdout")).read_bytes() == commands.PHASES[phase].stdout
+        assert (evidence / (phase + ".stderr")).read_bytes() == b""
+        try:
+            readback = session.readback(
+                package, manifest, revision, evidence, "verification", captures, target, alias,
+                run=fake_host,
+            )
+        except commands.Refused:
+            assert diagnostic
+        else:
+            assert not diagnostic, "a zero-exit readback warning must refuse"
+            assert readback == zero
         assert len(argv_seen) == 5
         guest_path, _, _, slot = commands.readback_spec(bindings, phase, "verification", manifest)
         expected_name = record["namespace"] + "-" + phase + ".json"
         assert guest_path == f"/home/fixture/{role}/{expected_name}"
         assert (home / role / expected_name).read_bytes() == fake_records[phase]
+        prefix = phase + "-readback-verification"
+        assert json.loads((captures / (prefix + ".status.json")).read_bytes()) == zero
+        assert (captures / (prefix + ".stdout")).read_bytes() == fake_records[phase]
+        assert (captures / (prefix + ".stderr")).read_bytes() == diagnostic
+        if diagnostic:
+            for leaf in (
+                slot, prefix + ".status.json", prefix + ".stderr", prefix + "-context.json",
+            ):
+                assert not (evidence / leaf).exists()
+            return directory
         assert (evidence / slot).read_bytes() == fake_records[phase]
+        commands.readback_receipt(evidence, bindings.expanded(), phase, "verification", slot)
 
         def retained_files():
             return {
@@ -322,7 +347,7 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, oc
     phase_dirs = [execute(phase, role) for phase, (role, _, _) in verifiers.items()]
     assert len(set(phase_dirs)) == 2
     assert (caller_drift / "existing").read_bytes() == b"unrelated cwd artifact"
-    assert drift_calls.read_bytes() == (b"x" if occupied else b"xx")
+    assert drift_calls.read_bytes() == (b"x" if fault == "occupied-launch-drift" else b"xx")
 
 
 def test_isolated_real_entry_compiles_exclusive_package(tmp_path):
