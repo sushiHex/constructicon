@@ -52,26 +52,31 @@ forged result, mismatched subject, or failed check moves nothing.
 
 ## How it works
 
-```text
-Agent, MCP client, or Python SDK
-                |
-                v
-        strict Ref | Graph | Loop
-                |
-                v
-     admission and typed rejection
-                |
-                v
-       sealed ExecutionManifest
-                |
-                v
- capability-scoped, journaled execution
-                |
-                v
- CheckResult -> Attestation -> EffectReceipt
-                |
-                v
-       exact verified Git transaction
+```mermaid
+flowchart TD
+    A["Agent, MCP client or Python SDK"] -->|proposes| P["Strict Ref · Graph · Loop"]
+
+    subgraph admit["Admission: deterministic code"]
+        P --> C{"Resolve references, bindings,<br/>versions, loops and grants"}
+        C -->|invalid| R["Typed rejection<br/>nothing runs"]
+        C -->|valid| M["Sealed ExecutionManifest<br/>one pinned world_hash"]
+    end
+
+    subgraph run["Execution: journaled"]
+        M --> W["Walker runs only the manifest<br/>through capability-scoped executors"]
+        W <-->|"park · durable reply"| H["Humans advise and approve<br/>through typed mailboxes"]
+        W -.->|"after a crash: resume from checkpoints,<br/>reconcile unknown effects first"| W
+    end
+
+    subgraph prove["Proof: minted by the journal, not the agent"]
+        W --> K["CheckResult<br/>gates run on the prepared merge commit"]
+        K --> T["Attestation<br/>for this exact subject"]
+    end
+
+    T --> G["merge_verified<br/>one exact, idempotent Git transaction"]
+    G --> E["EffectReceipt<br/>what actually happened"]
+    K -.->|"failed check"| X["Nothing moves"]
+    G -.->|"base moved or<br/>evidence missing"| X
 ```
 
 Agents may author the work and its structure. They do not get to decide that
