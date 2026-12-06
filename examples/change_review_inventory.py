@@ -78,11 +78,13 @@ def inventory(
         raise ValueError("inventory_listing_invalid: changed paths were not NUL-terminated")
     paths = sorted({path.decode("utf-8") for path in listing.split(b"\0")[:-1]})
     if len(paths) > max_paths:
-        raise ValueError(f"inventory_path_count_exceeded: more than {max_paths} changed Python paths")
+        raise ValueError(
+            f"inventory_path_count_exceeded: more than {max_paths} changed Python paths"
+        )
     for path in paths:
         if (not path.endswith(".py") or len(path) > MAX_PATH_LENGTH
                 or any(part in {"", ".", ".."} for part in path.split("/"))):
-            raise ValueError("inventory_path_invalid: expected a bounded repository-relative Python path")
+            raise ValueError("inventory_path_invalid: expected a bounded relative Python path")
     files = []
     for path in paths:
         before = _side(repository, before_commit, path)
