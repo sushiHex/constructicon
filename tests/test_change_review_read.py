@@ -443,7 +443,7 @@ class Platform:
         classes = [name for name, hit in {
             "scp": argv[0] == boundary.transport.SCP,
             "ssh-boot": text.startswith("/usr/bin/cat "),
-            "ssh-preflight": "ok=u!=0 and h==h.resolve(strict=True)" in text,
+            "ssh-preflight": "staging-preflight-refused" in text,
             "ssh-mkdir": "umask 077;test ! -e" in text,
             "ssh-cleanup-hash": 'cd "$HOME/m9-qual-' in text and "/bin/bash phase.sh" not in text,
             "ssh-qualification-phase":

@@ -546,7 +546,7 @@ class QualificationBoundary:
         self._slots = slots
         return slots["authorization"]
 
-    def _call(self, name, argv, cutoff, limit=4096):
+    def _call(self, name, argv, cutoff, limit=4096, *, preflight=None):
         if name in self._phases:
             self._completed_phase_exit = None
         seconds = cutoff - time.monotonic()
@@ -572,6 +572,10 @@ class QualificationBoundary:
                 else None
             )
         self._need(time.monotonic() < cutoff, "DEADLINE")
+        if preflight is not None and not (status == _COMPLETE and not out and not err):
+            # ``preflight`` is the staging destination the report line must name.
+            raise transport.StagingPreflightRefused(
+                transport.preflight_reason(status, out, err, preflight))
         self._need(
             status == _COMPLETE and type(status["returncode"]) is int and not err,
             "COMMAND_UNPROVED",
@@ -628,7 +632,9 @@ class QualificationBoundary:
         for index, argv in enumerate(ops[:3]):
             if index != 2:  # SCP transfers inert bytes; both SSH commands check boot.
                 argv = [*argv[:-1], guard + argv[-1]]
-            self._need(self._call(f"{phase}-stage-{index}", argv, cutoff) == b"", "STAGE_OUTPUT")
+            out = self._call(f"{phase}-stage-{index}", argv, cutoff,
+                             preflight=remote if index == 0 else None)
+            self._need(out == b"", "STAGE_OUTPUT")
         self._need(ops[3][-1].endswith(_EXEC), "STAGE_SHAPE")
         if phase in ("d2-preserve", "d2-verify"):
             d2 = self._selected["d2"]

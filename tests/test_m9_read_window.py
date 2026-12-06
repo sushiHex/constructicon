@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from scripts.ops import m9_read_window
 from scripts.ops.claude_read_commands import sha
-from scripts.ops.claude_read_session import json_bytes
+from scripts.ops.claude_read_session import StagingPreflightRefused, json_bytes
 from scripts.ops.m9_owner_approval import StandingApproval, issue
 from scripts.ops.m9_read_window import (
     CloseProof,
@@ -76,6 +76,8 @@ class Fake:
         self.event("qualify", cutoff)
         if self.fault == "qualification lost":
             raise TimeoutError
+        if self.fault == "qualification preflight refused":
+            raise StagingPreflightRefused("destination-exists")
         return Qualification(
             WINDOW,
             json_bytes(self.packet),
@@ -111,6 +113,8 @@ class Fake:
             raise Crash
         if self.fault == "place lost":
             raise TimeoutError
+        if self.fault == "placement preflight refused":
+            raise StagingPreflightRefused("home-not-canonical")
 
     expected_slot = 1
 
@@ -159,7 +163,8 @@ class Fake:
 
     def withdraw(self, qualification, cutoff):
         self.event("withdraw", cutoff)
-        assert (qualification is None) == (self.fault == "qualification lost")
+        assert (qualification is None) == (
+            self.fault in ("qualification lost", "qualification preflight refused"))
         if self.fault == "withdraw lost":
             raise TimeoutError
         return RECEIPT
@@ -346,6 +351,7 @@ def test_a_record_removed_during_qualification_refuses_at_check_point_b(tmp_path
         ("preclaim drift", "live-drift"),
         ("park before claim", "park-requested"),
         ("qualification lost", "qualification-unproved"),
+        ("qualification preflight refused", "staging-preflight-refused-destination-exists"),
     ],
 )
 def test_unselected_window_withdraws_without_a_claim(tmp_path, fault, reason):
@@ -369,6 +375,7 @@ def test_unselected_window_withdraws_without_a_claim(tmp_path, fault, reason):
         ("live drift", "live-drift"),
         ("readback drift", "readback-mismatch"),
         ("place lost", "placement-unproved"),
+        ("placement preflight refused", "staging-preflight-refused-home-not-canonical"),
         ("park after claim", "park-requested"),
     ],
 )

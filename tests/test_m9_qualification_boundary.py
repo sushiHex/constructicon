@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from scripts.ops import m9_qualification_boundary as boundary
 from scripts.ops.claude_read_commands import sha
-from scripts.ops.claude_read_session import json_bytes
+from scripts.ops.claude_read_session import StagingPreflightRefused, json_bytes
 from scripts.ops.m9_native_read import run_native_read
 from scripts.ops.m9_read_window import WindowLimits
 
@@ -99,7 +99,9 @@ def selected(root):
 
 
 class NativeTwin:
-    def __init__(self, monkeypatch, work, *, lose=None, shell=None, occupied_preflight=None):
+    def __init__(self, monkeypatch, work, *, lose=None, shell=None, occupied_preflight=None,
+                 preflight_reason=None):
+        self.preflight_reason = preflight_reason
         self.lose = lose
         self.work = work
         self.shell = shell
@@ -143,14 +145,18 @@ class NativeTwin:
         assert 0 < kwargs["timeout"] <= 10
         command = argv[-1]
         raw = b""
-        if "ok=ok and not os.path.lexists" in command:
-            names = re.findall(r"m9-qual-[0-9a-f]{24}", command)
+        if "staging-preflight-refused" in command:
+            # The report line and the existence check both name the one destination.
+            names = set(re.findall(r"m9-qual-[0-9a-f]{24}", command))
             assert len(names) == 1
-            remote = names[0]
+            remote, = names
             self.preflights.append(remote)
             if len(self.preflights) == self.occupied_preflight:
                 self.claimed.add(remote)  # occupied before the preflight
             if remote in self.claimed:
+                if self.preflight_reason is not None:
+                    kwargs["stdout"].write(
+                        f"staging-preflight-refused {remote} {self.preflight_reason}\n".encode())
                 return subprocess.CompletedProcess(argv, 1)
         elif '/usr/bin/mkdir -m 0700 "$HOME/' in command:
             names = set(re.findall(r"m9-qual-[0-9a-f]{24}", command))
@@ -296,12 +302,25 @@ def test_occupied_later_phase_refuses_before_copy_or_execution(tmp_path, monkeyp
     # Cleanup is staged first, then d2-preserve; d2-verify is the third claim.
     twin = NativeTwin(monkeypatch, tmp_path, occupied_preflight=3)
     host = make(tmp_path, twin)
-    with pytest.raises(ValueError, match="COMMAND_UNPROVED"):
+    # The twin's bare exit 1 carries no report line, so the reason stays unknown.
+    with pytest.raises(StagingPreflightRefused, match=r"^staging-preflight-refused unknown$"):
         host.qualify(time.monotonic() + 10)
     occupied = twin.preflights[-1]
     assert occupied in twin.claimed and occupied not in twin.staged
     assert twin.events == ["d2-preserve"]
     assert set(twin.staged.values()) == {boundary.CLEANUP, "d2-preserve"}
+
+
+def test_occupied_phase_names_the_reported_preflight_reason(tmp_path, monkeypatch):
+    twin = NativeTwin(monkeypatch, tmp_path, occupied_preflight=3,
+                      preflight_reason="destination-exists")
+    host = make(tmp_path, twin)
+    with pytest.raises(StagingPreflightRefused,
+                       match=r"^staging-preflight-refused destination-exists$"):
+        host.qualify(time.monotonic() + 10)
+    occupied = twin.preflights[-1]
+    assert occupied in twin.claimed and occupied not in twin.staged
+    assert twin.events == ["d2-preserve"]
 
 
 def test_lost_mutation_response_retains_custody(tmp_path, monkeypatch):

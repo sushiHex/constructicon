@@ -171,8 +171,9 @@ class StagedRead:
         package.mkdir(mode=0o700)
         for name, raw in {**contents, "MANIFEST.sha256": manifest}.items():
             session.retain(package / name, raw)
+        self._remote = "m9-read-" + sha(manifest)[:24]
         self.operations = session.staging_commands(
-            package, sha(manifest), "m9-read-" + sha(manifest)[:24], target, alias
+            package, sha(manifest), self._remote, target, alias
         )
         if not self.operations[3][-1].endswith(_EXEC):
             raise ValueError(code + "TRANSPORT_SHAPE_CHANGED")
@@ -193,6 +194,9 @@ class StagedRead:
         for i, argv in enumerate(self.operations[:3]):
             status, out, err = self._capture(f"read-stage-{i}", captures, argv, cutoff, run)
             if status != {"completed": True, "returncode": 0, "timed_out": False} or out or err:
+                if i == 0:
+                    raise session.StagingPreflightRefused(
+                        session.preflight_reason(status, out, err, self._remote))
                 raise ValueError(self._code + "STAGE_UNPROVED")
         self._staged = True
 

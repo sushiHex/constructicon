@@ -16,6 +16,29 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Staging preflight refusals name their reason (#189)
+
+The shared guest staging preflight still evaluates its checks in the original
+order and stays silent on success. When it refuses, it prints one line that
+names its destination and the first failed check: operator-is-root,
+home-not-canonical, home-not-owned, home-or-ancestor-unsafe or
+destination-exists. The operator code accepts that line only with exit 1,
+empty stderr and the expected destination. Anything else, including a
+timeout, an ssh failure, a failed boot guard, an exception or other output,
+reads as `unknown`. Claude READ, its window and the metadata session print
+`staging-preflight-refused <reason>`. M9 qualification and M9 READ record the
+same reason in the window result. No caller requests mkdir or copy after a
+refusal.
+
+Linux CI runs the emitted string unchanged under `/bin/sh` for a clean home
+and five refusals. Three refusals each fail one named check. One fails two
+checks and reports the earlier one. One raises an exception and reads as
+`unknown`. The same cases also run through the isolated Claude READ entry.
+Root and wrong-owner homes cannot be observed by a non-root runner; they are
+covered by the parser and mutants only. Oversized stderr and an M9 deadline
+still refuse generically before classification. The 2026-10-26 host refusal
+was not reproduced, so its cause remains unknown.
+
 ## Claude launch verification readback diagnostics (#189)
 
 The generated launch verification rehearsal exercises a local child that

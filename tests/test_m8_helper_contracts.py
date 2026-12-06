@@ -160,7 +160,7 @@ class ContractTwin(NativeTwin):
             "copy": argv[0] == boundary.transport.SCP,
             "boot": command.startswith("/usr/bin/cat "),
             "execute": "/bin/bash phase.sh" in command,
-            "preflight": "ok=u!=0 and h==h.resolve(strict=True)" in command,
+            "preflight": "staging-preflight-refused" in command,
             "mkdir": "umask 077;test ! -e" in command,
             "cleanup-hash": 'cd "$HOME/' in command and "/bin/bash phase.sh" not in command,
             "d2-readback": "/d2-records/lr2.out" in command,

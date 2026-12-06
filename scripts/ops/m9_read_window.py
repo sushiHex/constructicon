@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
 
-from scripts.ops.claude_read_session import json_bytes, retain
+from scripts.ops.claude_read_session import StagingPreflightRefused, json_bytes, retain
 from scripts.ops.m9_read_command import CONSUMERS, M9
 
 if TYPE_CHECKING:
@@ -403,6 +403,10 @@ def run_window(
         reason = "read-settled"
     except _Stop as exc:
         reason = str(exc) if dispatched == "not-issued" else "remote-unproved"
+    except StagingPreflightRefused as exc:
+        # A closed preflight reason, never a guest diagnostic; staging precedes dispatch.
+        if dispatched == "not-issued":
+            reason = exc.reason.replace(" ", "-")
     except Exception:
         # The stage tells what is missing without retaining transport diagnostics or credentials.
         pass
