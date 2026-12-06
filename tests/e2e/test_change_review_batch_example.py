@@ -102,6 +102,77 @@ def source_commits(
     return repository, commits[0], commits[1]
 
 
+def inventory_entry(
+    repository: Path, before: str, after: str, *options: str,
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "examples.change_review_batch", *options, "inventory",
+         "--repository", str(repository), "--before-commit", before, "--after-commit", after],
+        cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False,
+    )
+
+
+def test_inventory_uses_literal_committed_paths_and_distinguishes_directory(tmp_path, monkeypatch):
+    repository, before, after = source_commits(
+        tmp_path,
+        {"module.py/data.txt": b"x", "nested/[first].py": b"def previous(): pass\n"},
+        {"module.py": b"# Present but no public definitions\n",
+         "nested/[first].py": b"async def current(): return '\\q'\n", "empty.py": b"",
+         "sibling/new.py": b""},
+    )
+    (repository / "nested/[first].py").write_bytes(b"def dirty(): pass\n")
+    state = tmp_path / "unused-state"
+    result = inventory_entry(repository, before, after, "--state", str(state))
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["tests_executed"] is False
+    assert report["rename_detection"] is False
+    assert report["review_submitted"] is False
+    assert [item["path"] for item in report["files"]] == [
+        "empty.py", "module.py", "nested/[first].py", "sibling/new.py",
+    ]
+    empty, directory, modified, _ = report["files"]
+    assert empty["change"] == "added"
+    assert empty["before"]["status"] == "absent" and empty["before"]["symbols"] is None
+    assert empty["after"]["status"] == "empty" and empty["after"]["symbols"] == []
+    assert directory["change"] == "two_sided"
+    assert directory["before"]["status"] == "skipped"
+    assert directory["before"]["mode"] == "040000"
+    assert directory["before"]["reason"] == "unsupported_mode"
+    assert directory["after"]["status"] == "inspected" and directory["after"]["symbols"] == []
+    assert modified["before"]["symbols"] == ["previous"]
+    assert modified["after"]["symbols"] == ["current"]
+    assert not state.exists()
+    for warning_filter in ("always", "error"):
+        monkeypatch.setenv("PYTHONWARNINGS", warning_filter)
+        subdirectory = inventory_entry(repository / "nested", before, after)
+        assert subdirectory.returncode == 0 and subdirectory.stderr == b""
+        assert json.loads(subdirectory.stdout) == report
+    text = inventory_entry(repository, before, after, "--format", "text")
+    assert text.returncode == 0, text.stderr
+    assert b"rename_detection: false\nreview_submitted: false\n" in text.stdout
+    assert b'two_sided: "nested/[first].py"' in text.stdout
+    assert b'"symbols": ["current"]' in text.stdout
+
+
+def test_inventory_refuses_a_bound_overflow_and_non_commit_oid(tmp_path):
+    repository, before, after = source_commits(
+        tmp_path, {}, {f"file{index}.py": b"" for index in range(batch.MAX_FILES + 1)},
+    )
+    result = inventory_entry(repository, before, after)
+    assert result.returncode == 1 and result.stdout == b""
+    assert b"inventory_path_count_exceeded" in result.stderr
+    tree = git(repository, "rev-parse", "HEAD^{tree}").decode("ascii").strip()
+    wrong_type = inventory_entry(repository, before, tree)
+    assert wrong_type.returncode == 1 and wrong_type.stdout == b""
+    assert b"review_commit_invalid" in wrong_type.stderr
+    same_commit = inventory_entry(repository, after, after)
+    assert same_commit.returncode == 0, same_commit.stderr
+    assert json.loads(same_commit.stdout)["files"] == []
+    with pytest.raises(ValueError, match="review_git_output_exceeded"):
+        git(repository, "ls-tree", "-z", after, max_stdout=1)
+
+
 def submit_arguments(
     repository: Path, before: str, after: str, paths: tuple[str, ...], *, key: str = "batch-1",
 ) -> tuple[str, ...]:

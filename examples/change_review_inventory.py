@@ -1,0 +1,139 @@
+"""Local inventory of changed Python paths at two pinned Git commits."""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import warnings
+from pathlib import Path
+from typing import Any
+
+from examples.change_review import SOURCE_BYTES, SYMBOL_LIMIT, _public_definitions, git
+
+MAX_LISTING_BYTES = 64 * 1024
+MAX_PATH_LENGTH = 200
+SCOPE = "top-level public function and class names; AST inspection only"
+
+# Git producer references below use v2.53.0 (67ad42147a7acc2af6074753ebd03d904476118f).
+
+
+def _side(repository: Path, commit: str, path: str) -> dict[str, Any]:
+    # builtin/ls-tree.c:205-234 emits mode, type, OID and padded size, then a tab.
+    # The -z branch at :162-181 writes the raw path followed by NUL.
+    entry = git(repository, "ls-tree", "--full-tree", "--long", "-z", commit, "--", path,
+                max_stdout=1024)
+    result: dict[str, Any] = {
+        "status": "absent", "mode": None, "size_bytes": None, "reason": None,
+        "symbol_count": None, "symbols": None, "symbols_partial": None,
+    }
+    if not entry:
+        return result
+    metadata, delimiter, name = entry.partition(b"\t")
+    if not delimiter or name != path.encode("utf-8") + b"\0":
+        raise ValueError("inventory_tree_invalid: unexpected exact tree entry")
+    mode, kind, oid, size_raw = metadata.decode("ascii").split()
+    result["mode"] = mode
+    result["size_bytes"] = int(size_raw) if size_raw.isascii() and size_raw.isdigit() else None
+    if mode not in {"100644", "100755"}:
+        return {**result, "status": "skipped", "reason": "unsupported_mode"}
+    size = result["size_bytes"]
+    if (kind != "blob" or size is None
+            or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid) is None):
+        raise ValueError("inventory_tree_invalid: expected ordinary blob metadata")
+    if size > SOURCE_BYTES:
+        return {**result, "status": "skipped", "reason": "source_bytes_exceeded"}
+    # builtin/cat-file.c:217-241 calls stream_blob (:96-101) for a blob OID,
+    # streaming the object to stdout without a header or terminator.
+    raw = git(repository, "cat-file", "blob", oid, max_stdout=SOURCE_BYTES)
+    if len(raw) != size:
+        raise ValueError("inventory_blob_invalid: blob byte count contradicts the tree")
+    try:
+        source = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return {**result, "status": "unparsed", "reason": "invalid_utf8"}
+    try:
+        # Parser warnings can print source excerpts or turn into errors under -Werror.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            warnings.simplefilter("ignore", SyntaxWarning)
+            names = sorted(_public_definitions(ast.parse(source)))
+    except SyntaxError:
+        return {**result, "status": "unparsed", "reason": "syntax_error"}
+    except (ValueError, RecursionError):
+        return {**result, "status": "unparsed", "reason": "parser_error"}
+    return {
+        **result,
+        "status": "inspected" if raw else "empty",
+        "symbol_count": len(names),
+        "symbols": [name[:80] for name in names[:SYMBOL_LIMIT]],
+        "symbols_partial": len(names) > SYMBOL_LIMIT or any(len(name) > 80 for name in names),
+    }
+
+
+def inventory(
+    repository: Path, before_commit: str, after_commit: str, *, max_paths: int,
+) -> dict[str, Any]:
+    for commit in (before_commit, after_commit):
+        if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) is None:
+            raise ValueError("review_commit_invalid: supply a full lowercase commit SHA")
+        # builtin/cat-file.c:133-139 prints the object type followed by LF.
+        if git(repository, "cat-file", "-t", commit, max_stdout=128) != b"commit\n":
+            raise ValueError("review_commit_invalid: object is not a commit")
+    # builtin/diff-tree.c:200-202 compares the two trees. diff.c:5809-5811
+    # sets the -z terminator and :6427-6434 passes each --name-only path to
+    # quote.c:345-353, whose NUL branch emits the raw path followed by NUL.
+    listing = git(
+        repository, "diff-tree", "--no-commit-id", "-r", "--name-only", "-z", "--no-renames",
+        "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--no-relative",
+        before_commit, after_commit, "--", ":(top,glob)**/*.py",
+        literal_paths=False, max_stdout=MAX_LISTING_BYTES,
+    )
+    if listing and not listing.endswith(b"\0"):
+        raise ValueError("inventory_listing_invalid: changed paths were not NUL-terminated")
+    paths = sorted({path.decode("utf-8") for path in listing.split(b"\0")[:-1]})
+    if len(paths) > max_paths:
+        raise ValueError(
+            f"inventory_path_count_exceeded: more than {max_paths} changed Python paths"
+        )
+    for path in paths:
+        if (not path.endswith(".py") or len(path) > MAX_PATH_LENGTH
+                or any(part in {"", ".", ".."} for part in path.split("/"))):
+            raise ValueError("inventory_path_invalid: expected a bounded relative Python path")
+    files = []
+    for path in paths:
+        before = _side(repository, before_commit, path)
+        after = _side(repository, after_commit, path)
+        if before["status"] == after["status"] == "absent":
+            raise ValueError("inventory_tree_invalid: changed path absent at both commits")
+        change = "two_sided"
+        if before["status"] == "absent":
+            change = "added"
+        elif after["status"] == "absent":
+            change = "deleted"
+        files.append({"path": path, "change": change, "before": before, "after": after})
+    return {
+        "schema_version": 1,
+        "before_commit": before_commit,
+        "after_commit": after_commit,
+        "scope": SCOPE,
+        "tests_executed": False,
+        "rename_detection": False,
+        "review_submitted": False,
+        "files": files,
+    }
+
+
+def render_inventory_text(report: dict[str, Any]) -> str:
+    def data(value: Any) -> str:
+        return json.dumps(value, ensure_ascii=True, sort_keys=True)
+
+    lines = ["Changed Python path inventory"]
+    lines.extend(f"{field}: {data(report[field])}" for field in (
+        "before_commit", "after_commit", "scope", "tests_executed",
+        "rename_detection", "review_submitted",
+    ))
+    for item in report["files"]:
+        lines.append(f"{item['change']}: {data(item['path'])}")
+        lines.extend(f"  {side}: {data(item[side])}" for side in ("before", "after"))
+    return "\n".join(lines) + "\n"
