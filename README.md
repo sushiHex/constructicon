@@ -17,19 +17,17 @@ same typed control plane.
 
 > Authored intent may be ergonomic. Executed reality must be explicit.
 
-**Developer preview.** M1 through M7.1 are complete, and the M8 (live
-executors) milestone is closed under a bounded acceptance: executor contracts,
-networkless Linux containment, contained WRITE capture and gates, and three
-adapters with recorded evidence. Codex and Claude Code have accepted historical
-subscription READ and WRITE evidence, and a live Codex maintenance attempt
-wrote a real edit that the application accepted; Pi has a qualified bounded
-local READ profile. M9 (self-improvement
-through evaluated candidates) delivered its bounded first phase: an installed
-fixed selector trial, run live once through owner approval, promotion and
-rollback.
-None of this enables a generally available production provider. See
-[current status](#what-is-implemented) and
-[open work](https://github.com/sushiHex/constructicon/issues).
+**Developer preview.** You can run a sealed workflow locally, pause it for
+human advice, and resume from its journal after a restart. The
+[change-review walkthrough](docs/CHANGE_REVIEW.md) exercises that lifecycle
+on committed Python changes without credentials.
+
+M8 delivered bounded live executor integrations, including subscription READ
+and WRITE runs with Codex and Claude Code and a durable local-model READ with
+Pi. M9 demonstrated approval, promotion, and rollback of a fixed candidate.
+In a subsequent live quality comparison, both arms passed all four cases.
+See [implementation status](#what-is-implemented) for the evidence and
+[open work](https://github.com/sushiHex/constructicon/issues) for the backlog.
 
 ## Why Constructicon exists
 
@@ -167,6 +165,14 @@ operator advice and completes after a process restart, follow the
 login and reports the existing metering fields without inventing usage or cost.
 The same guide includes a [bounded multi-file workflow](docs/CHANGE_REVIEW.md#review-a-bounded-file-batch)
 with one durable batch run, per-file replies and read-only status across restarts.
+Before submitting a batch, use the [local inventory](docs/CHANGE_REVIEW.md#inventory-changed-python-paths)
+to see up to 16 changed Python paths, including additions and deletions. It
+reports what it could inspect and why a file was skipped. Durable submission
+requires a source file at both revisions.
+
+Run results retain observed usage by source. A known token subtotal can coexist
+with unknown charges or incomplete usage. See the
+[metering contract](docs/adr/0024-retain-native-executor-metering.md).
 
 ### Run a small workflow
 
@@ -344,8 +350,8 @@ scope:
 | M6 | Durable authenticated command law, race-safe hosting, revision-pinned reads, MCP v2 adapter, and counterfactual replay |
 | M7 | Durable channels, human advice and approval, restart-safe waiting, and deterministic panels |
 | M7.1 | Explicit panel membership, ordered mapped fan-in, exact endpoint diagnostics, and strengthened counterfactual admission |
-| M8 (bounded closure) | Executor policy and launch identity, networkless Linux containment, contained WRITE capture and gates, Codex, Claude Code and Pi adapters with bounded evidence, and one accepted live maintenance edit |
-| M9 (bounded first phase) | A fixed self-improvement trial, run live once: catalog selection, scripted exam, owner approval, journal proof, promotion and rollback |
+| M8 (bounded closure) | Executor policy and launch identity, networkless Linux containment, contained WRITE capture and gates, Codex, Claude Code and Pi adapters with bounded evidence, one accepted live maintenance edit, and a hosted durable Pi READ |
+| M9 (bounded first phase) | A fixed self-improvement trial, run live once: catalog selection, scripted exam, owner approval, journal proof, promotion and rollback. A later four-pair live comparison measured answer quality |
 
 ### M8: live executors
 
@@ -433,11 +439,15 @@ pre-dispatch startup predicate, admitted READ composition and contained WRITE
 callback, capture and gate path were qualified, followed by one authorized live
 subscription READ and one live WRITE at recorded revisions.
 
-Pi has a qualified bounded local READ profile: pinned Pi with a small local
-model on a disposable hosted Linux runner, one correlated READ with an
-unchanged workspace and joined teardown. That smoke does not establish live Pi
-through ControlPlane. The same workspace component runs unchanged through
-ControlPlane and RunHost under scripted Claude Code and Pi bindings; Codex's no-workspace
+Pi completed a durable READ with a pinned local model on a disposable hosted
+Linux runner. The run reached `RunSucceeded`. One correlated read returned
+the fixture contents, the answer and checkpoint matched, and cleanup released
+both leases with the workspace unchanged. This establishes one run under the
+selected profile. [Hosted run](https://github.com/sushiHex/constructicon/actions/runs/47307176019)
+and [acceptance record](https://github.com/sushiHex/constructicon/issues/497).
+
+The same workspace component runs through ControlPlane and RunHost under
+scripted Claude Code and Pi bindings. Codex's no-workspace
 profile is refused before dispatch. The composed contained WRITE proof installs
 the attested merge commit, reconciles an interrupted install without a second
 write, and keeps malformed READ output from checkpointing. See the
@@ -474,9 +484,13 @@ Codex READ selected `cite-evidence`, the owner approved the exact candidate,
 proof was issued, and promotion and rollback each ran with a replay before an
 independent read confirmed the stable pointer back at the baseline
 ([live record](docs/plans/handoffs/M9-live-selector-record.md)).
-This proves the lifecycle, not improved answers: the exam measures scripted
-behavior, not prompt quality on real model answers, and free-form prompt bytes
-remain deferred.
+The scripted exam established that the candidate could move through the
+lifecycle. A subsequent supervised comparison measured model answers across
+four paired cases. Eight completed READ turns produced four passes in each
+arm, with zero gains or regressions on those cases. Reported usage was 93,940
+input tokens and 222 output tokens. Backend request count and monetary cost
+were unknown. Free-form prompt changes remain deferred.
+[Live comparison results](https://github.com/sushiHex/constructicon/issues/515)
 
 ## When Constructicon fits
 
