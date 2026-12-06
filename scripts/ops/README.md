@@ -43,8 +43,12 @@ raise SystemExit(main())
    It prevents placement under another window name on this host. The service
    runs serially and stops at the first operational failure.
 4. The root entry removes the eight exact permits after affirmative service join
-   and leaves `closure-required`. It reports `withdrawal-and-park-required`
-   with exit status 2. Complete generation withdrawal and park under the
+   and leaves `closure-required`. An affirmative join is the service entry's
+   exit status 0 or 2 with its exact join line on stdout. The service's stderr
+   is not read and does not affect custody. After the join and the permit
+   removal, `place-run` reports `withdrawal-and-park-required` with exit
+   status 2. A lost join instead prints the refusal record on stderr and exits
+   with status 1. Complete generation withdrawal and park under the
    already prepared operator procedure. Verify park and idle observations
    before releasing custody. A lost join, failed removal or unresolved withdrawal
    requires custody retention and the existing recovery procedure. Never reissue

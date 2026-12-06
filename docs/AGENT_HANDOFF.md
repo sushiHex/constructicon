@@ -16,6 +16,39 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## M9 placement joins on exit and stdout, not stderr (#189)
+
+The root `place-run` step removes the eight permits once the service
+`run-placed` entry exits 0 or 2 with its exact join line. It discards the
+child's stderr, and that is deliberate. The join only has to prove that the
+service exited after joining its dispatch. Permit removal is the step that
+closes authority, so refusing it because of a diagnostic would leave a
+completed window's permits in place. A diagnostic can come from outside the
+service. The review cited sudo 1.9.15p5 source in which `sudo` warns on
+stderr and still returns the command's status. That was not reproduced here.
+Inside the service, `RunHost` reports some failures through the asyncio
+exception handler, whose default writes to stderr (`api/run_host.py`,
+`_report_failure`).
+
+An attempt at this boundary made a non-empty stderr a lost join. Independent
+review rejected it for that reason, and it was reverted before merge.
+
+The new test runs the real `run-placed` `main` as a separate process under the
+real `place-run` consumer. Substituted: the platform, the installed path, the
+service account, the launch-intent read and the supervised dispatch. Not
+exercised: sudo, `env -i` and the installed `-S` interpreter. Cases:
+- Clean and stopped runs join with exit 0 and 2. The wire format is spelled
+  out in the test rather than taken from `_joined`.
+- A zero-exit run that emits a warning also joins and closes.
+- A refused run exits 1 with the refusal record and keeps its permits.
+
+Two gaps remain, recorded rather than fixed:
+- Service diagnostics are not retained anywhere.
+- A lost join reports only `M9_COMPARISON_WINDOW_UNPROVED`.
+
+If either matters, the fix is to retain a bounded diagnostic record in custody
+or to give the refusal a closed reason. It is not to veto closure.
+
 ## Staging preflight refusals name their reason (#189)
 
 The shared guest staging preflight still evaluates its checks in the original
