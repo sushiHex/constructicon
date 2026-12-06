@@ -2613,5 +2613,49 @@ MUTANTS += (
      "[worker-nonzero]"),
 )
 
+STAGING = "scripts.ops.claude_read_session:"
+STAGING_TEST = "tests/test_claude_read_session.py::"
+MUTANTS += (
+    ("staging preflight reason requires empty stderr", STAGING + "preflight_reason",
+     'and err == b""', "",
+     STAGING_TEST + "test_preflight_reason_names_only_an_exact_report[operator-is-root]"),
+    ("staging preflight reason requires exit 1", STAGING + "preflight_reason",
+     'and status["returncode"] == 1', "",
+     STAGING_TEST + "test_preflight_reason_names_only_an_exact_report[destination-exists]"),
+    ("staging preflight reason requires an integer status", STAGING + "preflight_reason",
+     'and type(status["returncode"]) is int', "",
+     STAGING_TEST + "test_preflight_reason_names_only_an_exact_report[home-not-owned]"),
+    ("staging preflight reason binds the report to its destination",
+     STAGING + "preflight_reason",
+     'f"{PREFLIGHT_REFUSED} {name} {reason}\\n"', 'f"{PREFLIGHT_REFUSED} {reason}\\n"',
+     STAGING_TEST + "test_preflight_reason_names_only_an_exact_report[home-not-canonical]"),
+    ("staging conveys the preflight's reported reason", STAGING + "stage",
+     "StagingPreflightRefused(preflight_reason(status, out, err, name))",
+     'StagingPreflightRefused("unknown")',
+     STAGING_TEST + "test_stage_stops_at_a_refused_preflight_with_its_reason[destination-exists]"),
+    ("emitted preflight names a noncanonical home", STAGING + "staging_commands",
+     'or no("home-not-canonical")', 'or no("home-not-owned")',
+     STAGING_TEST + "test_emitted_preflight_reports_its_first_failed_check[home-not-canonical]"),
+    ("emitted preflight stays silent for a clean home", STAGING + "staging_commands",
+     "and no(\"destination-exists\")'", "or no(\"destination-exists\")'",
+     STAGING_TEST + "test_emitted_preflight_reports_its_first_failed_check[clean]"),
+    ("M9 qualification staging names its preflight reason",
+     "scripts.ops.m9_qualification_boundary:QualificationBoundary._stage",
+     "preflight=remote if index == 0 else None", "preflight=None",
+     "tests/test_m9_qualification_boundary.py::"
+     "test_occupied_phase_names_the_reported_preflight_reason"),
+    ("M9 window reports a refused staging preflight",
+     "scripts.ops.m9_read_window:run_window",
+     'reason = exc.reason.replace(" ", "-")', "pass",
+     "tests/test_m9_read_window.py::test_refusal_after_claim_closes_without_dispatch"
+     "[placement preflight refused-staging-preflight-refused-home-not-canonical]"),
+    ("M9 READ staging names its preflight reason",
+     "scripts.ops.m9_read_transport:StagedRead.stage",
+     "if i == 0:", "if False:",
+     "tests/test_m9_read_transport.py::"
+     "test_refused_preflight_names_its_reason_and_stops_staging"
+     "[destination-exists-destination-exists]"),
+)
+
 if __name__ == "__main__":
     raise SystemExit(run(MUTANTS))

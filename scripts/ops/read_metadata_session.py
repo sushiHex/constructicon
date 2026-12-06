@@ -293,9 +293,7 @@ def transport(package, manifest, expected_revision, history, captures):
     name = fresh["namespace"] + "-metadata-" + manifest[:16]
     argv = session.staging_commands(package, manifest, name, fresh["target"], fresh["alias"])
     session.retain(captures / "metadata-context.json", context_bytes(manifest, request, pins))
-    for suffix, command in zip(("preflight", "mkdir", "copy"), argv[:3], strict=True):
-        status, out, err = session.capture("metadata-" + suffix, captures, command, 120)
-        require(commands.completed_zero(status) and out == err == b"")
+    session.stage("metadata", captures, argv, name)
     status, _, _ = session.capture("metadata-native", captures, argv[3], 60, reader.OUTPUT_BYTES)
     return status
 
@@ -497,6 +495,9 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
+    except session.StagingPreflightRefused as error:
+        print("metadata step refused: " + error.reason, file=sys.stderr)
+        raise SystemExit(1) from None
     except Exception:
         print("metadata step refused", file=sys.stderr)
         raise SystemExit(1) from None

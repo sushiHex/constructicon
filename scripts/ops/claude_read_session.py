@@ -110,6 +110,50 @@ def transport_commands(package, manifest, bindings, target, alias, phase):
     return staging_commands(package, manifest, name, target, alias)
 
 
+PREFLIGHT_REFUSED = "staging-preflight-refused"
+# The preflight's conjuncts, in evaluation order; the first that fails is reported.
+PREFLIGHT_REASONS = (
+    "operator-is-root",
+    "home-not-canonical",
+    "home-not-owned",
+    "home-or-ancestor-unsafe",
+    "destination-exists",
+)
+
+
+class StagingPreflightRefused(commands.Refused):
+    """The guest staging preflight refused before any directory or copy."""
+
+    def __init__(self, reason):
+        commands.require(reason in (*PREFLIGHT_REASONS, "unknown"))
+        self.reason = PREFLIGHT_REFUSED + " " + reason
+        super().__init__(self.reason)
+
+
+def preflight_reason(status, out, err, name):
+    """The fixed reason a completed preflight positively reported, else ``unknown``.
+
+    Only exit 1, empty stderr and exactly one report line for this destination
+    count. The destination name binds the line to this preflight's own code,
+    so a shell startup file cannot supply it. A timeout, a transport failure
+    (ssh exits 255), a failed guard placed before the preflight, an exception
+    or any other output is incomplete evidence.
+    """
+    if (
+        type(status) is dict
+        and set(status) == {"completed", "returncode", "timed_out"}
+        and status["completed"] is True
+        and type(status["returncode"]) is int
+        and status["returncode"] == 1
+        and status["timed_out"] is False
+        and err == b""
+    ):
+        for reason in PREFLIGHT_REASONS:
+            if out == f"{PREFLIGHT_REFUSED} {name} {reason}\n".encode("ascii"):
+                return reason
+    return "unknown"
+
+
 def staging_commands(package, manifest, name, target, alias):
     """Existing fixed four-file transport; callers bind the compiled script."""
     _target(target, alias)
@@ -117,12 +161,19 @@ def staging_commands(package, manifest, name, target, alias):
         commands.SHA.fullmatch(manifest) and re.fullmatch(r"[a-z][a-z0-9-]{0,127}", name)
     )
     ssh = [SSH, "-T", *ssh_options(alias), target]
+    # Success stays silent. A refusal prints one fixed line naming this
+    # destination and the first failed conjunct, then exits 1; an exception
+    # still exits 1 with stderr only.
+    report = f"{PREFLIGHT_REFUSED} {name} "
     code = (
         'import os,pathlib,stat,sys;h=pathlib.Path(os.environ["HOME"]);u=os.geteuid();'
-        "ok=u!=0 and h==h.resolve(strict=True) and h.stat().st_uid==u and "
+        f'no=lambda r:(sys.stdout.write("{report}"+r+"\\n"),sys.exit(1));'
+        'u!=0 or no("operator-is-root");'
+        'h==h.resolve(strict=True) or no("home-not-canonical");'
+        'h.stat().st_uid==u or no("home-not-owned");'
         "all(stat.S_ISDIR(s.st_mode) and s.st_uid in (0,u) and not s.st_mode&0o022 "
-        "for p in (h,*h.parents) for s in (p.lstat(),));"
-        f"ok=ok and not os.path.lexists(h/{name!r});sys.exit(0 if ok else 1)"
+        'for p in (h,*h.parents) for s in (p.lstat(),)) or no("home-or-ancestor-unsafe");'
+        f'os.path.lexists(h/{name!r}) and no("destination-exists")'
     )
     preflight = shlex.join(["/usr/bin/python3", "-I", "-S", "-B", "-c", code])
     mkdir = (
@@ -146,6 +197,15 @@ def staging_commands(package, manifest, name, target, alias):
         "&& /bin/bash phase.sh < /dev/null"
     )
     return [*ssh, preflight], [*ssh, mkdir], copy, [*ssh, execute]
+
+
+def stage(prefix, captures, sequence, name, *, run=None):
+    """Preflight, mkdir and copy; stop at the first that does not complete silently."""
+    for suffix, argv in zip(("preflight", "mkdir", "copy"), sequence[:3], strict=True):
+        status, out, err = capture(prefix + "-" + suffix, captures, argv, 120, run=run)
+        if suffix == "preflight" and not (commands.completed_zero(status) and out == err == b""):
+            raise StagingPreflightRefused(preflight_reason(status, out, err, name))
+        commands.require(commands.completed_zero(status) and out == err == b"")
 
 
 def grant_checked(path, expected, manifest, revision, pins, bindings, target, alias):
@@ -209,9 +269,7 @@ def one_phase(
     context = commands.context_bytes(manifest, pins, bindings)
     retain(captures / (phase + "-context.json"), context)
     sequence = transport_commands(package, manifest, bindings, target, alias, phase)
-    for suffix, argv in zip(("preflight", "mkdir", "copy"), sequence[:3], strict=True):
-        status, out, err = capture(phase + "-" + suffix, captures, argv, 120, run=run)
-        commands.require(commands.completed_zero(status) and out == err == b"")
+    stage(phase, captures, sequence, commands.remote_name(bindings, phase, manifest), run=run)
     if phase == "activate":
         # Preserve duty before possible activation, including interruption prefixes.
         retain(evidence / "activation-may-have-completed.json", context)
@@ -439,8 +497,8 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except commands.SourceOriginRefused:
-        print(commands.SourceOriginRefused.reason, file=sys.stderr)
+    except (commands.SourceOriginRefused, StagingPreflightRefused) as error:
+        print(error.reason, file=sys.stderr)
         raise SystemExit(1) from None
     except Exception:
         print("Claude READ operator step refused", file=sys.stderr)

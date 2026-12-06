@@ -171,7 +171,8 @@ if name.endswith("native"):
     actual_capture = session.capture
     calls = []
 
-    def capture(name, captures, argv, timeout, max_stdout=4096):
+    def capture(name, captures, argv, timeout, max_stdout=4096, *, run=None):
+        assert run is None
         calls.append((name, argv))
         child = [
             sys.executable,
@@ -501,7 +502,7 @@ def test_real_isolated_transport_entry_retains_native_status(
 sys.path[:0]=[{str(metadata.ROOT)!r}, {str(metadata.ROOT / "src")!r}]
 from scripts.ops import claude_read_session as session
 original=session.capture
-def process_boundary(name,captures,argv,timeout,max_stdout=4096):
+def process_boundary(name,captures,argv,timeout,max_stdout=4096,*,run=None):
     child=[sys.executable,"-I","-B",{str(tmp_path / "fake_transport.py")!r},name,
            {str(tmp_path / "response.json")!r},{mode!r},
            str(pathlib.Path({str(tmp_path)!r})/(name+".argv.json")),*argv]
@@ -554,13 +555,18 @@ def test_old_read_transport_delegates_with_unchanged_exact_argv(tmp_path):
     assert before == after
     ssh = [session.SSH, "-T", *session.ssh_options(alias), target]
     assert all(argv[: len(ssh)] == ssh for argv in (before[0], before[1], before[3]))
-    # This is the pre-extraction producer body, not a call through the new helper.
+    # The reviewed producer body, written out rather than called through the helper.
+    # It keeps the original conjuncts in their order and reports the first that fails.
     original_preflight = (
         'import os,pathlib,stat,sys;h=pathlib.Path(os.environ["HOME"]);u=os.geteuid();'
-        "ok=u!=0 and h==h.resolve(strict=True) and h.stat().st_uid==u and "
+        f'no=lambda r:(sys.stdout.write("staging-preflight-refused {name} "+r+"\\n"),'
+        "sys.exit(1));"
+        'u!=0 or no("operator-is-root");'
+        'h==h.resolve(strict=True) or no("home-not-canonical");'
+        'h.stat().st_uid==u or no("home-not-owned");'
         "all(stat.S_ISDIR(s.st_mode) and s.st_uid in (0,u) and not s.st_mode&0o022 "
-        "for p in (h,*h.parents) for s in (p.lstat(),));"
-        f"ok=ok and not os.path.lexists(h/{name!r});sys.exit(0 if ok else 1)"
+        'for p in (h,*h.parents) for s in (p.lstat(),)) or no("home-or-ancestor-unsafe");'
+        f'os.path.lexists(h/{name!r}) and no("destination-exists")'
     )
     assert before[0][-1] == shlex.join(
         ["/usr/bin/python3", "-I", "-S", "-B", "-c", original_preflight]

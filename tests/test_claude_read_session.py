@@ -14,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -591,7 +592,7 @@ def test_failed_transport_preflight_never_requests_mkdir_or_copy(tmp_path, code,
         child = f"import sys; sys.stderr.buffer.write({diagnostic!r}); sys.exit({code})"
         return subprocess.run([sys.executable, "-I", "-S", "-B", "-c", child], **kwargs)
 
-    with pytest.raises(commands.Refused):
+    with pytest.raises(session.StagingPreflightRefused) as refused:
         session.one_phase(
             package,
             manifest,
@@ -604,6 +605,8 @@ def test_failed_transport_preflight_never_requests_mkdir_or_copy(tmp_path, code,
             commands.sha(grant.read_bytes()),
             run=preflight_child,
         )
+    # No report line: an exit 1 alone or a zero exit with stderr is not a positive reason.
+    assert refused.value.reason == "staging-preflight-refused unknown"
     assert (captures / "d2-preserve-preflight.stdout").read_bytes() == b""
     assert (captures / "d2-preserve-preflight.stderr").read_bytes() == diagnostic
     assert json.loads((captures / "d2-preserve-preflight.status.json").read_bytes()) == {
@@ -612,6 +615,215 @@ def test_failed_transport_preflight_never_requests_mkdir_or_copy(tmp_path, code,
     assert len(seen) == 1 and "lexists" in seen[0][-1]
     assert commands.remote_name(bindings, "d2-preserve", manifest) in seen[0][-1]
     assert not (evidence / "d2-preserve.status.json").exists()
+
+
+REFUSED = {"completed": True, "returncode": 1, "timed_out": False}
+
+
+@pytest.mark.parametrize("reason", session.PREFLIGHT_REASONS)
+def test_preflight_reason_names_only_an_exact_report(reason):
+    name = "fixture-stage"
+    line = f"staging-preflight-refused {name} {reason}\n".encode()
+    assert session.preflight_reason(REFUSED, line, b"", name) == reason
+    # Any other completion, extra byte, diagnostic or destination is incomplete evidence.
+    for status, out, err in (
+        (REFUSED, line, b"warning\n"),
+        (REFUSED, line + line, b""),
+        (REFUSED, line.rstrip(b"\n"), b""),
+        (REFUSED, b"motd\n" + line, b""),
+        (REFUSED, f"staging-preflight-refused {reason}\n".encode(), b""),
+        (REFUSED, f"staging-preflight-refused other-stage {reason}\n".encode(), b""),
+        (REFUSED, f"staging-preflight-refused {name} other\n".encode(), b""),
+        ({**REFUSED, "returncode": 255}, line, b""),
+        ({**REFUSED, "returncode": 0}, line, b""),
+        ({**REFUSED, "returncode": 1.0}, line, b""),
+        ({**REFUSED, "returncode": True}, line, b""),
+        ({"completed": 1, "returncode": 1, "timed_out": 0}, line, b""),
+        ({**REFUSED, "extra": None}, line, b""),
+        ({"completed": False, "returncode": None, "timed_out": True}, line, b""),
+        (None, line, b""),
+        (REFUSED, b"", b""),
+    ):
+        assert session.preflight_reason(status, out, err, name) == "unknown", (status, out)
+    with pytest.raises(commands.Refused):
+        session.StagingPreflightRefused("other")
+
+
+@pytest.mark.parametrize("reason", [*session.PREFLIGHT_REASONS, None])
+def test_stage_stops_at_a_refused_preflight_with_its_reason(tmp_path, reason):
+    """The shared staging step used by one_phase and the metadata session."""
+    calls = []
+    line = (b"" if reason is None
+            else f"staging-preflight-refused fixture-stage {reason}\n".encode())
+
+    def guest(argv, **kwargs):
+        calls.append(argv)
+        kwargs["stdout"].write(line)
+        return subprocess.CompletedProcess(argv, 1)
+
+    package, captures = tmp_path / "package", tmp_path / "captures"
+    package.mkdir()
+    captures.mkdir()
+    for leaf in ("MANIFEST.sha256", "phase.sh", "bindings.json", "SOURCE-PINS.json"):
+        (package / leaf).write_bytes(b"fixture")
+    sequence = session.staging_commands(package, "a" * 64, "fixture-stage", "fixture@192.0.2.1",
+                                        "fixture")
+    with pytest.raises(session.StagingPreflightRefused) as refused:
+        session.stage("fixture", captures, sequence, "fixture-stage", run=guest)
+    assert refused.value.reason == "staging-preflight-refused " + (reason or "unknown")
+    assert str(refused.value) == refused.value.reason
+    assert calls == [sequence[0]]
+    assert sorted(path.name for path in captures.iterdir()) == [
+        "fixture-preflight.status.json", "fixture-preflight.stderr", "fixture-preflight.stdout",
+    ]
+
+
+PREFLIGHT_CASES = ["clean", "destination-exists", "home-not-canonical", "home-or-ancestor-unsafe",
+                   "first-of-two", "unknown"]
+
+
+def _expected_reason(case):
+    # An unsafe home that also holds the destination reports the earlier check.
+    return "home-or-ancestor-unsafe" if case == "first-of-two" else case
+
+
+def _preflight_home(parent, case, name):
+    """A disposable home for one case, beside the runner's own ancestry."""
+    home = parent / "home"
+    home.mkdir(mode=0o700)
+    given = home
+    if case in ("destination-exists", "first-of-two"):
+        (home / name).symlink_to(parent / "absent")
+    if case == "home-not-canonical":
+        given = parent / "alias"
+        given.symlink_to(home)
+    elif case in ("home-or-ancestor-unsafe", "first-of-two"):
+        home.chmod(0o770)
+    elif case == "unknown":
+        given = parent / "absent"  # resolve(strict=True) raises: stderr only
+    return home, given
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="executes the guest preflight under Linux")
+@pytest.mark.parametrize("case", PREFLIGHT_CASES)
+def test_emitted_preflight_reports_its_first_failed_check(tmp_path, case):
+    """The exact emitted remote command, under a POSIX shell, as sshd runs it."""
+    assert os.geteuid() != 0, "a root runner cannot observe the operator's own home checks"
+    name = "fixture-stage"
+    for leaf in ("MANIFEST.sha256", "phase.sh", "bindings.json", "SOURCE-PINS.json"):
+        (tmp_path / leaf).write_bytes(b"fixture")
+    preflight = session.staging_commands(tmp_path, "a" * 64, name, "fixture@192.0.2.1",
+                                         "fixture")[0][-1]
+    # pytest's base temporary directory is under the world-writable /tmp; a
+    # clean home needs an ancestry the preflight accepts, so use the runner's.
+    parent = Path(tempfile.mkdtemp(dir=Path.home()))
+    try:
+        _, given = _preflight_home(parent, case, name)
+        child = subprocess.run(["/bin/sh", "-c", preflight], env={"HOME": str(given),
+                               "PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL,
+                               capture_output=True, check=False)
+    finally:
+        shutil.rmtree(parent)
+    status = {"completed": True, "returncode": child.returncode, "timed_out": False}
+    if case == "clean":
+        assert (child.returncode, child.stdout, child.stderr) == (0, b"", b"")
+    elif case == "unknown":
+        assert child.returncode == 1 and child.stdout == b"" and child.stderr
+        assert session.preflight_reason(status, child.stdout, child.stderr, name) == "unknown"
+    else:
+        reason = _expected_reason(case)
+        assert (child.returncode, child.stdout, child.stderr) == (
+            1, f"staging-preflight-refused {name} {reason}\n".encode(), b"")
+        assert session.preflight_reason(status, child.stdout, child.stderr, name) == reason
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="executes the guest preflight under Linux")
+@pytest.mark.parametrize("case", PREFLIGHT_CASES)
+def test_actual_preflight_reason_reaches_the_operator(tmp_path, case):
+    """Run the emitted preflight string, unmodified, through the isolated real entry."""
+    assert os.geteuid() != 0, "a root runner cannot observe the operator's own home checks"
+    record = binding_record()
+    phase = "d2-preserve"
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    package, manifest, pins, bindings = build(tmp_path, record, phase, evidence)
+    target, alias = "fixture@127.0.0.1", "offline-fixture"
+    revision = commands.operator_revision()
+    grant = tmp_path / "grant.json"
+    write(grant, {
+        "schema_version": 1, "phase": phase, "package_manifest": manifest,
+        "operator_revision": revision, "controller_commit": bindings.controller_commit,
+        "bindings_sha256": pins["bindings_sha256"], "boot": bindings.values["EXPECTED_BOOT"],
+        "target_sha256": commands.sha((target + "\0" + alias).encode()),
+        "checks": dict.fromkeys(commands.COMMON_CHECKS | commands.PHASES[phase].checks, True),
+    })
+    # pytest's base temporary directory is under the world-writable /tmp; a
+    # clean home needs an ancestry the preflight accepts, so use the runner's.
+    parent = Path(tempfile.mkdtemp(dir=Path.home()))
+    try:
+        name = commands.remote_name(bindings, phase, manifest)
+        home, given = _preflight_home(parent, case, name)
+        launcher = """
+import runpy, subprocess, sys
+from pathlib import Path
+
+calls, home, entry, *args = sys.argv[1:]
+real_run = subprocess.run
+def fake_transport(argv, **kwargs):
+    program = Path(argv[0]).stem
+    if program not in ('ssh', 'scp'):
+        return real_run(argv, **kwargs)
+    kind = 'preflight' if 'staging-preflight-refused' in argv[-1] else program
+    with Path(calls).open('a', encoding='utf-8') as stream:
+        stream.write(kind + '\\n')
+    if kind == 'preflight':
+        # The exact emitted remote command, under a POSIX shell, as sshd runs it.
+        env = {'HOME': home, 'PATH': '/usr/bin:/bin'}
+        return real_run(['/bin/sh', '-c', argv[-1]], env=env, **kwargs)
+    return subprocess.CompletedProcess(argv, 0)
+
+subprocess.run = fake_transport
+sys.argv = [entry, *args]
+runpy.run_path(entry, run_name='__main__')
+"""
+        captures = tmp_path / "captures"
+        captures.mkdir()
+        calls = tmp_path / "transport.txt"
+        child = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", launcher, str(calls), str(given),
+             str(Path(session.__file__)), "transport", "--package", str(package),
+             "--manifest", manifest, "--evidence", str(evidence), "--operator-revision",
+             revision, "--captures", str(captures), "--target", target, "--alias", alias,
+             "--grant", str(grant), "--grant-sha256", commands.sha(grant.read_bytes())],
+            stdin=subprocess.DEVNULL, capture_output=True, check=False,
+        )
+        observed = calls.read_text(encoding="utf-8").splitlines()
+        preflight = [(captures / (phase + "-preflight" + leaf)).read_bytes()
+                     for leaf in (".status.json", ".stdout", ".stderr")]
+        if case == "clean":
+            assert child.returncode == 0 and child.stderr == b"", child.stderr
+            assert json.loads(child.stdout) == {
+                "completed": True, "returncode": 0, "timed_out": False}
+            assert observed == ["preflight", "ssh", "scp", "ssh"]
+            assert json.loads(preflight[0]) == {
+                "completed": True, "returncode": 0, "timed_out": False}
+            assert preflight[1:] == [b"", b""]
+            return
+        reason = _expected_reason(case)
+        assert child.returncode == 1 and child.stdout == b""
+        # The operator sees only the fixed reason, never the destination or a path.
+        assert child.stderr.splitlines() == [b"staging-preflight-refused " + reason.encode()]
+        assert observed == ["preflight"]  # no mkdir, copy or execution follows
+        assert json.loads(preflight[0]) == REFUSED
+        if case == "unknown":
+            assert preflight[1] == b"" and b"FileNotFoundError" in preflight[2]
+        else:
+            assert preflight[1:] == [
+                f"staging-preflight-refused {name} {reason}\n".encode(), b""]
+        assert not (evidence / (phase + ".status.json")).exists()
+        assert not (home / name).is_dir()
+    finally:
+        shutil.rmtree(parent)
 
 
 def test_cleanup_stays_compilable_without_post_activation_pins(tmp_path):

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from scripts.ops import m9_read_closure, m9_read_transport
+from scripts.ops.claude_read_session import StagingPreflightRefused
 from scripts.ops.m9_read_closure import ClosurePins
 from scripts.ops.m9_read_transport import StagedRead
 
@@ -424,3 +426,34 @@ def test_placement_fence_does_not_remove_a_preexisting_authorization(tmp_path):
     with pytest.raises(ValueError, match="M9_READ_DISCARD_UNPROVED"):
         read.discard(captures, cutoff, run=guest)
     assert preexisting.read_bytes() == CANDIDATE
+
+
+@pytest.mark.parametrize(("reported", "reason"), [
+    ("destination-exists", "destination-exists"),
+    ("home-not-canonical", "home-not-canonical"),
+    (None, "unknown"),
+])
+def test_refused_preflight_names_its_reason_and_stops_staging(tmp_path, reported, reason):
+    read = StagedRead(tmp_path / "package", "operator@192.0.2.1", "constructicon-test", BOOT,
+                      CLAIM, CANDIDATE, AUTH, ADMISSION)
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    calls = []
+    remote = re.findall(r"m9-read-[0-9a-f]{24}", read.operations[0][-1])
+    assert len(set(remote)) == 1
+
+    def guest(argv, **kwargs):
+        calls.append(argv)
+        if reported is not None:
+            kwargs["stdout"].write(
+                f"staging-preflight-refused {remote[0]} {reported}\n".encode())
+        return subprocess.CompletedProcess(argv, 1)
+
+    # Catch the base class, then assert: a generic refusal must fail as an assertion.
+    with pytest.raises(ValueError) as refused:
+        read.stage(captures, time.monotonic() + 120, run=guest)
+    assert type(refused.value) is StagingPreflightRefused
+    assert str(refused.value) == "staging-preflight-refused " + reason
+    assert calls == [read.operations[0]]
+    with pytest.raises(ValueError, match="M9_READ_NOT_STAGED"):
+        read.place(captures, time.monotonic() + 120, run=guest)
