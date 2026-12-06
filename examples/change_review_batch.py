@@ -98,8 +98,8 @@ def prepare_batch(
         raise ValueError("batch_repository_unbounded: repository locator exceeds 4096 bytes")
     changes = {}
     for path in sorted(paths):
-        before_ref, before = committed_source(repository, before_commit, path)
-        after_ref, after = committed_source(repository, after_commit, path)
+        before_ref, before = committed_source(repository, before_commit, path, side="before")
+        after_ref, after = committed_source(repository, after_commit, path, side="after")
         identity = file_identity(before_ref.repository, path)
         if identity in changes:
             raise ValueError("batch_file_identity_collision: distinct paths have one identity")

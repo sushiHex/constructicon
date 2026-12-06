@@ -313,16 +313,40 @@ def test_reply_process_death_has_durable_evidence_and_status_never_recovers(
     ] if row is not None}) == 2
 
 
-@pytest.mark.parametrize("bad", [b"x" * (SOURCE_BYTES + 1), b"\xff"], ids=["oversize", "utf8"])
-def test_final_file_preflight_failure_creates_no_state(tmp_path: Path, bad: bytes) -> None:
+def test_final_file_preflight_failure_creates_no_state(tmp_path: Path) -> None:
     repository, before, after = source_commits(
         tmp_path, {"a.py": b"", "z.py": b""},
-        {"a.py": b"def valid(): pass\n", "z.py": bad},
+        {"a.py": b"def valid(): pass\n", "z.py": b"\xff"},
     )
     state = tmp_path / "state"
     refused = entry(state, *submit_arguments(repository, before, after, ("a.py", "z.py")))
     assert refused.returncode == 1
     assert json.loads(refused.stderr)["error"]
+    assert not state.exists()
+
+
+@pytest.mark.parametrize("side", ["before", "after"])
+def test_oversized_git_blob_identifies_the_file_and_revision_without_creating_state(
+    tmp_path: Path, side: str,
+) -> None:
+    path = "nested/z oversized.py"
+    oversized = b"#" + "\N{SNOWMAN}".encode("utf-8") * (SOURCE_BYTES // 3 + 1)
+    at_limit = b"#" * SOURCE_BYTES
+    repository, before, after = source_commits(
+        tmp_path, {"a.py": at_limit, path: oversized if side == "before" else b""},
+        {"a.py": b"pass\n", path: oversized if side == "after" else b""},
+    )
+    assert len(batch.prepare_batch(repository, before, after, ("a.py",))) == 1
+
+    state = tmp_path / "state"
+    refused = entry(state, *submit_arguments(repository, before, after, ("a.py", path)))
+    revision = before if side == "before" else after
+    assert refused.returncode == 1
+    assert refused.stdout == ""
+    assert json.loads(refused.stderr)["error"] == (
+        f'source_bytes_exceeded: "{path}" at {side} revision {revision} '
+        f"is {len(oversized)} bytes (maximum {SOURCE_BYTES} bytes per file)"
+    )
     assert not state.exists()
 
 
