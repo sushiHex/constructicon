@@ -1,10 +1,10 @@
 # Run permit — one law for admitting an unavailable executor
 
-**Status:** proposal, 2026-11-12. Not accepted; nothing here is implemented or
-authorized. Source references are to `main` at `c9f0c84`. It changes no
-invariant and loosens no guard. One independent review pass is recorded at the
-end; it refuted the first draft's central mechanism, and this version is the
-result.
+**Status:** implemented by PR #435 (`ffc1c72`, 2026-11-15) as `core/permit.py`;
+the provider-slot merge stays deferred. The text below is the 2026-11-12
+proposal as written. Source references are to `main` at `c9f0c84` and have
+since moved. One independent review pass is recorded at the end; it refuted
+the first draft's central mechanism, and this version is the result.
 
 ## The problem
 

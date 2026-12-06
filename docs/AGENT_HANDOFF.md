@@ -16,6 +16,29 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## The M9 comparison tie had no headroom; two design proposals were delivered (#535)
+
+The generation-35 comparison (#515) tied 4 of 4. That is a valid
+pre-registered null, not a scorer defect. Both arms receive the same format
+instruction, which names the `evidence_id` key, and the same case object,
+which supplies the correct ID under that key. The candidate's one added
+sentence asks for what copying already produces. Why the baseline cited is
+not established by four pairs.
+
+An earlier report in this session said the scorer graded the baseline on a
+field it was never asked for. That was wrong: the shared format asks both
+arms for the key and permits null.
+
+#535 proposes the next exam with no code change: every case's observation
+mentions a second plausible identifier, so "the supplied evidence ID" selects
+between two. It needs the owner's decision, an independent curator and a new
+authorization. An improvement is credited to the citation instruction only
+when the baseline's failures are evidence-ID failures.
+
+`docs/designs/RUN_PERMIT.md` and `docs/designs/REFUSAL_CODE.md` still said
+"not accepted" although #428 and #435 implemented them in November. Their
+status lines now say so. The provider-slot merge in RUN_PERMIT stays deferred.
+
 ## M9 placement joins on exit and stdout, not stderr (#189)
 
 The root `place-run` step removes the eight permits once the service
