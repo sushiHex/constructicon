@@ -127,9 +127,10 @@ uv run --no-active python -m examples.change_review_batch inventory --repository
 The JSON report lists changed, case-sensitive `.py` paths in path order. Put
 `--format text` before `inventory` for a readable view. Each path is marked
 `added`, `deleted` or `two_sided`. A rename appears as a deletion at the old
-path and an addition at the new path when both paths end in `.py`. The command
-reads the two committed trees directly. It needs no state directory or key,
-opens no journal, and creates no review request.
+path and an addition at the new path when both paths end in `.py`. Both report
+formats include `rename_detection: false` and `review_submitted: false`.
+The command reads the two committed trees from the repository root. It needs
+no state directory or key, opens no journal, and creates no review request.
 
 Each side reports one of these source states:
 

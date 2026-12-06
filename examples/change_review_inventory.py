@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +47,11 @@ def _side(repository: Path, commit: str, path: str) -> dict[str, Any]:
     except UnicodeDecodeError:
         return {**result, "status": "unparsed", "reason": "invalid_utf8"}
     try:
-        names = sorted(_public_definitions(ast.parse(source)))
+        # Parser warnings can print source excerpts or turn into errors under -Werror.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            warnings.simplefilter("ignore", SyntaxWarning)
+            names = sorted(_public_definitions(ast.parse(source)))
     except SyntaxError:
         return {**result, "status": "unparsed", "reason": "syntax_error"}
     except (ValueError, RecursionError):
@@ -71,7 +76,7 @@ def inventory(
     listing = git(
         repository, "diff-tree", "--no-commit-id", "-r", "--name-only", "-z", "--no-renames",
         "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--no-relative",
-        before_commit, after_commit, "--", ":(glob)**/*.py",
+        before_commit, after_commit, "--", ":(top,glob)**/*.py",
         literal_paths=False, max_stdout=MAX_LISTING_BYTES,
     )
     if listing and not listing.endswith(b"\0"):
@@ -103,6 +108,8 @@ def inventory(
         "after_commit": after_commit,
         "scope": SCOPE,
         "tests_executed": False,
+        "rename_detection": False,
+        "review_submitted": False,
         "files": files,
     }
 
@@ -114,6 +121,7 @@ def render_inventory_text(report: dict[str, Any]) -> str:
     lines = ["Changed Python path inventory"]
     lines.extend(f"{field}: {data(report[field])}" for field in (
         "before_commit", "after_commit", "scope", "tests_executed",
+        "rename_detection", "review_submitted",
     ))
     for item in report["files"]:
         lines.append(f"{item['change']}: {data(item['path'])}")

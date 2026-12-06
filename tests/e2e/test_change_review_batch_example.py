@@ -112,12 +112,13 @@ def inventory_entry(
     )
 
 
-def test_inventory_uses_literal_committed_paths_and_distinguishes_directory(tmp_path):
+def test_inventory_uses_literal_committed_paths_and_distinguishes_directory(tmp_path, monkeypatch):
     repository, before, after = source_commits(
         tmp_path,
         {"module.py/data.txt": b"x", "nested/[first].py": b"def previous(): pass\n"},
         {"module.py": b"# Present but no public definitions\n",
-         "nested/[first].py": b"async def current(): pass\n", "empty.py": b""},
+         "nested/[first].py": b"async def current(): return '\\q'\n", "empty.py": b"",
+         "sibling/new.py": b""},
     )
     (repository / "nested/[first].py").write_bytes(b"def dirty(): pass\n")
     state = tmp_path / "unused-state"
@@ -125,10 +126,12 @@ def test_inventory_uses_literal_committed_paths_and_distinguishes_directory(tmp_
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
     assert report["tests_executed"] is False
+    assert report["rename_detection"] is False
+    assert report["review_submitted"] is False
     assert [item["path"] for item in report["files"]] == [
-        "empty.py", "module.py", "nested/[first].py",
+        "empty.py", "module.py", "nested/[first].py", "sibling/new.py",
     ]
-    empty, directory, modified = report["files"]
+    empty, directory, modified, _ = report["files"]
     assert empty["change"] == "added"
     assert empty["before"]["status"] == "absent" and empty["before"]["symbols"] is None
     assert empty["after"]["status"] == "empty" and empty["after"]["symbols"] == []
@@ -140,8 +143,14 @@ def test_inventory_uses_literal_committed_paths_and_distinguishes_directory(tmp_
     assert modified["before"]["symbols"] == ["previous"]
     assert modified["after"]["symbols"] == ["current"]
     assert not state.exists()
+    for warning_filter in ("always", "error"):
+        monkeypatch.setenv("PYTHONWARNINGS", warning_filter)
+        subdirectory = inventory_entry(repository / "nested", before, after)
+        assert subdirectory.returncode == 0 and subdirectory.stderr == b""
+        assert json.loads(subdirectory.stdout) == report
     text = inventory_entry(repository, before, after, "--format", "text")
     assert text.returncode == 0, text.stderr
+    assert b"rename_detection: false\nreview_submitted: false\n" in text.stdout
     assert b'two_sided: "nested/[first].py"' in text.stdout
     assert b'"symbols": ["current"]' in text.stdout
 
