@@ -372,7 +372,7 @@ def git(repository: Path, *arguments: str) -> bytes:
     return result.stdout
 
 
-def committed_source(repository: Path, commit: str, path: str, *, side: str = "selected") -> tuple[GitRef, str]:
+def committed_blob_size(repository: Path, commit: str, path: str) -> int:
     if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) is None:
         raise ValueError("review_commit_invalid: supply a full lowercase commit SHA")
     if (not path or len(path) > 200 or path.startswith("/") or ":" in path
@@ -386,15 +386,27 @@ def committed_source(repository: Path, commit: str, path: str, *, side: str = "s
     selector = f"{commit}:{path}"
     if git(repository, "cat-file", "-t", selector).strip() != b"blob":
         raise ValueError("review_source_invalid: selected object is not a file blob")
-    size = int(git(repository, "cat-file", "-s", selector))
-    if size > SOURCE_BYTES:
-        raise ValueError(
-            f"source_bytes_exceeded: {json.dumps(path, ensure_ascii=True)} at {side} revision "
-            f"{commit} is {size} bytes (maximum {SOURCE_BYTES} bytes per file)"
-        )
-    source = git(repository, "cat-file", "blob", selector).decode("utf-8-sig")
+    return int(git(repository, "cat-file", "-s", selector))
+
+
+def oversized_blob_detail(path: str, side: str, commit: str, size: int) -> str:
+    return (
+        f"{json.dumps(path, ensure_ascii=True)} at {side} revision "
+        f"{commit} is {size} bytes (maximum {SOURCE_BYTES} bytes per file)"
+    )
+
+
+def _read_committed_blob(repository: Path, commit: str, path: str) -> tuple[GitRef, str]:
+    source = git(repository, "cat-file", "blob", f"{commit}:{path}").decode("utf-8-sig")
     reference = GitRef(repository=str(repository.resolve()), commit=GitSha(commit), paths=(path,))
     return reference, source
+
+
+def committed_source(repository: Path, commit: str, path: str, *, side: str = "selected") -> tuple[GitRef, str]:
+    size = committed_blob_size(repository, commit, path)
+    if size > SOURCE_BYTES:
+        raise ValueError("source_bytes_exceeded: " + oversized_blob_detail(path, side, commit, size))
+    return _read_committed_blob(repository, commit, path)
 
 
 def demo_commits(state: Path) -> tuple[Path, str, str]:
