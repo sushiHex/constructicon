@@ -381,7 +381,7 @@ def committed_blob_size(repository: Path, commit: str, path: str) -> int | None:
         raise ValueError("review_path_invalid: supply a repository-relative POSIX file path")
     if git(repository, "cat-file", "-t", commit).strip() != b"commit":
         raise ValueError("review_commit_invalid: object is not a commit")
-    entry = git(repository, "ls-tree", "-z", commit, "--", path)
+    entry = git(repository, "ls-tree", "--full-tree", "-z", commit, "--", path)
     if not entry:
         return None
     if entry.split(b" ", 1)[0] not in {b"100644", b"100755"}:

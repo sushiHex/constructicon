@@ -398,6 +398,9 @@ def test_batch_reports_absent_revisions_and_same_key_keeps_a_committed_empty_blo
         {"nested/z removed.py": b"", "kept.py": b""},
         {"a added.py": b"", "kept.py": b"def added(): pass\n"},
     )
+    # Git -C may point inside the checkout; selected paths are root-relative.
+    repository = repository / "nested"
+    repository.mkdir(exist_ok=True)
     state = tmp_path / "state"
     refused = entry(state, *submit_arguments(
         repository, before, after, ("nested/z removed.py", "kept.py", "a added.py"),
