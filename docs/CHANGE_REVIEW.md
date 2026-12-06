@@ -115,6 +115,44 @@ source blob is checked before application state is created. Source code is
 never executed or placed in graph envelopes; the graph receives bounded facts
 and GitRefs. No model, provider or VM is called.
 
+### Inventory changed Python paths
+
+Run the optional local report before selecting paths for a durable batch. Use
+full lowercase commit SHAs, in the direction you want to inspect:
+
+```text
+uv run --no-active python -m examples.change_review_batch inventory --repository <repository> --before-commit <sha> --after-commit <sha>
+```
+
+The JSON report lists changed, case-sensitive `.py` paths in path order. Put
+`--format text` before `inventory` for a readable view. Each path is marked
+`added`, `deleted` or `two_sided`. A rename appears as a deletion at the old
+path and an addition at the new path when both paths end in `.py`. The command
+reads the two committed trees directly. It needs no state directory or key,
+opens no journal, and creates no review request.
+
+Each side reports one of these source states:
+
+| State | Evidence |
+| --- | --- |
+| `absent` | The path has no tree entry at that commit. |
+| `empty` | The committed ordinary file is zero bytes. |
+| `inspected` | The nonempty UTF-8 blob parsed. It can have zero public definitions. |
+| `unparsed` | The report records the decoding or parsing failure. |
+| `skipped` | The path has an unsupported Git mode or the blob exceeds 32,768 bytes. |
+
+The report retains known Git modes and byte sizes. Parsed sides report a count
+and up to 25 distinct top-level public function and class names, each clipped
+to 80 characters. `symbols_partial` discloses any clipping. Unknown symbol
+facts are null. Exit code 0 means the inventory was produced, including any
+per-side limitations. The command refuses invalid inputs and refuses a set
+beyond 16 paths, a path longer than 200 characters, a changed-path listing
+beyond 64 KiB, or a report beyond 256 KiB. It does not execute source, run
+tests or follow imports. The durable `submit` command still requires an
+explicit path backed by an ordinary file at both commits.
+
+### Run the durable batch
+
 Run the portable Python walkthrough from the checkout environment:
 
 ```text

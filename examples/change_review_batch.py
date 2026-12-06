@@ -60,6 +60,7 @@ from examples.change_review import (
 )
 from examples.change_review_batch_text import render_batch_text
 from examples.change_review_handback_status import read_handback
+from examples.change_review_inventory import inventory, render_inventory_text
 
 MAX_FILES = 16
 MAX_RESPONSE_BYTES = 256 * 1024
@@ -668,7 +669,7 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--state", type=Path, help="required for submit, status and reply")
     parser.add_argument("--format", choices=("json", "text"), default="json")
     commands = parser.add_subparsers(dest="command", required=True)
     submit = commands.add_parser(
@@ -690,8 +691,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     reply.add_argument("--file-id", required=True)
     reply.add_argument("--advice", required=True)
     reply.add_argument("--key", required=True)
+    inspect = commands.add_parser("inventory", help="list changed committed Python paths locally")
+    inspect.add_argument("--repository", type=Path, required=True)
+    inspect.add_argument("--before-commit", required=True)
+    inspect.add_argument("--after-commit", required=True)
     try:
         args = parser.parse_args(argv)
+        if args.command == "inventory":
+            report = inventory(
+                args.repository, args.before_commit, args.after_commit, max_paths=MAX_FILES,
+            )
+            output = (
+                render_inventory_text(report) if args.format == "text"
+                else canonical_json(report) + "\n"
+            ).encode("utf-8")
+            if len(output) > MAX_RESPONSE_BYTES:
+                raise ValueError("inventory_response_unbounded: report exceeds 256 KiB")
+            sys.stdout.buffer.write(output)
+            return 0
+        if args.state is None:
+            parser.error("--state is required for submit, status and reply")
         response = asyncio.run(execute(args))
         # Write the protocol bytes directly: a Windows text wrapper may expand
         # LF to CRLF and violate the byte bound checked by bounded_response.

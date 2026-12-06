@@ -16,6 +16,16 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Local changed Python path inventory (#525)
+
+The [inventory command](CHANGE_REVIEW.md#inventory-changed-python-paths)
+reports additions, deletions and two-sided changes from two pinned commits.
+Each side distinguishes absence, empty bytes, parsed source, parser or decoder
+failure, and source skipped for mode or size. A rename is two path-local
+observations. The report establishes static definition-name evidence and
+does not follow imports or exercise runtime behavior. Existing durable
+batch submission still requires two ordinary committed source files.
+
 ## Supervised M9 comparison (#513)
 
 [ADR 0029](adr/0029-supervise-enumerated-diagnostic-reads.md) records the
