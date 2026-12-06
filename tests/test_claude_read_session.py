@@ -534,7 +534,8 @@ def test_actual_capture_preserves_nonzero_and_closed_stdin(tmp_path):
     assert out == b"finite\n" and err == b"" and not commands.completed_zero(result)
 
 
-def test_failed_transport_preflight_never_requests_mkdir_or_copy(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("code", "diagnostic"), [(1, b""), (0, b"synthetic warning\n")])
+def test_failed_transport_preflight_never_requests_mkdir_or_copy(tmp_path, code, diagnostic):
     record = binding_record()
     evidence = tmp_path / "evidence"
     evidence.mkdir()
@@ -559,12 +560,12 @@ def test_failed_transport_preflight_never_requests_mkdir_or_copy(tmp_path, monke
     )
     seen = []
 
-    def refused(argv, **kwargs):
+    def preflight_child(argv, **kwargs):
         assert kwargs["stdin"] is subprocess.DEVNULL and kwargs["shell"] is False
         seen.append(argv)
-        return subprocess.CompletedProcess(argv, 1)
+        child = f"import sys; sys.stderr.buffer.write({diagnostic!r}); sys.exit({code})"
+        return subprocess.run([sys.executable, "-I", "-S", "-B", "-c", child], **kwargs)
 
-    monkeypatch.setattr(session.subprocess, "run", refused)
     with pytest.raises(commands.Refused):
         session.one_phase(
             package,
@@ -576,7 +577,13 @@ def test_failed_transport_preflight_never_requests_mkdir_or_copy(tmp_path, monke
             target,
             alias,
             commands.sha(grant.read_bytes()),
+            run=preflight_child,
         )
+    assert (captures / "d2-preserve-preflight.stdout").read_bytes() == b""
+    assert (captures / "d2-preserve-preflight.stderr").read_bytes() == diagnostic
+    assert json.loads((captures / "d2-preserve-preflight.status.json").read_bytes()) == {
+        "completed": True, "returncode": code, "timed_out": False,
+    }
     assert len(seen) == 1 and "lexists" in seen[0][-1]
     assert commands.remote_name(bindings, "d2-preserve", manifest) in seen[0][-1]
     assert not (evidence / "d2-preserve.status.json").exists()
