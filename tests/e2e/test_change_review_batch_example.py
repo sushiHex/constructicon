@@ -350,6 +350,39 @@ def test_oversized_git_blob_identifies_the_file_and_revision_without_creating_st
     assert not state.exists()
 
 
+def test_batch_reports_all_oversized_git_blobs_before_submission(tmp_path: Path) -> None:
+    at_limit = b"#" * SOURCE_BYTES
+    repository, before, after = source_commits(
+        tmp_path,
+        {"a.py": at_limit, "b.py": at_limit + b"b", "nested/z.py": b""},
+        {"a.py": at_limit, "b.py": at_limit + b"bb", "nested/z.py": at_limit + b"zzz"},
+    )
+    state = tmp_path / "state"
+    expected_error = (
+        f'source_bytes_exceeded: "b.py" at before revision {before} '
+        f"is {SOURCE_BYTES + 1} bytes (maximum {SOURCE_BYTES} bytes per file); "
+        f'"b.py" at after revision {after} '
+        f"is {SOURCE_BYTES + 2} bytes (maximum {SOURCE_BYTES} bytes per file); "
+        f'"nested/z.py" at after revision {after} '
+        f"is {SOURCE_BYTES + 3} bytes (maximum {SOURCE_BYTES} bytes per file); "
+        "batch refused before submission"
+    )
+    for paths in (("a.py", "b.py", "nested/z.py"), ("nested/z.py", "b.py", "a.py")):
+        refused = entry(state, *submit_arguments(repository, before, after, paths))
+        assert refused.returncode == 1
+        assert refused.stdout == ""
+        assert json.loads(refused.stderr)["error"] == expected_error
+        assert not state.exists()
+
+    # Reuse the same key to submit the file whose two revisions fit exactly.
+    submitted = output(entry(state, *submit_arguments(repository, before, after, ("a.py",))))
+    assert submitted["result"]["status"] == "parked"
+    assert [file["path"] for file in submitted["files"]] == ["a.py"]
+    assert submitted["submission"]["command"]["replayed"] is False
+    _, control = assemble(state / "review.db")
+    assert checked(control.runs_list(OPERATOR)).page.count == 1
+
+
 def test_file_count_bound_binds_and_file_identity_ignores_commits_and_batch_index(
     tmp_path: Path,
 ) -> None:

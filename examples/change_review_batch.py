@@ -50,7 +50,10 @@ from examples.change_review import (
     ReviewInput,
     assemble,
     checked,
-    committed_source,
+    SOURCE_BYTES,
+    _read_committed_blob,
+    committed_blob_size,
+    oversized_blob_detail,
     compare_sources,
     register,
     review_graph,
@@ -96,10 +99,23 @@ def prepare_batch(
         raise ValueError("batch_path_duplicate: select each path once")
     if len(str(repository.resolve()).encode("utf-8")) > 4_096:
         raise ValueError("batch_repository_unbounded: repository locator exceeds 4096 bytes")
+    ordered_paths = sorted(paths)
+    oversized = []
+    for path in ordered_paths:
+        for side, commit in (("before", before_commit), ("after", after_commit)):
+            size = committed_blob_size(repository, commit, path)
+            if size > SOURCE_BYTES:
+                oversized.append(oversized_blob_detail(path, side, commit, size))
+    if oversized:
+        message = "; ".join(oversized)
+        if len(oversized) > 1:
+            message += "; batch refused before submission"
+        raise ValueError("source_bytes_exceeded: " + message)
+
     changes = {}
-    for path in sorted(paths):
-        before_ref, before = committed_source(repository, before_commit, path, side="before")
-        after_ref, after = committed_source(repository, after_commit, path, side="after")
+    for path in ordered_paths:
+        before_ref, before = _read_committed_blob(repository, before_commit, path)
+        after_ref, after = _read_committed_blob(repository, after_commit, path)
         identity = file_identity(before_ref.repository, path)
         if identity in changes:
             raise ValueError("batch_file_identity_collision: distinct paths have one identity")
