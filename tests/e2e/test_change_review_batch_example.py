@@ -84,15 +84,21 @@ def source_commits(
     repository.mkdir()
     git(repository, "init", "--quiet")
     commits = []
+    previous: set[str] = set()
     for files in (before, after):
+        removed = sorted(previous - files.keys())
+        if removed:
+            git(repository, "rm", "--quiet", "--", *removed)
         for name, raw in files.items():
             path = repository / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(raw)
-        git(repository, "add", "--", *files)
+        if files:
+            git(repository, "add", "--", *files)
         git(repository, "-c", "user.name=Example", "-c", "user.email=example@example.invalid",
             "commit", "--quiet", "--allow-empty", "-m", "fixture")
         commits.append(git(repository, "rev-parse", "HEAD").decode("ascii").strip())
+        previous = set(files)
     return repository, commits[0], commits[1]
 
 
@@ -382,6 +388,94 @@ def test_batch_reports_all_oversized_git_blobs_before_submission(tmp_path: Path)
     assert submitted["submission"]["command"]["replayed"] is False
     _, control = assemble(state / "review.db")
     assert checked(control.runs_list(OPERATOR)).page.count == 1
+
+
+def test_batch_reports_absent_revisions_and_same_key_keeps_a_committed_empty_blob(
+    tmp_path: Path,
+) -> None:
+    repository, before, after = source_commits(
+        tmp_path,
+        {"nested/z removed.py": b"", "kept.py": b""},
+        {"a added.py": b"", "kept.py": b"def added(): pass\n"},
+    )
+    state = tmp_path / "state"
+    refused = entry(state, *submit_arguments(
+        repository, before, after, ("nested/z removed.py", "kept.py", "a added.py"),
+        key="absent-retry",
+    ))
+    assert refused.returncode == 1
+    assert refused.stdout == ""
+    assert json.loads(refused.stderr)["error"] == (
+        f'review_source_invalid: "a added.py" at before revision {before} is absent; '
+        f'"nested/z removed.py" at after revision {after} is absent; '
+        "batch refused before submission"
+    )
+    assert not state.exists()
+
+    submitted = output(entry(state, *submit_arguments(
+        repository, before, after, ("kept.py",), key="absent-retry",
+    )))
+    assert submitted["result"]["status"] == "parked"
+    assert submitted["submission"]["command"]["replayed"] is False
+    assert [file["path"] for file in submitted["files"]] == ["kept.py"]
+    review = submitted["files"][0]["analysis"]
+    assert review["comparison_available"] is True
+    assert review["symbols"] == {"added": ["added"], "removed": [], "changed": []}
+    system, control = assemble(state / "review.db")
+    inputs = system.inputs_for_run(RunId(submitted["run_id"]))
+    assert len(inputs) == 1
+    assert next(iter(inputs.values()))["before_ref"]["commit"] == before
+    assert checked(control.runs_list(OPERATOR)).page.count == 1
+
+
+def test_batch_reports_absence_and_oversized_blobs_in_path_and_side_order(tmp_path: Path) -> None:
+    large = b"#" * (SOURCE_BYTES + 1)
+    repository, before, after = source_commits(
+        tmp_path,
+        {"b.py": large, "z.py": large + b"#"},
+        {"a.py": large + b"##", "b.py": large + b"###"},
+    )
+    state = tmp_path / "state"
+    refused = entry(state, *submit_arguments(repository, before, after, ("z.py", "b.py", "a.py")))
+    assert refused.returncode == 1
+    assert refused.stdout == ""
+    assert json.loads(refused.stderr)["error"] == (
+        f'review_source_invalid: "a.py" at before revision {before} is absent; '
+        f'"a.py" at after revision {after} '
+        f"is {SOURCE_BYTES + 3} bytes (maximum {SOURCE_BYTES} bytes per file); "
+        f'"b.py" at before revision {before} '
+        f"is {SOURCE_BYTES + 1} bytes (maximum {SOURCE_BYTES} bytes per file); "
+        f'"b.py" at after revision {after} '
+        f"is {SOURCE_BYTES + 4} bytes (maximum {SOURCE_BYTES} bytes per file); "
+        f'"z.py" at before revision {before} '
+        f"is {SOURCE_BYTES + 2} bytes (maximum {SOURCE_BYTES} bytes per file); "
+        f'"z.py" at after revision {after} is absent; '
+        "batch refused before submission"
+    )
+    assert not state.exists()
+
+
+@pytest.mark.parametrize("path", ["dir.py", "link.py", "submodule.py"])
+def test_batch_refuses_nonordinary_tree_entries_as_invalid_sources(
+    tmp_path: Path, path: str,
+) -> None:
+    repository, before, _ = source_commits(
+        tmp_path, {"dir.py/child.py": b"target.py"}, {"dir.py/child.py": b"target.py"},
+    )
+    blob = git(repository, "rev-parse", "HEAD:dir.py/child.py").decode("ascii").strip()
+    git(repository, "update-index", "--add", "--cacheinfo", f"120000,{blob},link.py")
+    git(repository, "update-index", "--add", "--cacheinfo", f"160000,{before},submodule.py")
+    git(repository, "-c", "user.name=Example", "-c", "user.email=example@example.invalid",
+        "commit", "--quiet", "-m", "nonordinary entries")
+    commit = git(repository, "rev-parse", "HEAD").decode("ascii").strip()
+    state = tmp_path / "state"
+    refused = entry(state, *submit_arguments(repository, commit, commit, (path,)))
+    assert refused.returncode == 1
+    assert refused.stdout == ""
+    assert json.loads(refused.stderr)["error"] == (
+        "review_source_invalid: select an ordinary committed file"
+    )
+    assert not state.exists()
 
 
 def test_file_count_bound_binds_and_file_identity_ignores_commits_and_batch_index(
