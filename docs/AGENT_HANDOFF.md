@@ -16,6 +16,15 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Claude launch verification readback diagnostics (#189)
+
+The generated launch verification rehearsal exercises a local child that
+returns the expected metadata and exits zero. A clean readback publishes the
+verification receipt. A synthetic stderr warning leaves all three captures
+intact and refuses before publishing the readback evidence. This establishes
+the operator's readback guard with a substituted transport. The private host's
+diagnostics remain unmeasured.
+
 ## Local changed Python path inventory (#525)
 
 The [inventory command](CHANGE_REVIEW.md#inventory-changed-python-paths)
