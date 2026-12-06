@@ -303,8 +303,10 @@ def test_occupied_later_phase_refuses_before_copy_or_execution(tmp_path, monkeyp
     twin = NativeTwin(monkeypatch, tmp_path, occupied_preflight=3)
     host = make(tmp_path, twin)
     # The twin's bare exit 1 carries no report line, so the reason stays unknown.
-    with pytest.raises(StagingPreflightRefused, match=r"^staging-preflight-refused unknown$"):
+    with pytest.raises(ValueError) as refused:
         host.qualify(time.monotonic() + 10)
+    assert type(refused.value) is StagingPreflightRefused
+    assert str(refused.value) == "staging-preflight-refused unknown"
     occupied = twin.preflights[-1]
     assert occupied in twin.claimed and occupied not in twin.staged
     assert twin.events == ["d2-preserve"]
@@ -315,9 +317,11 @@ def test_occupied_phase_names_the_reported_preflight_reason(tmp_path, monkeypatc
     twin = NativeTwin(monkeypatch, tmp_path, occupied_preflight=3,
                       preflight_reason="destination-exists")
     host = make(tmp_path, twin)
-    with pytest.raises(StagingPreflightRefused,
-                       match=r"^staging-preflight-refused destination-exists$"):
+    # Catch the base class, then assert: a generic refusal must fail as an assertion.
+    with pytest.raises(ValueError) as refused:
         host.qualify(time.monotonic() + 10)
+    assert type(refused.value) is StagingPreflightRefused
+    assert str(refused.value) == "staging-preflight-refused destination-exists"
     occupied = twin.preflights[-1]
     assert occupied in twin.claimed and occupied not in twin.staged
     assert twin.events == ["d2-preserve"]

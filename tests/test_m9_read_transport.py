@@ -449,8 +449,11 @@ def test_refused_preflight_names_its_reason_and_stops_staging(tmp_path, reported
                 f"staging-preflight-refused {remote[0]} {reported}\n".encode())
         return subprocess.CompletedProcess(argv, 1)
 
-    with pytest.raises(StagingPreflightRefused, match=f"^staging-preflight-refused {reason}$"):
+    # Catch the base class, then assert: a generic refusal must fail as an assertion.
+    with pytest.raises(ValueError) as refused:
         read.stage(captures, time.monotonic() + 120, run=guest)
+    assert type(refused.value) is StagingPreflightRefused
+    assert str(refused.value) == "staging-preflight-refused " + reason
     assert calls == [read.operations[0]]
     with pytest.raises(ValueError, match="M9_READ_NOT_STAGED"):
         read.place(captures, time.monotonic() + 120, run=guest)
