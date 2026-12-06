@@ -15,8 +15,12 @@ MAX_LISTING_BYTES = 64 * 1024
 MAX_PATH_LENGTH = 200
 SCOPE = "top-level public function and class names; AST inspection only"
 
+# Git producer references below use v2.53.0 (67ad42147a7acc2af6074753ebd03d904476118f).
+
 
 def _side(repository: Path, commit: str, path: str) -> dict[str, Any]:
+    # builtin/ls-tree.c:205-234 emits mode, type, OID and padded size, then a tab.
+    # The -z branch at :162-181 writes the raw path followed by NUL.
     entry = git(repository, "ls-tree", "--full-tree", "--long", "-z", commit, "--", path,
                 max_stdout=1024)
     result: dict[str, Any] = {
@@ -39,6 +43,8 @@ def _side(repository: Path, commit: str, path: str) -> dict[str, Any]:
         raise ValueError("inventory_tree_invalid: expected ordinary blob metadata")
     if size > SOURCE_BYTES:
         return {**result, "status": "skipped", "reason": "source_bytes_exceeded"}
+    # builtin/cat-file.c:217-241 calls stream_blob (:96-101) for a blob OID,
+    # streaming the object to stdout without a header or terminator.
     raw = git(repository, "cat-file", "blob", oid, max_stdout=SOURCE_BYTES)
     if len(raw) != size:
         raise ValueError("inventory_blob_invalid: blob byte count contradicts the tree")
@@ -71,8 +77,12 @@ def inventory(
     for commit in (before_commit, after_commit):
         if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) is None:
             raise ValueError("review_commit_invalid: supply a full lowercase commit SHA")
+        # builtin/cat-file.c:133-139 prints the object type followed by LF.
         if git(repository, "cat-file", "-t", commit, max_stdout=128) != b"commit\n":
             raise ValueError("review_commit_invalid: object is not a commit")
+    # builtin/diff-tree.c:200-202 compares the two trees. diff.c:5809-5811
+    # sets the -z terminator and :6427-6434 passes each --name-only path to
+    # quote.c:345-353, whose NUL branch emits the raw path followed by NUL.
     listing = git(
         repository, "diff-tree", "--no-commit-id", "-r", "--name-only", "-z", "--no-renames",
         "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--no-relative",
