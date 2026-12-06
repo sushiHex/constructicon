@@ -100,15 +100,19 @@ def prepare_batch(
     if len(str(repository.resolve()).encode("utf-8")) > 4_096:
         raise ValueError("batch_repository_unbounded: repository locator exceeds 4096 bytes")
     ordered_paths = sorted(paths)
-    oversized = []
+    exclusions = []
+    refusal_code = "source_bytes_exceeded"
     for path in ordered_paths:
         for side, commit in (("before", before_commit), ("after", after_commit)):
             size = committed_blob_size(repository, commit, path)
-            if size > SOURCE_BYTES:
-                oversized.append(oversized_blob_detail(path, side, commit, size))
-    if oversized:
-        message = "; ".join(oversized)
-        raise ValueError(f"source_bytes_exceeded: {message}; batch refused before submission")
+            if size is None:
+                refusal_code = "review_source_invalid"
+                exclusions.append(f"{json.dumps(path)} at {side} revision {commit} is absent")
+            elif size > SOURCE_BYTES:
+                exclusions.append(oversized_blob_detail(path, side, commit, size))
+    if exclusions:
+        message = "; ".join(exclusions)
+        raise ValueError(f"{refusal_code}: {message}; batch refused before submission")
 
     changes = {}
     for path in ordered_paths:

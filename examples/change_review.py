@@ -372,7 +372,8 @@ def git(repository: Path, *arguments: str) -> bytes:
     return result.stdout
 
 
-def committed_blob_size(repository: Path, commit: str, path: str) -> int:
+def committed_blob_size(repository: Path, commit: str, path: str) -> int | None:
+    """Return None only when the verified commit has no entry at this path."""
     if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) is None:
         raise ValueError("review_commit_invalid: supply a full lowercase commit SHA")
     if (not path or len(path) > 200 or path.startswith("/") or ":" in path
@@ -380,7 +381,9 @@ def committed_blob_size(repository: Path, commit: str, path: str) -> int:
         raise ValueError("review_path_invalid: supply a repository-relative POSIX file path")
     if git(repository, "cat-file", "-t", commit).strip() != b"commit":
         raise ValueError("review_commit_invalid: object is not a commit")
-    entry = git(repository, "ls-tree", "-z", commit, "--", path)
+    entry = git(repository, "ls-tree", "--full-tree", "-z", commit, "--", path)
+    if not entry:
+        return None
     if entry.split(b" ", 1)[0] not in {b"100644", b"100755"}:
         raise ValueError("review_source_invalid: select an ordinary committed file")
     selector = f"{commit}:{path}"
@@ -404,6 +407,8 @@ def _read_committed_blob(repository: Path, commit: str, path: str) -> tuple[GitR
 
 def committed_source(repository: Path, commit: str, path: str, *, side: str = "selected") -> tuple[GitRef, str]:
     size = committed_blob_size(repository, commit, path)
+    if size is None:
+        raise ValueError("review_source_invalid: select an ordinary committed file")
     if size > SOURCE_BYTES:
         raise ValueError("source_bytes_exceeded: " + oversized_blob_detail(path, side, commit, size))
     return _read_committed_blob(repository, commit, path)
