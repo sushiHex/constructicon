@@ -37,6 +37,7 @@ from constructicon.core.channel import (
     Channel,
     ChannelAckConflict,
     ChannelContract,
+    ChannelDelivery,
     ChannelInteraction,
     ChannelMessage,
     ChannelReplyConflict,
@@ -134,6 +135,16 @@ def test_an_identical_send_returns_one_exact_fact_without_inventing_a_time(
     assert second == first
     assert second.envelope.created_at == first.envelope.created_at
     assert channel.message(intent.message_id) == first
+
+
+def _deliveries(channel: Channel, actor_id: str) -> tuple[ChannelDelivery, ...]:
+    """The actor's first inbox page, read at its latest revision."""
+    return channel.inbox(
+        actor_id=actor_id,
+        revision=channel.latest_revision(actor_id),
+        after=None,
+        limit=10,
+    )
 
 
 def _nested_payload(payload: JsonValue) -> dict[str, JsonValue]:
@@ -247,12 +258,7 @@ def test_request_history_is_detached_from_inputs_and_every_returned_view(
     assert _nested_payload(loaded.envelope.payload)["value"] == "original"
 
     _nested_payload(loaded.envelope.payload)["value"] = "read-mutated"
-    page = channel.inbox(
-        actor_id=ADVISOR,
-        revision=channel.latest_revision(ADVISOR),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(channel, ADVISOR)
     assert _nested_payload(page[0].message.envelope.payload)["value"] == "original"
 
     _nested_payload(page[0].message.envelope.payload)["value"] = "page-mutated"
@@ -430,12 +436,7 @@ def test_a_reply_is_typed_by_its_request_and_acknowledges_it(channel: Channel) -
     assert reply.envelope.port == "reply"
     assert reply.reply_contract is None and reply.reply_port is None
     assert channel.reply_for(request.message_id) == reply
-    page = channel.inbox(
-        actor_id=ADVISOR,
-        revision=channel.latest_revision(ADVISOR),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(channel, ADVISOR)
     assert [delivery.acknowledged for delivery in page] == [True]  # the reply acked it
 
 
@@ -485,12 +486,7 @@ def test_reply_and_implied_ack_share_one_atomic_observation(
     assert observations.calls == 2  # request once, then the whole reply exchange once
     assert replayed == reply
     assert channel.reply_for(request.message_id) == reply
-    page = channel.inbox(
-        actor_id=ADVISOR,
-        revision=channel.latest_revision(ADVISOR),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(channel, ADVISOR)
     assert [delivery.acknowledged for delivery in page] == [True]
 
 
@@ -644,12 +640,7 @@ def test_generic_reply_cannot_partially_answer_an_approval(channel: Channel) -> 
         )
 
     assert channel.reply_for(request.message_id) is None
-    page = channel.inbox(
-        actor_id=ADVISOR,
-        revision=channel.latest_revision(ADVISOR),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(channel, ADVISOR)
     assert len(page) == 1
     assert page[0].message == request
     assert page[0].acknowledged is False
@@ -685,12 +676,7 @@ def test_generic_reply_cannot_persist_an_incoherent_canonical_exchange(
         )
 
     assert channel.reply_for(request.message_id) is None
-    page = channel.inbox(
-        actor_id=ADVISOR,
-        revision=channel.latest_revision(ADVISOR),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(channel, ADVISOR)
     assert len(page) == 1
     assert page[0].message == request
     assert page[0].acknowledged is False
@@ -713,12 +699,7 @@ def test_acknowledgement_retains_history_and_never_claims_consumption(
         idempotency_key="cmd-ack-1",
     )
     assert second == first
-    page = channel.inbox(
-        actor_id=ADVISOR,
-        revision=channel.latest_revision(ADVISOR),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(channel, ADVISOR)
     assert [delivery.message for delivery in page] == [request]  # ack removed nothing
     assert page[0].acknowledged is True
     assert channel.reply_for(request.message_id) is None  # and consumed nothing
@@ -840,12 +821,7 @@ def test_an_inbox_shows_only_messages_addressed_to_that_actor(channel: Channel) 
         _intent(port="second-request", recipient="static:someone-else"),
         ATTESTATION,
     )
-    page = channel.inbox(
-        actor_id=ADVISOR,
-        revision=channel.latest_revision(ADVISOR),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(channel, ADVISOR)
     assert [delivery.message for delivery in page] == [mine]
 
 
@@ -884,12 +860,7 @@ def test_mailbox_history_and_identities_survive_a_reopen(
     reopened = MailboxChannel(SqliteJournal(path, now_fn=clock.now), channel_id=CHANNEL_ID)
     assert reopened.message(request.message_id) == request
     assert reopened.reply_for(request.message_id) == reply
-    page = reopened.inbox(
-        actor_id=ADVISOR,
-        revision=reopened.latest_revision(ADVISOR),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(reopened, ADVISOR)
     assert [delivery.message for delivery in page] == [request]
     assert page[0].acknowledged is True
 
@@ -1173,12 +1144,7 @@ def test_a_delivery_reports_the_durable_sequence_not_its_page_position(
 ) -> None:
     channel.append_request(_intent(recipient="static:other-advisor"), ATTESTATION)
     mine = channel.append_request(_intent(port="second-request"), ATTESTATION)
-    page = channel.inbox(
-        actor_id=ADVISOR,
-        revision=channel.latest_revision(ADVISOR),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(channel, ADVISOR)
     assert [delivery.message for delivery in page] == [mine]
     assert page[0].message_seq == 2  # second in history, first in this page
 
@@ -1225,15 +1191,7 @@ def test_an_unaddressed_request_admits_any_authenticated_actor(
 
 
 def _page(channel: Channel, actor_id: str) -> list[ChannelMessage]:
-    return [
-        delivery.message
-        for delivery in channel.inbox(
-            actor_id=actor_id,
-            revision=channel.latest_revision(actor_id),
-            after=None,
-            limit=10,
-        )
-    ]
+    return [delivery.message for delivery in _deliveries(channel, actor_id)]
 
 
 def test_an_open_request_is_discoverable_by_every_actor(channel: Channel) -> None:
@@ -1299,12 +1257,7 @@ def test_the_first_reply_to_an_open_request_wins(channel: Channel) -> None:
         )
     assert channel.reply_for(request.message_id) == winner
 
-    page = channel.inbox(
-        actor_id="static:first",
-        revision=channel.latest_revision("static:first"),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(channel, "static:first")
     assert [delivery.acknowledged for delivery in page] == [True]
     loser = ack_with_command(
         channel,
@@ -2116,12 +2069,7 @@ def test_a_reply_command_cannot_acknowledge_another_message(channel: Channel) ->
             command_id=reply_command_id(ADVISOR, "cmd-one-channel-mutation"),
         )
 
-    page = channel.inbox(
-        actor_id=ADVISOR,
-        revision=channel.latest_revision(ADVISOR),
-        after=None,
-        limit=10,
-    )
+    page = _deliveries(channel, ADVISOR)
     deliveries = {delivery.message.message_id: delivery for delivery in page}
     assert deliveries[second.message_id].acknowledged is False
 
