@@ -345,7 +345,8 @@ def test_oversized_git_blob_identifies_the_file_and_revision_without_creating_st
     assert refused.stdout == ""
     assert json.loads(refused.stderr)["error"] == (
         f'source_bytes_exceeded: "{path}" at {side} revision {revision} '
-        f"is {len(oversized)} bytes (maximum {SOURCE_BYTES} bytes per file)"
+        f"is {len(oversized)} bytes (maximum {SOURCE_BYTES} bytes per file); "
+        "batch refused before submission"
     )
     assert not state.exists()
 

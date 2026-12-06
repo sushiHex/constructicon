@@ -108,9 +108,7 @@ def prepare_batch(
                 oversized.append(oversized_blob_detail(path, side, commit, size))
     if oversized:
         message = "; ".join(oversized)
-        if len(oversized) > 1:
-            message += "; batch refused before submission"
-        raise ValueError("source_bytes_exceeded: " + message)
+        raise ValueError(f"source_bytes_exceeded: {message}; batch refused before submission")
 
     changes = {}
     for path in ordered_paths:
