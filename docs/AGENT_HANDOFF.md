@@ -5226,3 +5226,5 @@ The credential-free M8 evidence-checker tests compare every successful child res
 The Claude READ operator revision now includes the raw local qualification source files and checks the origins of its measured modules before transport. The controller still checks actual qualification evidence later. Earlier operator revisions remain bound to their original tooling.
 
 Committed-source review rejects the first oversized Git blob before opening batch state. The refusal identifies its path, revision, observed byte count and limit.
+
+The Claude READ staging preflight test retains the status and both streams from a local child. A zero exit with an undeclared stderr warning stops before mkdir or copy. The warning is synthetic.
