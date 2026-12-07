@@ -16,6 +16,22 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## The real guest reader runs on the refusal readback paths in Linux CI
+
+The two #532 entries below record that the guest-side protected reader was
+substituted in their tests. `tests/test_claude_read_linux_rehearsal.py` now
+runs the exact remote program of a refusal readback as the operator user on
+Linux: the boot test, `staged_read_command`, a real shell expanding `$HOME`
+and `$PWD`, and the real reader. Only the SSH hop is absent.
+
+For both capture locations it retrieves the three leaves byte for byte, and it
+is refused for a group-readable leaf, a hard-linked leaf, a symlinked leaf, an
+oversized leaf, an absent leaf, a group-writable capture directory, a staged
+directory replaced by a symlink, and a home reached through a symlink. The
+capture is laid out by the test with the modes the frozen guard produces; the
+guard itself is not run here. It is skipped off Linux, and fails rather than
+skips in the rehearsal lane if the runner's home is not acceptable custody.
+
 ## Every operator drift guard's refusal capture can be read back (#532)
 
 This completes #532. The step from #537 now also covers `d2-verify`, whose
