@@ -295,7 +295,13 @@ class RefusalEvidenceRefused(commands.Refused):
 def readback_argv(bindings, phase, part, manifest, target, alias):
     """Declare the exact fixed transport argv before crossing its boundary."""
     _target(target, alias)
-    path, limit, service, _ = commands.readback_spec(bindings, phase, part, manifest)
+    if part in commands.refusal_outputs(phase):
+        read = commands.staged_read_command(
+            commands.remote_name(bindings, phase, manifest), commands.refusal_capture(phase), part
+        )
+    else:
+        path, limit, service, _ = commands.readback_spec(bindings, phase, part, manifest)
+        read = commands.protected_read_command(path, limit, service)
     guard = (
         'test "$(/usr/bin/cat /proc/sys/kernel/random/boot_id)" = '
         + shlex.quote(bindings.values["EXPECTED_BOOT"])
@@ -303,7 +309,7 @@ def readback_argv(bindings, phase, part, manifest, target, alias):
     )
     return [
         SSH, "-T", *ssh_options(alias), target,
-        guard + commands.protected_read_command(path, limit, service),
+        guard + read,
     ]
 
 
@@ -324,8 +330,8 @@ def readback(package, manifest, operator_revision, evidence, part, captures, tar
         and status["returncode"] in (0, 1)
         and status["timed_out"] is False
     )
-    _, limit, _, slot = commands.readback_spec(bindings, phase, part, manifest)
-    if part in commands.REFUSAL_OUTPUTS:
+    if part in commands.refusal_outputs(phase):
+        limit, slot = commands.REFUSAL_OUTPUTS[part][1], phase + ".refusal." + part
         # Refusal evidence belongs to a refused phase. A clean one has none to read.
         if status["returncode"] != 1:
             raise RefusalEvidenceRefused("phase-not-refused")
@@ -333,6 +339,8 @@ def readback(package, manifest, operator_revision, evidence, part, captures, tar
         # Without that record a stream leaf says nothing about this invocation.
         if part != "drift-status" and not (evidence / (phase + ".refusal.drift-status")).is_file():
             raise RefusalEvidenceRefused("capture-status-not-read")
+    else:
+        _, limit, _, slot = commands.readback_spec(bindings, phase, part, manifest)
     argv = readback_argv(bindings, phase, part, manifest, target, alias)
     name = phase + "-readback-" + part
     result, raw, err = capture(name, captures, argv, 45, limit, run=run)

@@ -2662,11 +2662,21 @@ MUTANTS += (
      'if part != "drift-status" and not', "if False and not",
      STAGING_TEST + "test_verification_pair_owns_outputs_from_a_different_caller_cwd"
      "[occupied-launch-drift]"),
-    ("refusal evidence keeps its own evidence slot",
-     "scripts.ops.claude_read_commands:readback_spec",
+    ("refusal evidence keeps its own evidence slot", STAGING + "readback",
      'phase + ".refusal." + part', 'phase + "." + part + ".json"',
      STAGING_TEST + "test_verification_pair_owns_outputs_from_a_different_caller_cwd"
      "[launch-drift-refused]"),
+    ("d2-verify's capture is the one its own script gives the guard",
+     "scripts.ops.claude_read_commands:refusal_capture",
+     '"d2-verify": REFUSAL_CAPTURES[1]', '"d2-verify": REFUSAL_CAPTURES[0]',
+     STAGING_TEST + "test_refusal_readbacks_follow_the_guard_placement"),
+    ("a checked metadata collection has no refusal evidence to read", METADATA + "readback",
+     'if status["returncode"] != 1:', "if False:",
+     METADATA_TEST + "test_refused_collection_drift_capture_is_read_back_status_first[accept]"),
+    ("a metadata stream leaf is not read before the guard's own status", METADATA + "readback",
+     'if part != "drift-status" and not (captures', "if False and not (captures",
+     METADATA_TEST
+     + "test_refused_collection_drift_capture_is_read_back_status_first[guard-refused]"),
 )
 
 if __name__ == "__main__":

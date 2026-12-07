@@ -408,20 +408,38 @@ class Bindings:
         }
 
 
-# G1's retained capture in the claimed phase directory. Readable only after
-# the phase completed with status 1; a checked phase has nothing to retrieve.
+# G1's retained capture below a staged directory. Readable only after the
+# step completed with status 1; a checked step has nothing to retrieve.
 REFUSAL_OUTPUTS = MappingProxyType(
     {
-        "drift-status": ("PHASE_DIRECTORY", "drift/status.json", 256),
-        "drift-stdout": ("PHASE_DIRECTORY", "drift/stdout", 4096),
-        "drift-stderr": ("PHASE_DIRECTORY", "drift/stderr", 4096),
+        "drift-status": ("status.json", 256),
+        "drift-stdout": ("stdout", 4096),
+        "drift-stderr": ("stderr", 4096),
     }
 )
+REFUSAL_CAPTURES = ("drift", "drift-d2/after-record")
+
+
+def refusal_capture(phase):
+    """Where a phase's G1 retains its capture; `d2-preserve` has none of its own."""
+    return {"d2-preserve": None, "d2-verify": REFUSAL_CAPTURES[1]}.get(phase, REFUSAL_CAPTURES[0])
 
 
 def refusal_outputs(phase):
-    """The D2 phases do not run the guard in their own directory's `drift`."""
-    return {} if phase in ("d2-preserve", "d2-verify") else REFUSAL_OUTPUTS
+    return {} if refusal_capture(phase) is None else REFUSAL_OUTPUTS
+
+
+def staged_read_command(name, capture, part):
+    """Read one capture leaf where staging put it: below the guest's own `$HOME`."""
+    require(
+        type(name) is str
+        and re.fullmatch(r"[a-z][a-z0-9-]{0,127}", name)
+        and capture in REFUSAL_CAPTURES
+        and part in REFUSAL_OUTPUTS
+    )
+    leaf, limit = REFUSAL_OUTPUTS[part]
+    reader = shlex.join(["/usr/bin/python3", "-I", "-S", "-B", "-c", _READ_CODE])
+    return f'cd "$HOME/{name}" && {reader} "$PWD/{capture}/{leaf}" operator {limit}'
 
 
 INSTALLATION_FIELDS = (
@@ -1828,10 +1846,8 @@ def remote_name(bindings, phase, manifest):
 
 
 def readback_spec(bindings, phase, part, manifest):
-    require(phase in PHASES and type(part) is str)
-    refusal = part in refusal_outputs(phase)
-    require(refusal or part in PHASES[phase].outputs)
-    variable, suffix, limit = (REFUSAL_OUTPUTS if refusal else PHASES[phase].outputs)[part]
+    require(phase in PHASES and type(part) is str and part in PHASES[phase].outputs)
+    variable, suffix, limit = PHASES[phase].outputs[part]
     base = {
         "CONTROLLER_W": bindings.controller_workspace,
         "CLAUDE_W": bindings.launch_workspace,
@@ -1858,9 +1874,7 @@ def readback_spec(bindings, phase, part, manifest):
     }
     slot = slots.get(
         (phase, part),
-        phase + ".refusal." + part
-        if refusal
-        else phase + ".command." + part
+        phase + ".command." + part
         if part in ("stdout", "stderr")
         else phase + "." + part + ".json",
     )
