@@ -162,6 +162,8 @@ if mode in ("preflight","mkdir") and name.endswith(mode):raise SystemExit(1)
 if "-readback-" in name:
     part=name.rsplit("-readback-",1)[1]
     if mode=="guard-unowned" and part=="drift-status":raise SystemExit(1)
+    if mode=="guard-warned" and part=="drift-status":sys.stderr.write("warning")
+    if mode=="guard-long" and part=="drift-status":sys.stdout.buffer.write(b"x"*257)
     sys.stdout.buffer.write(b"x"*4097 if mode=="guard-oversized" and part=="drift-stdout"
                             else ("retained "+part+"\\n").encode())
     raise SystemExit(0)
@@ -551,7 +553,28 @@ runpy.run_path({metadata.__file__!r},run_name="__main__")
     ] is (code == 0)
 
 
-@pytest.mark.parametrize("mode", ["guard-refused", "guard-oversized", "guard-unowned", "accept"])
+@pytest.mark.parametrize("receipt", [
+    {"completed": True, "returncode": True, "timed_out": False},
+    {"completed": True, "returncode": 1, "timed_out": True},
+    {"completed": True, "returncode": 1, "timed_out": False, "extra": 1},
+    {"completed": True, "returncode": 2, "timed_out": False},
+])
+def test_refusal_readback_needs_the_exact_native_receipt(tmp_path, world, monkeypatch, receipt):
+    package, manifest, history, _ = compile_world(tmp_path, world)
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    calls = process_double(tmp_path, monkeypatch, "guard-refused")
+    metadata.transport(package, manifest, metadata.revision(), history, captures)
+    (captures / "metadata-native.status.json").write_bytes(session.json_bytes(receipt))
+    with pytest.raises(commands.Refused) as refused:
+        metadata.readback(
+            package, manifest, metadata.revision(), history, captures, "drift-status"
+        )
+    assert type(refused.value) is commands.Refused and len(calls) == 4
+
+
+@pytest.mark.parametrize("mode", ["guard-refused", "guard-oversized", "guard-unowned",
+                                  "guard-warned", "guard-long", "accept"])
 def test_refused_collection_drift_capture_is_read_back_status_first(
     tmp_path, world, monkeypatch, mode
 ):
@@ -584,10 +607,13 @@ def test_refused_collection_drift_capture_is_read_back_status_first(
     assert len(calls) == 4
     with pytest.raises(commands.Refused):
         readback("status")
-    if mode == "guard-unowned":
+    if mode in ("guard-unowned", "guard-warned", "guard-long"):
+        # A status read that did not pass its checks unlocks nothing, even
+        # when the transport itself exited zero.
         with pytest.raises(commands.Refused) as missing:
             readback("drift-status")
         assert type(missing.value) is commands.Refused and len(calls) == 5
+        assert not (captures / "metadata.refusal.drift-status").exists()
         with pytest.raises(commands.Refused) as unowned:
             readback("drift-stdout")
         assert str(unowned.value) == "refusal-evidence-refused capture-status-not-read"
@@ -595,7 +621,7 @@ def test_refused_collection_drift_capture_is_read_back_status_first(
         return
     zero = {"completed": True, "returncode": 0, "timed_out": False}
     assert readback("drift-status") == zero
-    assert (captures / "metadata-readback-drift-status.stdout").read_bytes() == (
+    assert (captures / "metadata.refusal.drift-status").read_bytes() == (
         b"retained drift-status\n"
     )
     if mode == "guard-oversized":

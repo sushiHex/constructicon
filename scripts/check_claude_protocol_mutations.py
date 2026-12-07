@@ -2671,10 +2671,10 @@ MUTANTS += (
      '"d2-verify": REFUSAL_CAPTURES[1]', '"d2-verify": REFUSAL_CAPTURES[0]',
      STAGING_TEST + "test_refusal_readbacks_follow_the_guard_placement"),
     ("a checked metadata collection has no refusal evidence to read", METADATA + "readback",
-     'if status.get("returncode") != 1:', "if False:",
+     'if status["returncode"] != 1:', "if False:",
      METADATA_TEST + "test_refused_collection_drift_capture_is_read_back_status_first[accept]"),
     ("a metadata stream leaf is not read before the guard's own status", METADATA + "readback",
-     'if part != "drift-status" and not (', "if False and not (",
+     'if part != "drift-status" and not (captures', "if False and not (captures",
      METADATA_TEST
      + "test_refused_collection_drift_capture_is_read_back_status_first[guard-refused]"),
 )

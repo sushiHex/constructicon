@@ -335,7 +335,8 @@ After a phase completes with status 1, `readback` also accepts the parts
 which runs no guard of its own. They read the drift guard's retained capture
 below the directory staging created for that phase: `drift`, or
 `drift-d2/after-record` for `d2-verify`. The read starts from the guest's own
-`$HOME`, as staging did, so no operator-supplied path selects the directory.
+`$HOME`, as staging did, so no operator-supplied absolute path is involved. A
+home that changed between staging and readback is not detected.
 The parts are bounded at 256, 4096 and 4096 bytes. The step does not rerun the guard or any
 phase command, and it releases nothing: the phase stays refused. Read
 `drift-status` first. The guard writes it last and only into a capture it
@@ -548,8 +549,8 @@ python -I -B scripts/ops/read_metadata_session.py readback \
 `readback` applies only after `transport` completed with status 1. It accepts
 `drift-status`, then `drift-stdout` and `drift-stderr`, under the rules and
 bounds of the READ entry's refusal readback above, and retains each as
-`metadata-readback-PART.stdout` in the same capture directory. It reruns
-nothing. A status 1 from an invalid observation shows a passing guard.
+`metadata.refusal.PART` in the same capture directory, only after the read
+passed its checks. It reruns nothing. A status 1 from an invalid observation shows a passing guard.
 
 The private history contains exact `read-context.json`, `bindings.json` and
 `authorization-candidate.json` bytes. The request binds their hashes and checks

@@ -299,14 +299,19 @@ def readback(package, manifest, expected_revision, history, captures, part):
         and part in commands.REFUSAL_OUTPUTS
     )
     status = parsed(bounded(captures / "metadata-native.status.json", 256))
-    require(type(status) is dict and status.get("completed") is True)
-    if status.get("returncode") != 1:
+    require(
+        type(status) is dict
+        and set(status) == {"completed", "returncode", "timed_out"}
+        and status["completed"] is True
+        and type(status["returncode"]) is int
+        and status["returncode"] in (0, 1)
+        and status["timed_out"] is False
+    )
+    if status["returncode"] != 1:
         raise session.RefusalEvidenceRefused("phase-not-refused")
     # The guard writes its status last, and only into a capture it created.
-    first = captures / "metadata-readback-drift-status.status.json"
-    if part != "drift-status" and not (
-        first.is_file() and commands.completed_zero(parsed(bounded(first, 256)))
-    ):
+    # Only a checked read leaves this leaf; a capture receipt alone does not.
+    if part != "drift-status" and not (captures / "metadata.refusal.drift-status").is_file():
         raise session.RefusalEvidenceRefused("capture-status-not-read")
     fresh = request["fresh"]
     argv = [
@@ -316,10 +321,11 @@ def readback(package, manifest, expected_revision, history, captures, part):
         + " && "
         + commands.staged_read_command(staged_name(fresh, manifest), "drift", part),
     ]
-    result, _, err = session.capture(
+    result, raw, err = session.capture(
         "metadata-readback-" + part, captures, argv, 45, commands.REFUSAL_OUTPUTS[part][1]
     )
     require(commands.completed_zero(result) and err == b"")
+    session.retain(captures / ("metadata.refusal." + part), raw)
     return result
 
 
