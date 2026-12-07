@@ -16,6 +16,26 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## The revision-unit record's open questions are decided (#438)
+
+The status line of `docs/designs/REVISION_UNITS.md` said three questions
+remained open. They were decided on 2026-11-22: the S3-4 exception for F2 and
+F4 is withheld, a store-law source change requires a fresh authenticated
+startup, and a launcher split joins a later requalification. The status line
+now says so and links the decision. The accepted body is unchanged, so its
+closing paragraph and the older handoff section "Revision-unit coverage is
+recorded as a proposal" still read as written at the time.
+
+The issue body's ordering is also out of date: the exporter (#440, #441), the
+run permit (#435) and the refusal code (#428, #435) merged without revision
+units. No extraction, pin narrowing or freeze exception exists. #438 stays
+open only for a scoped implementation proposal, if one is wanted.
+
+One question is unrecorded. The 2026-11-22 decision keeps `codex.py` and
+`codex_protocol.py` frozen, and the vendor pin change #476 edited both on
+2026-12-02. No record says whether #476 was an exception or the freeze ended
+when #78 closed. It is with the owner on #438.
+
 ## The real guest reader runs on the refusal readback paths in Linux CI
 
 The two #532 entries below record that the guest-side protected reader was
