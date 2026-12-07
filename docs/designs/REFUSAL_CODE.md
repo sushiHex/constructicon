@@ -1,10 +1,10 @@
 # Refusal code — the guard that fired, carried to the operator
 
-**Status:** proposal, 2026-11-12. Not accepted; nothing here is implemented or
-authorized. Source references are to `main` at `c9f0c84`. It changes no
-invariant and loosens no guard. One independent review pass is recorded at the
-end. It withdrew three parts of the first draft, and this version is smaller
-for it.
+**Status:** implemented by PRs #428 (`9dea4da`) and #435 (`ffc1c72`),
+2026-11-14 and 2026-11-15, as `core/refusal.py`. The text below is the
+2026-11-12 proposal as written. Source references are to `main` at `c9f0c84`
+and have since moved. One independent review pass is recorded at the end. It
+withdrew three parts of the first draft, and this version is smaller for it.
 
 ## The problem
 
