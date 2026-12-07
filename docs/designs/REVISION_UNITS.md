@@ -2,7 +2,12 @@
 
 **Status: the owner selected option 1, the preservation contract, on
 2026-11-16 ([decision record](https://github.com/sushiHex/constructicon/issues/438#issuecomment-6914406199));
-the other three questions remain open.** Prepared for
+the other three questions were decided on 2026-11-22
+([decision record](https://github.com/sushiHex/constructicon/issues/438#issuecomment-7094778590)):
+the S3-4 exception for F2 and F4 is withheld, a store-law source change
+requires a fresh authenticated startup, and a launcher split joins a later
+requalification. The body below is the accepted text and still describes
+those three as open.** Prepared for
 [#438](https://github.com/sushiHex/constructicon/issues/438), against
 `558dc44d04174f7241ed8a255a63bf602ba8fa4a` on 2026-11-16.
 This record proposes a contract; it accepts no boundary and changes no identity.
