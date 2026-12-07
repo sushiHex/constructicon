@@ -331,9 +331,12 @@ receipt, actual-pin or owner checks. Failed native transport returns nonzero
 while retaining its status and bounded captures.
 
 After a phase completes with status 1, `readback` also accepts the parts
-`drift-status`, `drift-stdout` and `drift-stderr`, except for the two D2 phases.
-They read the drift guard's retained capture from that phase's own directory,
-bounded at 256, 4096 and 4096 bytes. The step does not rerun the guard or any
+`drift-status`, `drift-stdout` and `drift-stderr`, except for `d2-preserve`,
+which runs no guard of its own. They read the drift guard's retained capture
+below the directory staging created for that phase: `drift`, or
+`drift-d2/after-record` for `d2-verify`. The read starts from the guest's own
+`$HOME`, as staging did, so no operator-supplied path selects the directory.
+The parts are bounded at 256, 4096 and 4096 bytes. The step does not rerun the guard or any
 phase command, and it releases nothing: the phase stays refused. Read
 `drift-status` first. The guard writes it last and only into a capture it
 created, so the two stream parts are refused as `capture-status-not-read` until
@@ -346,6 +349,8 @@ stderr. Attribution rests on host custody, as for every readback: the staged
 phase directory must be the one this session created and must stay in place
 until collection. The retrieved bytes are private diagnostics. Keep them with
 the other captures.
+
+The metadata-only session below has the same step for its own guard.
 
 ## Source bytes before host use
 
@@ -511,7 +516,8 @@ artifacts; portable tests exercise missing, refusing and bounded publication pat
 
 ## Metadata-only session
 
-`read_metadata_session.py` compiles, transports or checks one fixed collection.
+`read_metadata_session.py` compiles, transports or checks one fixed collection,
+and reads back a refused collection's drift capture.
 It shares the READ entry's existing private staging, SSH/SCP arguments and
 closed-stdin capture boundary. There is no successor, retry, VM operation,
 installation, store acquisition, login or vendor/model execution.
@@ -532,7 +538,18 @@ python -I -B scripts/ops/read_metadata_session.py check \
   --package PACKAGE_DIR --manifest PACKAGE_SHA256 \
   --history PRIVATE_HISTORY_DIR --captures PRIVATE_CAPTURE_DIR \
   --revision REVIEWED_SOURCE_REVISION < /dev/null
+
+python -I -B scripts/ops/read_metadata_session.py readback \
+  --package PACKAGE_DIR --manifest PACKAGE_SHA256 \
+  --history PRIVATE_HISTORY_DIR --captures PRIVATE_CAPTURE_DIR \
+  --revision REVIEWED_SOURCE_REVISION --part drift-status < /dev/null
 ```
+
+`readback` applies only after `transport` completed with status 1. It accepts
+`drift-status`, then `drift-stdout` and `drift-stderr`, under the rules and
+bounds of the READ entry's refusal readback above, and retains each as
+`metadata-readback-PART.stdout` in the same capture directory. It reruns
+nothing. A status 1 from an invalid observation shows a passing guard.
 
 The private history contains exact `read-context.json`, `bindings.json` and
 `authorization-candidate.json` bytes. The request binds their hashes and checks

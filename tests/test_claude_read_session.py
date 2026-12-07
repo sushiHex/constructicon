@@ -245,6 +245,11 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fa
                 read_command = program.split(" && ", 1)[1]
                 _, guest_path, owner, limit = shlex.split(read_command)[-4:]
                 assert owner == "operator"
+                if read_command.startswith("cd "):
+                    # A staged leaf is named from the directory staging created.
+                    assert read_command.startswith(f'cd "$HOME/{directory.name}" && ')
+                    assert guest_path.startswith("$PWD/")
+                    guest_path = f"/home/fixture/{directory.name}/" + guest_path[5:]
                 relative = Path(guest_path).relative_to("/home/fixture")
                 if not (home / relative).exists():
                     return subprocess.CompletedProcess(argv, 1)
@@ -325,13 +330,18 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fa
                 assert (evidence / slot).read_bytes() == raw
             assert len(argv_seen) == 7
             for argv in argv_seen[4:]:
-                # Only the boot test and the protected read cross the boundary.
-                boot_test, read = argv[-1].split(" && ")
+                # Only the boot test and the protected read cross the boundary,
+                # and the read starts from the directory staging created.
+                boot_test, staged, read = argv[-1].split(" && ")
                 assert boot_test.startswith(
                     'test "$(/usr/bin/cat /proc/sys/kernel/random/boot_id)"')
+                assert staged == f'cd "$HOME/{directory.name}"'
+                assert read.endswith((' "$PWD/drift/status.json" operator 256',
+                                      ' "$PWD/drift/stdout" operator 4096',
+                                      ' "$PWD/drift/stderr" operator 4096'))
                 reader = shlex.split(read)
                 assert reader[:5] == ["/usr/bin/python3", "-I", "-S", "-B", "-c"]
-                assert reader[-3].startswith(directory.name.join(("/home/fixture/", "/drift/")))
+                assert reader[5] == commands._READ_CODE and len(reader) == 9
                 assert reader[-2:] in (["operator", "256"], ["operator", "4096"])
             added = {p.name for p in evidence.iterdir()} - before
             assert all(name.startswith("launch-verify-readback-drift-")
@@ -375,7 +385,7 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fa
                 package, manifest, revision, evidence, "verification", captures, target, alias,
                 run=fake_host,
             )
-        except commands.Refused:
+        except (commands.Refused, OSError):
             assert diagnostic
         else:
             assert not diagnostic, "a zero-exit readback warning must refuse"
@@ -433,13 +443,46 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fa
     assert drift_calls.read_bytes() == (b"x" if fault == "occupied-launch-drift" else b"xx")
 
 
-def test_refusal_readbacks_follow_the_guard_placement():
-    """The D2 phases run no guard in their own `drift`, so they declare none."""
+def test_refusal_readbacks_follow_the_guard_placement(consumer_world):
+    """Each phase's declared capture is where its own generated script points G1."""
+    record, evidence = consumer_world
+    bindings = commands.Bindings.from_dict(record)
+    placed = {
+        "drift": b'\nDRIFT_CAPTURE="$PWD/drift"\n',
+        "drift-d2/after-record": (
+            b'DRIFT_RECORDS="$D2_PHASE_ROOT/drift-d2"\n',
+            b'DRIFT_CAPTURE="$DRIFT_RECORDS/after-record"\n',
+            b'readonly D2_PHASE_ROOT="$PWD"\n',
+        ),
+    }
+    guard = commands._fence("guard", "G1: private drift boundary").encode()
+    compiled = set()
     for phase in commands.PHASES:
+        capture = commands.refusal_capture(phase)
         declared = commands.refusal_outputs(phase)
-        assert declared == ({} if phase in ("d2-preserve", "d2-verify")
-                            else commands.REFUSAL_OUTPUTS)
+        assert declared == ({} if phase == "d2-preserve" else commands.REFUSAL_OUTPUTS)
         assert not set(declared) & set(commands.PHASES[phase].outputs)
+        try:
+            script = commands.compile_phase(bindings, phase, evidence)
+        except (commands.Refused, OSError):
+            continue
+        compiled.add(phase)
+        assert script.count(b"DRIFT_CAPTURE=") == script.count(guard) == (capture is not None)
+        for line in [placed[capture]] if capture == "drift" else placed.get(capture, ()):
+            assert script.count(line) == 1, (phase, line)
+    assert compiled >= {"d2-preserve", "d2-verify", "controller-verify", "launch-verify"}
+    argv = session.readback_argv(bindings, "d2-verify", "drift-stdout", "a" * 64,
+                                 "fixture@127.0.0.1", "offline-fixture")
+    name = commands.remote_name(bindings, "d2-verify", "a" * 64)
+    assert argv[-1].split(" && ")[1] == f'cd "$HOME/{name}"'
+    assert argv[-1].endswith(' "$PWD/drift-d2/after-record/stdout" operator 4096')
+    with pytest.raises(commands.Refused):
+        session.readback_argv(bindings, "d2-preserve", "drift-stdout", "a" * 64,
+                              "fixture@127.0.0.1", "offline-fixture")
+    for name, capture, part in (("Bad", "drift", "drift-stdout"), ("ok", "other", "drift-stdout"),
+                                ("ok", "drift", "stdout"), ("ok/../x", "drift", "drift-stdout")):
+        with pytest.raises(commands.Refused):
+            commands.staged_read_command(name, capture, part)
 
 
 def test_isolated_real_entry_compiles_exclusive_package(tmp_path):

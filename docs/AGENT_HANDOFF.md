@@ -16,6 +16,25 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Every operator drift guard's refusal capture can be read back (#532)
+
+This completes #532. The step from #537 now also covers `d2-verify`, whose
+guard captures at `drift-d2/after-record`, and the metadata-only session, which
+gains a `readback` action for its own guard. `d2-preserve` runs no guard of its
+own and declares nothing; a test compiles each phase and checks the declared
+capture against the script's own `DRIFT_CAPTURE` assignment.
+
+Both sessions now build the read with one command,
+`claude_read_commands.staged_read_command`. It changes into `$HOME/NAME`, the
+directory staging created, and reads `$PWD/CAPTURE/LEAF` with the existing
+protected reader. No operator-supplied path selects the directory, so the limit
+recorded below for #537, that staging and readback each derive the remote home,
+no longer applies to these parts. It still applies to the older report
+readbacks.
+
+Still true: status 1 does not say which step refused, and the guest-side
+reader is substituted in the tests. The window does not collect these parts.
+
 ## A refused Claude READ phase's drift capture can be read back (#532)
 
 An inventory at `be556de` found most of #532 already held: after a completed

@@ -287,10 +287,46 @@ def context_bytes(manifest, request, pins):
     )
 
 
+def staged_name(fresh, manifest):
+    return fresh["namespace"] + "-metadata-" + manifest[:16]
+
+
+def readback(package, manifest, expected_revision, history, captures, part):
+    """Read one leaf of the refused collection's own drift capture; rerun nothing."""
+    request, pins = package_checked(package, manifest, expected_revision, history)
+    require(
+        bounded(captures / "metadata-context.json", 2048) == context_bytes(manifest, request, pins)
+        and part in commands.REFUSAL_OUTPUTS
+    )
+    status = parsed(bounded(captures / "metadata-native.status.json", 256))
+    require(type(status) is dict and status.get("completed") is True)
+    if status.get("returncode") != 1:
+        raise session.RefusalEvidenceRefused("phase-not-refused")
+    # The guard writes its status last, and only into a capture it created.
+    first = captures / "metadata-readback-drift-status.status.json"
+    if part != "drift-status" and not (
+        first.is_file() and commands.completed_zero(parsed(bounded(first, 256)))
+    ):
+        raise session.RefusalEvidenceRefused("capture-status-not-read")
+    fresh = request["fresh"]
+    argv = [
+        session.SSH, "-T", *session.ssh_options(fresh["alias"]), fresh["target"],
+        'test "$(/usr/bin/cat /proc/sys/kernel/random/boot_id)" = '
+        + shlex.quote(fresh["boot"])
+        + " && "
+        + commands.staged_read_command(staged_name(fresh, manifest), "drift", part),
+    ]
+    result, _, err = session.capture(
+        "metadata-readback-" + part, captures, argv, 45, commands.REFUSAL_OUTPUTS[part][1]
+    )
+    require(commands.completed_zero(result) and err == b"")
+    return result
+
+
 def transport(package, manifest, expected_revision, history, captures):
     request, pins = package_checked(package, manifest, expected_revision, history)
     fresh = request["fresh"]
-    name = fresh["namespace"] + "-metadata-" + manifest[:16]
+    name = staged_name(fresh, manifest)
     argv = session.staging_commands(package, manifest, name, fresh["target"], fresh["alias"])
     session.retain(captures / "metadata-context.json", context_bytes(manifest, request, pins))
     session.stage("metadata", captures, argv, name)
@@ -458,10 +494,11 @@ class _Parser(argparse.ArgumentParser):
 
 def main():
     parser = _Parser(add_help=False, allow_abbrev=False)
-    parser.add_argument("action", choices=("describe", "compile", "transport", "check"))
+    parser.add_argument("action", choices=("describe", "compile", "transport", "check", "readback")
+    )
     for name in ("request", "history", "out", "package", "captures"):
         parser.add_argument("--" + name, type=Path)
-    for name in ("revision", "manifest"):
+    for name in ("revision", "manifest", "part"):
         parser.add_argument("--" + name)
     args = parser.parse_args()
     if args.action == "describe":
@@ -485,6 +522,11 @@ def main():
                 args.package, args.manifest, args.revision, args.history, args.captures
             )
             code = 0 if commands.completed_zero(result) else 1
+        elif args.action == "readback":
+            result = readback(
+                args.package, args.manifest, args.revision, args.history, args.captures, args.part
+            )
+            code = 0
         else:
             result = check(args.package, args.manifest, args.revision, args.history, args.captures)
             code = 0 if result["collection_checked"] else 1
@@ -497,6 +539,9 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except session.StagingPreflightRefused as error:
         print("metadata step refused: " + error.reason, file=sys.stderr)
+        raise SystemExit(1) from None
+    except session.RefusalEvidenceRefused as error:
+        print(error.reason, file=sys.stderr)
         raise SystemExit(1) from None
     except Exception:
         print("metadata step refused", file=sys.stderr)

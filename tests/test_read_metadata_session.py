@@ -159,6 +159,15 @@ name,response,mode,log,*argv=sys.argv[1:]
 assert sys.stdin.buffer.read()==b""
 pathlib.Path(log).write_text(json.dumps(argv))
 if mode in ("preflight","mkdir") and name.endswith(mode):raise SystemExit(1)
+if "-readback-" in name:
+    part=name.rsplit("-readback-",1)[1]
+    if mode=="guard-unowned" and part=="drift-status":raise SystemExit(1)
+    sys.stdout.buffer.write(b"x"*4097 if mode=="guard-oversized" and part=="drift-stdout"
+                            else ("retained "+part+"\\n").encode())
+    raise SystemExit(0)
+if mode.startswith("guard-") and name.endswith("native"):
+    sys.stderr.write("drift-guard-refused\\n")
+    raise SystemExit(1)
 if name.endswith("native"):
     if mode=="timeout":time.sleep(2)
     if mode not in ("empty","exit255"):
@@ -540,6 +549,82 @@ runpy.run_path({metadata.__file__!r},run_name="__main__")
     assert metadata.check(package, manifest, metadata.revision(), history, captures)[
         "collection_checked"
     ] is (code == 0)
+
+
+@pytest.mark.parametrize("mode", ["guard-refused", "guard-oversized", "guard-unowned", "accept"])
+def test_refused_collection_drift_capture_is_read_back_status_first(
+    tmp_path, world, monkeypatch, mode
+):
+    """Fixed argv and refusals only; the guest reader and guard are not run here."""
+    package, manifest, history, request = compile_world(tmp_path, world)
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    calls = process_double(tmp_path, monkeypatch, mode)
+    status = metadata.transport(package, manifest, metadata.revision(), history, captures)
+
+    def readback(part):
+        return metadata.readback(
+            package, manifest, metadata.revision(), history, captures, part
+        )
+
+    if mode == "accept":
+        for part in commands.REFUSAL_OUTPUTS:
+            with pytest.raises(commands.Refused) as clean:
+                readback(part)
+            assert str(clean.value) == "refusal-evidence-refused phase-not-refused"
+        assert len(calls) == 4
+        return
+    assert status == {"completed": True, "returncode": 1, "timed_out": False}
+    with pytest.raises(commands.Refused):
+        metadata.check(package, manifest, metadata.revision(), history, captures)
+    for part in ("drift-stdout", "drift-stderr"):
+        with pytest.raises(commands.Refused) as early:
+            readback(part)
+        assert str(early.value) == "refusal-evidence-refused capture-status-not-read"
+    assert len(calls) == 4
+    with pytest.raises(commands.Refused):
+        readback("status")
+    if mode == "guard-unowned":
+        with pytest.raises(commands.Refused) as missing:
+            readback("drift-status")
+        assert type(missing.value) is commands.Refused and len(calls) == 5
+        with pytest.raises(commands.Refused) as unowned:
+            readback("drift-stdout")
+        assert str(unowned.value) == "refusal-evidence-refused capture-status-not-read"
+        assert len(calls) == 5
+        return
+    zero = {"completed": True, "returncode": 0, "timed_out": False}
+    assert readback("drift-status") == zero
+    assert (captures / "metadata-readback-drift-status.stdout").read_bytes() == (
+        b"retained drift-status\n"
+    )
+    if mode == "guard-oversized":
+        with pytest.raises(commands.Refused):
+            readback("drift-stdout")
+    else:
+        assert readback("drift-stdout") == zero
+    assert readback("drift-stderr") == zero
+    assert [name for name, _ in calls[4:]] == [
+        "metadata-readback-drift-status",
+        "metadata-readback-drift-stdout",
+        "metadata-readback-drift-stderr",
+    ]
+    fresh = request["fresh"]
+    name = fresh["namespace"] + "-metadata-" + manifest[:16]
+    staging = calls[3][1]
+    assert staging[-1].startswith(f'cd "$HOME/{name}" && ')
+    for (_, argv), (leaf, limit) in zip(
+        calls[4:], commands.REFUSAL_OUTPUTS.values(), strict=True
+    ):
+        assert argv[:-1] == staging[:-1]
+        boot_test, staged, read = argv[-1].split(" && ")
+        assert boot_test == (
+            'test "$(/usr/bin/cat /proc/sys/kernel/random/boot_id)" = ' + fresh["boot"]
+        )
+        assert staged == f'cd "$HOME/{name}"'
+        assert read.endswith(f' "$PWD/drift/{leaf}" operator {limit}')
+    with pytest.raises(commands.Refused):
+        metadata.check(package, manifest, metadata.revision(), history, captures)
 
 
 def test_old_read_transport_delegates_with_unchanged_exact_argv(tmp_path):
