@@ -1,0 +1,255 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="3147" viewBox="0 0 440 3147" role="img" aria-label="How Constructicon works">
+<foreignObject width="100%" height="100%">
+<div xmlns="http://www.w3.org/1999/xhtml" class="hiw" data-theme="light" data-layout="stack">
+<style>
+  /* ---- Themes ---------------------------------------------------------- */
+  :root, [data-theme="dark"] {
+    color-scheme: dark;
+    --page:#070e1a;
+    --panel:radial-gradient(ellipse at 18% 0%,#182642 0%,#0d182a 47%,#0b1526 100%);
+    --panel-line:#263651;
+    --panel-shadow:0 28px 90px rgba(0,0,0,.4);
+    --card:linear-gradient(155deg,#172741,#111e32 75%);
+    --card-line:#2b3c56;
+    --node:#101c2e;
+    --node-line:#30415c;
+    --ink:#edf3ff;
+    --muted:#bdc9db;
+    --faint:#8d9bb2;
+    --rule:#293952;
+    --conn:#7d8ea9;
+    --mark-bg:#0c1627;
+    --journal:#86b4ff; --indigo:#aaa5ff; --teal:#62dfc9; --amber:#ffd18b; --slate:#c1cfe2; --red:#ff9aa2;
+    --tint:16%; --edge:42%;
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --page:#e9eef5;
+    --panel:linear-gradient(180deg,#f8f9fc,#f2f5f9);
+    --panel-line:#dce3ed;
+    --panel-shadow:0 24px 72px rgba(31,47,75,.12);
+    --card:#ffffff;
+    --card-line:#d9e1eb;
+    --node:#ffffff;
+    --node-line:#e0e6ee;
+    --ink:#18243a;
+    --muted:#46546a;
+    --faint:#66748a;
+    --rule:#d9e1eb;
+    --conn:#8a9ab1;
+    --mark-bg:#f4f6fa;
+    --journal:#2c5fbf; --indigo:#4f48c4; --teal:#0f766b; --amber:#9a5c06; --slate:#42516a; --red:#b3343f;
+    --tint:8%; --edge:30%;
+  }
+
+  /* ---- Frame ----------------------------------------------------------- */
+  * { box-sizing:border-box }
+  .hiw { margin:0; padding:40px; background:var(--page); color:var(--ink);
+         font-family:Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         -webkit-font-smoothing:antialiased }
+  main { width:1280px; margin:0 auto; padding:44px 44px 36px; background:var(--panel);
+         border:1px solid var(--panel-line); border-radius:28px; box-shadow:var(--panel-shadow) }
+  code, .mono { font-family:ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace }
+  code { font-size:.92em }
+
+  header { display:flex; align-items:flex-end; justify-content:space-between; gap:32px;
+           padding-bottom:26px; margin-bottom:30px; border-bottom:1px solid var(--rule) }
+  .eyebrow { margin:0 0 10px; color:var(--indigo); font-size:13px; font-weight:800; letter-spacing:.16em; text-transform:uppercase }
+  h1 { margin:0; font-size:42px; line-height:1.05; letter-spacing:-.035em }
+  .subtitle { margin:10px 0 0; color:var(--muted); font-size:18px; line-height:1.45 }
+  .motto { white-space:nowrap; padding:10px 16px; border-radius:999px; font-size:13px; font-weight:800; letter-spacing:.08em;
+           color:var(--indigo); border:1px solid color-mix(in srgb,var(--indigo) var(--edge),transparent);
+           background:color-mix(in srgb,var(--indigo) var(--tint),transparent) }
+
+  /* ---- Stages ---------------------------------------------------------- */
+  /* Four columns, four shared rows (head, happy path, journal rail, off-path lane).
+     Each card spans all rows as a subgrid, so the rail and the lane line up across cards. */
+  .stages { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); grid-template-rows:auto 1fr auto auto;
+            column-gap:36px; row-gap:0 }
+  .stage { --a:var(--slate); position:relative; grid-row:1 / 5; display:grid; grid-template-rows:subgrid; grid-template-columns:minmax(0,1fr);
+           padding:20px 16px 16px; background:var(--card); border:1px solid var(--card-line);
+           border-top:4px solid var(--a); border-radius:20px; box-shadow:0 10px 28px rgba(0,0,0,.08) }
+  .stage.admit { --a:var(--indigo); grid-column:1 } .stage.run { --a:var(--teal); grid-column:2 }
+  .stage.proof { --a:var(--amber); grid-column:3 }  .stage.apply { --a:var(--slate); grid-column:4 }
+
+  /* stage-to-stage arrow, centred in the gap at head height */
+  .stage:not(.apply)::after { content:""; position:absolute; top:36px; right:-31px; width:24px; height:2px; background:var(--conn) }
+  .stage:not(.apply)::before { content:""; position:absolute; top:32px; right:-31px; width:8px; height:8px;
+           border-top:2px solid var(--conn); border-right:2px solid var(--conn); transform:rotate(45deg) }
+
+  .head { grid-row:1; display:flex; align-items:center; gap:10px; margin-bottom:18px }
+  .num { display:grid; place-items:center; flex:0 0 32px; height:32px; border-radius:10px; font-size:13px; font-weight:850;
+         color:var(--a); background:color-mix(in srgb,var(--a) var(--tint),transparent) }
+  h2 { margin:0; font-size:21px; line-height:1.15; letter-spacing:-.02em }
+  .kicker { margin:3px 0 0; color:var(--faint); font-size:11px; font-weight:750; letter-spacing:.05em; text-transform:uppercase; white-space:nowrap }
+  .head > div { min-width:0 }
+  .mark { display:grid; place-items:center; flex:0 0 34px; height:34px; margin-left:auto; border-radius:12px; color:var(--a);
+          background:var(--mark-bg); border:1px solid color-mix(in srgb,var(--a) var(--edge),transparent) }
+  .mark svg { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+
+  /* ---- Nodes and links --------------------------------------------------- */
+  .path { grid-row:2; display:flex; flex-direction:column }
+  .node { padding:13px 14px; border:1px solid var(--node-line); border-radius:13px; background:var(--node) }
+  .node strong { display:block; font-size:16px; line-height:1.3; letter-spacing:-.01em }
+  .node small { display:block; margin-top:4px; color:var(--muted); font-size:14px; line-height:1.42 }
+  .node.key { border-color:color-mix(in srgb,var(--a) var(--edge),var(--node-line)); background:color-mix(in srgb,var(--a) var(--tint),var(--node)) }
+  .node.key strong { color:var(--a) }
+  .node.gate { text-align:center; border-style:dashed }
+  .gate-label { display:block; margin-bottom:5px; color:var(--faint); font-size:11px; font-weight:850; letter-spacing:.12em; text-transform:uppercase }
+  .node.human { border-style:dashed; border-color:color-mix(in srgb,var(--teal) var(--edge),var(--node-line)) }
+
+  .link { position:relative; height:34px }
+  .link::before { content:""; position:absolute; left:50%; top:4px; bottom:4px; width:2px; margin-left:-1px; background:var(--conn) }
+  .link::after { content:""; position:absolute; left:50%; bottom:4px; width:7px; height:7px; margin-left:-4.5px;
+                 border-right:2px solid var(--conn); border-bottom:2px solid var(--conn); transform:rotate(45deg) }
+  .link.both > i { position:absolute; left:50%; top:4px; width:7px; height:7px; margin-left:-4.5px;
+                   border-left:2px solid var(--conn); border-top:2px solid var(--conn); transform:rotate(45deg) }
+  .link > span { position:absolute; left:calc(50% + 12px); top:50%; transform:translateY(-50%); white-space:nowrap;
+                 color:var(--faint); font-size:12px; font-weight:750; letter-spacing:.05em; text-transform:uppercase }
+  .link.ok > span { color:color-mix(in srgb,var(--teal) 85%,var(--faint)) }
+
+  .chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:10px }
+  .chips span { padding:3px 8px; border-radius:999px; font-size:12px; font-weight:750; color:var(--ink);
+                border:1px solid color-mix(in srgb,var(--a) var(--edge),transparent); background:var(--node) }
+
+  /* ---- Journal rail: one log under every stage --------------------------- */
+  .journal { grid-column:1 / -1; grid-row:3; position:relative; z-index:2; display:grid;
+             grid-template-columns:repeat(4,minmax(0,1fr)); column-gap:36px; padding-top:18px }
+  .journal::before { content:""; position:absolute; left:17px; right:17px; top:calc(18px + 50% - 9px); height:2px;
+                     background:repeating-linear-gradient(90deg,var(--journal) 0 8px,transparent 8px 13px); opacity:.7 }
+  .jcell { position:relative; display:flex; align-items:center; gap:10px; margin:0 17px; padding:9px 12px;
+           border:1px solid color-mix(in srgb,var(--journal) 50%,var(--node-line)); border-radius:12px;
+           background:color-mix(in srgb,var(--journal) calc(var(--tint) * .8),var(--node)) }
+  .jcell svg { flex:0 0 18px; width:18px; height:18px; fill:none; stroke:var(--journal); stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+  .jcell div { min-width:0; font-size:13.5px; line-height:1.35; color:var(--muted) }
+  .jcell b { display:block; color:var(--journal); font-size:10.5px; font-weight:850; letter-spacing:.12em; text-transform:uppercase }
+
+  /* ---- Off-path lane ------------------------------------------------------ */
+  .off { grid-row:4; padding-top:16px }
+  .off-box { position:relative; height:100%; padding:12px 14px; border:1px dashed; border-radius:13px; font-size:14px; line-height:1.42 }
+  .off-box b { display:block; font-size:15px; margin-bottom:3px }
+  .off-tag { display:block; margin-bottom:6px; font-size:11px; font-weight:850; letter-spacing:.12em; text-transform:uppercase }
+  .off.stop .off-box { color:var(--red); border-color:color-mix(in srgb,var(--red) 45%,transparent);
+                       background:color-mix(in srgb,var(--red) var(--tint),transparent) }
+  .off.stop .off-box span:not(.off-tag) { color:var(--muted) }
+  .off.recover .off-box { color:var(--teal); border-color:color-mix(in srgb,var(--teal) 45%,transparent);
+                          background:color-mix(in srgb,var(--teal) calc(var(--tint) * .7),transparent) }
+  .off.recover .off-box span:not(.off-tag) { color:var(--muted) }
+
+  /* ---- Footer ------------------------------------------------------------- */
+  footer { display:grid; grid-template-columns:1fr auto; align-items:center; gap:28px; margin-top:26px; padding:18px 22px;
+           border:1px solid var(--card-line); border-radius:16px; background:var(--node) }
+  footer strong { display:block; margin-bottom:4px; font-size:16px }
+  footer p { margin:0; color:var(--muted); font-size:14.5px; line-height:1.45 }
+  .guard { color:var(--ink); font-size:13px; font-weight:800; letter-spacing:.06em; text-align:right; white-space:nowrap }
+  .guard em { font-style:normal; font-size:1.35em; line-height:0; vertical-align:-.08em; color:var(--faint); padding:0 6px }
+
+  /* Recovery rule under the receipt: a small outcome table */
+  .node.rule, .node.out { margin-top:14px; border-style:dashed }
+  .node.rule dl { display:grid; grid-template-columns:auto 1fr; gap:5px 10px; margin:8px 0 0; font-size:13.5px; line-height:1.3 }
+  .node.rule dt { color:var(--a); font-family:ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace; font-size:12.5px; font-weight:700 }
+  .node.rule dt::after { content:"→"; margin-left:6px; color:var(--faint); font-family:Inter, system-ui, sans-serif }
+  .node.rule dd { margin:0; color:var(--muted) }
+
+  /* ---- Stacked layout for narrow screens: data-layout="stack" on the html element ----
+     One column. Each card still owns four rows (head, path, journal, off-path) plus a
+     30px spacer row, so the journal cells can be placed into their card by row number. */
+  [data-layout="stack"] .hiw { padding:24px }
+  [data-layout="stack"] main { width:440px; padding:30px 22px 24px; border-radius:24px }
+  [data-layout="stack"] header { flex-direction:column; align-items:flex-start; gap:16px; padding-bottom:22px; margin-bottom:24px }
+  [data-layout="stack"] h1 { font-size:36px }
+  [data-layout="stack"] .subtitle { font-size:16.5px }
+  [data-layout="stack"] .stages { grid-template-columns:minmax(0,1fr); grid-template-rows:repeat(4, auto auto auto auto 30px) }
+  [data-layout="stack"] .stage { grid-column:1 }
+  [data-layout="stack"] .stage.admit { grid-row:1 / 5 }   [data-layout="stack"] .stage.run { grid-row:6 / 10 }
+  [data-layout="stack"] .stage.proof { grid-row:11 / 15 } [data-layout="stack"] .stage.apply { grid-row:16 / 20 }
+  [data-layout="stack"] .stage:not(.apply)::after { top:auto; right:auto; bottom:-25px; left:50%; width:2px; height:20px; margin-left:-1px }
+  [data-layout="stack"] .stage:not(.apply)::before { top:auto; right:auto; bottom:-25px; left:50%; margin-left:-4.5px; transform:rotate(135deg) }
+  [data-layout="stack"] .journal { display:contents }
+  [data-layout="stack"] .journal::before { display:none }
+  [data-layout="stack"] .jcell { grid-column:1; z-index:2; margin-top:18px }
+  [data-layout="stack"] .jcell:nth-child(1) { grid-row:3 }  [data-layout="stack"] .jcell:nth-child(2) { grid-row:8 }
+  [data-layout="stack"] .jcell:nth-child(3) { grid-row:13 } [data-layout="stack"] .jcell:nth-child(4) { grid-row:18 }
+  [data-layout="stack"] footer { grid-template-columns:1fr; gap:12px; margin-top:0 }
+  [data-layout="stack"] .guard { text-align:left; font-size:12px }
+  .hiw { padding:0 !important; background:none !important }
+  main { margin:0 !important; box-shadow:none !important }
+</style>
+<main>
+  <header>
+    <div>
+      <p class="eyebrow">Constructicon · execution &amp; governance</p>
+      <h1>How it works</h1>
+      <p class="subtitle">From agent-authored intent to a verified, recoverable Git change.</p>
+    </div>
+    <div class="motto">ASSEMBLE · SEAL · PROVE</div>
+  </header>
+
+  <section class="stages" aria-label="Constructicon workflow">
+    <article class="stage admit">
+      <div class="head"><span class="num">01</span><div><h2>Admit</h2><p class="kicker">Validate · seal</p></div>
+        <span class="mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h8M5 18h5"/><circle cx="17" cy="12" r="2.5"/><path d="M14.5 18.5 16 20l3.5-4"/></svg></span></div>
+      <div class="path">
+        <div class="node"><strong>Workflow intent</strong><small>A strict Ref · Graph · Loop from an agent, MCP client or SDK.</small></div>
+        <div class="link"><span>proposes</span></div>
+        <div class="node gate"><span class="gate-label">Deterministic code</span><strong>Resolve &amp; validate</strong><small>references · bindings<br/>versions · loops · grants</small></div>
+        <div class="link ok"><span>valid</span></div>
+        <div class="node key"><strong>Sealed manifest</strong><small>Immutable plan, one pinned <code>world_hash</code>.</small><div class="chips"><span>pinned versions</span><span>grants</span></div></div>
+      </div>
+      <div class="off stop"><div class="off-box"><span class="off-tag">Invalid</span><b>Typed rejection</b><span>Nothing runs.</span></div></div>
+    </article>
+
+    <article class="stage run">
+      <div class="head"><span class="num">02</span><div><h2>Run &amp; recover</h2><p class="kicker">Journaled runtime</p></div>
+        <span class="mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 8h8M8 12h5M8 16h8"/><circle cx="16" cy="12" r="1"/></svg></span></div>
+      <div class="path">
+        <div class="node key"><strong>Walker</strong><small>Runs only the sealed manifest, through capability-scoped executors.</small><div class="chips"><span>Claude Code</span><span>Codex</span><span>Pi</span></div></div>
+        <div class="link both"><i></i><span>park · reply</span></div>
+        <div class="node human"><strong>Humans advise &amp; approve</strong><small>Typed, journal-backed mailboxes. The run parks and wakes from the durable reply.</small></div>
+        <div class="node out"><span class="gate-label">Output</span><strong>Git candidate</strong><small>The commit a contained WRITE captured.</small></div>
+      </div>
+      <div class="off recover"><div class="off-box"><span class="off-tag">Crash or restart</span><b>Resume from checkpoints</b><span>Matching checkpoints restore; the first miss resumes live.</span></div></div>
+    </article>
+
+    <article class="stage proof">
+      <div class="head"><span class="num">03</span><div><h2>Prove</h2><p class="kicker">Attested evidence</p></div>
+        <span class="mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 19 6v5c0 4.5-2.8 7.6-7 10-4.2-2.4-7-5.5-7-10V6l7-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg></span></div>
+      <div class="path">
+        <div class="node"><strong>Prepared merge commit</strong><small>The candidate merged into the current base.</small></div>
+        <div class="link"><span>gates run</span></div>
+        <div class="node"><strong>CheckResult</strong><small>Observed evidence from each gate.</small></div>
+        <div class="link ok"><span>pass</span></div>
+        <div class="node key"><strong>Attestation</strong><small>Authority for this action on this subject, and nothing else.</small><div class="chips"><span>exact subject</span><span>sealed world</span><span>minting run</span></div></div>
+      </div>
+      <div class="off stop"><div class="off-box"><span class="off-tag">Check fails</span><b>Nothing moves</b><span>No attestation, no effect.</span></div></div>
+    </article>
+
+    <article class="stage apply">
+      <div class="head"><span class="num">04</span><div><h2>Apply once</h2><p class="kicker">Exact Git effect</p></div>
+        <span class="mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="5" r="2"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="19" r="2"/><path d="M7 7v10M17 17v-2a4 4 0 0 0-4-4H9"/></svg></span></div>
+      <div class="path">
+        <div class="node"><strong><code>merge_verified</code></strong><small>Installs that exact prepared commit in one idempotent Git transaction.</small></div>
+        <div class="link ok"><span>success</span></div>
+        <div class="node key"><strong>EffectReceipt</strong><small>Records what actually happened.</small></div>
+        <div class="node rule"><span class="gate-label">Prepared, no receipt?</span><strong>Reconcile first</strong>
+          <dl><dt>found</dt><dd>record the receipt</dd><dt>absent</dt><dd>execute</dd><dt>unclear</dt><dd>park</dd></dl></div>
+      </div>
+      <div class="off stop"><div class="off-box"><span class="off-tag">Precondition fails</span><b>Nothing moves</b><span>Base moved, evidence missing or forged, subject mismatched.</span></div></div>
+    </article>
+
+    <div class="journal" aria-label="Journal records">
+      <div class="jcell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></svg><div><b>Journal</b>run · sealed manifest</div></div>
+      <div class="jcell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></svg><div><b>Journal</b>checkpoints · replies</div></div>
+      <div class="jcell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></svg><div><b>Journal</b>attestations, minted here</div></div>
+      <div class="jcell"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></svg><div><b>Journal</b>effect requests · receipts</div></div>
+    </div>
+  </section>
+
+  <footer>
+    <div><strong>The boundary is explicit.</strong><p>Agents propose work. Deterministic code validates and executes it, the journal records the evidence, and Git changes only while the exact attested transaction is still valid.</p></div>
+    <div class="guard">PROPOSED<em>≠</em>PROVEN<em>≠</em>INSTALLED</div>
+  </footer>
+</main>
+</div>
+</foreignObject>
+</svg>

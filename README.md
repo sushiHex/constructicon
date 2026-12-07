@@ -52,6 +52,16 @@ forged result, mismatched subject, or failed check moves nothing.
 
 ## How it works
 
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/how-it-works-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg">
+  <img alt="How Constructicon works in four stages: admit, run and recover, prove, apply once. The flowchart below carries the same content as text." src="docs/assets/how-it-works-light.svg" width="100%">
+</picture>
+
+<details>
+<summary>The same flow as a text diagram</summary>
+
 ```mermaid
 flowchart TD
     A["Agent, MCP client or Python SDK"] -->|proposes| P["Strict Ref · Graph · Loop"]
@@ -78,6 +88,8 @@ flowchart TD
     K -.->|"failed check"| X["Nothing moves"]
     G -.->|"base moved or<br/>evidence missing"| X
 ```
+
+</details>
 
 Agents may author the work and its structure. They do not get to decide that
 their own work is safe, mint their own proof, or grant themselves more
