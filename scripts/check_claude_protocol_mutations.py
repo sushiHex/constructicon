@@ -2655,6 +2655,18 @@ MUTANTS += (
      "tests/test_m9_read_transport.py::"
      "test_refused_preflight_names_its_reason_and_stops_staging"
      "[destination-exists-destination-exists]"),
+    ("a checked phase has no refusal evidence to read", STAGING + "readback",
+     'if status["returncode"] != 1:', "if False:",
+     STAGING_TEST + "test_verification_pair_owns_outputs_from_a_different_caller_cwd[compose]"),
+    ("a stream leaf is not read before the guard's own status", STAGING + "readback",
+     'if part != "drift-status" and not', "if False and not",
+     STAGING_TEST + "test_verification_pair_owns_outputs_from_a_different_caller_cwd"
+     "[occupied-launch-drift]"),
+    ("refusal evidence keeps its own evidence slot",
+     "scripts.ops.claude_read_commands:readback_spec",
+     'phase + ".refusal." + part', 'phase + "." + part + ".json"',
+     STAGING_TEST + "test_verification_pair_owns_outputs_from_a_different_caller_cwd"
+     "[launch-drift-refused]"),
 )
 
 if __name__ == "__main__":

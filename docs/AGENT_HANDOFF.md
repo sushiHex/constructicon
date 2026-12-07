@@ -16,6 +16,33 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## A refused Claude READ phase's drift capture can be read back (#532)
+
+An inventory at `be556de` found most of #532 already held: after a completed
+exit 1, `readback` already fetches a verifier's report. The gap was the drift
+guard's own retained capture, which no step could read.
+
+`readback` now accepts `drift-status`, `drift-stdout` and `drift-stderr` after
+a phase completes with status 1, for every phase but `d2-preserve` and
+`d2-verify`. It uses the existing fixed argv and protected reader, bounded at
+256, 4096 and 4096 bytes. It reruns nothing and releases nothing. Two refusals
+are named: `phase-not-refused` for a phase that completed with status 0, before
+any transport, and `capture-status-not-read` for a stream part asked before
+the status. The guard writes its status last and only into a capture it
+created, so a stream leaf without it says nothing about this invocation.
+
+Status 1 does not say which step refused. A capture from a phase that a later
+command refused shows a passing guard. Attribution rests on host custody, as
+for the existing report readbacks: staging and readback do not compare the
+remote home each derives.
+
+The test runs the real generated phase and the frozen guard against a
+synthetic drift tool. The guest-side protected reader is substituted there;
+its checks on these paths were reviewed by inspection only. Not covered: the
+standalone metadata diagnostic's guard and `d2-verify`'s guard at
+`drift-d2/after-record`. #532 stays open for those. The window does not
+collect these parts.
+
 ## The M9 comparison tie had no headroom; two design proposals were delivered (#535)
 
 The generation-35 comparison (#515) tied 4 of 4. That is a valid

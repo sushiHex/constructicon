@@ -137,8 +137,16 @@ def consumer_world(tmp_path):
     return record, evidence
 
 
-@pytest.mark.parametrize("fault", [None, "occupied-launch-drift", "launch-readback-warning"],
-                         ids=["compose", "occupied-launch-drift", "launch-readback-warning"])
+DRIFT_FAULTS = {
+    "launch-drift-refused": b"synthetic drifted state\n",
+    "launch-drift-oversized": b"x" * 4097,
+}
+
+
+@pytest.mark.parametrize("fault", [None, "occupied-launch-drift", "launch-readback-warning",
+                                   *DRIFT_FAULTS],
+                         ids=["compose", "occupied-launch-drift", "launch-readback-warning",
+                              *DRIFT_FAULTS])
 def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fault):
     """Run the generated Bash and guard behind a closed, synthetic host transport."""
     bash = git_bash()
@@ -158,9 +166,15 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fa
     profiles.write_bytes(b"synthetic installed profile\n")
     drift_calls = tmp_path / "drift-calls"
     drift_tool = tmp_path / "fake-drift.py"
+    drift_fault = tmp_path / "drift-fault"
     drift_tool.write_bytes((
         "import sys\nfrom pathlib import Path\n"
         f"with Path({drift_calls.as_posix()!r}).open('ab') as f: f.write(b'x')\n"
+        f"drifted = Path({drift_fault.as_posix()!r})\n"
+        "if drifted.exists():\n"
+        "    sys.stdout.buffer.write(drifted.read_bytes())\n"
+        "    sys.stderr.buffer.write(b'synthetic drift diagnostic\\n')\n"
+        "    raise SystemExit(0)\n"
         f"sys.stdout.buffer.write({record['pins']['drift_stdout'].encode()!r})\n"
     ).encode())
     record["pins"]["drift_sha256"] = commands.sha(drift_tool.read_bytes())
@@ -232,8 +246,11 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fa
                 _, guest_path, owner, limit = shlex.split(read_command)[-4:]
                 assert owner == "operator"
                 relative = Path(guest_path).relative_to("/home/fixture")
+                if not (home / relative).exists():
+                    return subprocess.CompletedProcess(argv, 1)
                 raw = (home / relative).read_bytes()
-                assert len(raw) <= int(limit)
+                # The guest reader's own bound is not run here; the operator's is.
+                assert len(raw) <= int(limit) or fault == "launch-drift-oversized"
                 child = ("import sys; "
                          f"sys.stdout.buffer.write({raw!r}); "
                          f"sys.stderr.buffer.write({diagnostic!r})")
@@ -271,12 +288,72 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fa
                 }},
             )
 
+        if fault in DRIFT_FAULTS and phase == "launch-verify":
+            drift_fault.write_bytes(DRIFT_FAULTS[fault])
         status = session.one_phase(
             package, manifest, revision, evidence, grant_path, captures, target, alias,
             commands.sha(grant_path.read_bytes()), run=fake_host,
         )
         assert len(argv_seen) == 4
+
+        def refusal_readback(part):
+            return session.readback(package, manifest, revision, evidence, part, captures,
+                                    target, alias, run=fake_host)
+
+        if fault in DRIFT_FAULTS and phase == "launch-verify":
+            # The guard refused with a capture it owns. Each retained leaf is
+            # retrieved exactly by one fixed read, and the phase stays refused.
+            assert status == {"completed": True, "returncode": 1, "timed_out": False}
+            assert (evidence / "launch-verify.stderr").read_bytes() == b"drift-guard-refused\n"
+            retained = {
+                "drift-status": b'{"launch_requested": true, "returncode": 0}\n',
+                "drift-stdout": DRIFT_FAULTS[fault],
+                "drift-stderr": b"synthetic drift diagnostic\n",
+            }
+            before = {p.name for p in evidence.iterdir()}
+            for part, raw in retained.items():
+                slot = "launch-verify.refusal." + part
+                if len(raw) > 4096:
+                    with pytest.raises(commands.Refused):
+                        refusal_readback(part)
+                    assert not (evidence / slot).exists()
+                    continue
+                assert refusal_readback(part) == {
+                    "completed": True, "returncode": 0, "timed_out": False,
+                }
+                assert (evidence / slot).is_file(), slot
+                assert (evidence / slot).read_bytes() == raw
+            assert len(argv_seen) == 7
+            for argv in argv_seen[4:]:
+                # Only the boot test and the protected read cross the boundary.
+                boot_test, read = argv[-1].split(" && ")
+                assert boot_test.startswith(
+                    'test "$(/usr/bin/cat /proc/sys/kernel/random/boot_id)"')
+                reader = shlex.split(read)
+                assert reader[:5] == ["/usr/bin/python3", "-I", "-S", "-B", "-c"]
+                assert reader[-3].startswith(directory.name.join(("/home/fixture/", "/drift/")))
+                assert reader[-2:] in (["operator", "256"], ["operator", "4096"])
+            added = {p.name for p in evidence.iterdir()} - before
+            assert all(name.startswith("launch-verify-readback-drift-")
+                       or name.startswith("launch-verify.refusal.drift-") for name in added)
+            assert not list((home / role).glob("*.json"))
+            with pytest.raises(commands.Refused):
+                commands.check_phase_receipt(bindings, phase, evidence)
+            return directory
         if fault == "occupied-launch-drift" and phase == "launch-verify":
+            # This guard never owned a capture, so it wrote no status. The prior
+            # stream leaf exists and is readable, but is never requested.
+            with pytest.raises(commands.Refused) as missing:
+                refusal_readback("drift-status")
+            assert type(missing.value) is commands.Refused
+            assert not (evidence / "launch-verify.refusal.drift-status").exists()
+            assert len(argv_seen) == 5
+            with pytest.raises(commands.Refused) as unowned:
+                refusal_readback("drift-stdout")
+            assert str(unowned.value) == "refusal-evidence-refused capture-status-not-read"
+            assert len(argv_seen) == 5
+            assert not (evidence / "launch-verify.refusal.drift-stdout").exists()
+            argv_seen.pop()
             assert status == {"completed": True, "returncode": 1, "timed_out": False}
             assert (evidence / "launch-verify.stderr").read_bytes() == b"drift-guard-refused\n"
             assert (evidence / "launch-verify.stdout").read_bytes() == b""
@@ -336,6 +413,11 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fa
             )
             assert validated_pins["phase"] == phase
             commands.check_phase_receipt(validated_bindings, phase, evidence)
+        # A checked phase has nothing to retrieve: refused before any transport.
+        for part in commands.REFUSAL_OUTPUTS:
+            with pytest.raises(commands.Refused) as clean:
+                refusal_readback(part)
+            assert str(clean.value) == "refusal-evidence-refused phase-not-refused"
         assert retained_files() == retained_before_checks
         assert len(argv_seen) == 5
         assert (directory / "drift/stdout").read_bytes() == record["pins"]["drift_stdout"].encode()
@@ -349,6 +431,15 @@ def test_verification_pair_owns_outputs_from_a_different_caller_cwd(tmp_path, fa
     assert len(set(phase_dirs)) == 2
     assert (caller_drift / "existing").read_bytes() == b"unrelated cwd artifact"
     assert drift_calls.read_bytes() == (b"x" if fault == "occupied-launch-drift" else b"xx")
+
+
+def test_refusal_readbacks_follow_the_guard_placement():
+    """The D2 phases run no guard in their own `drift`, so they declare none."""
+    for phase in commands.PHASES:
+        declared = commands.refusal_outputs(phase)
+        assert declared == ({} if phase in ("d2-preserve", "d2-verify")
+                            else commands.REFUSAL_OUTPUTS)
+        assert not set(declared) & set(commands.PHASES[phase].outputs)
 
 
 def test_isolated_real_entry_compiles_exclusive_package(tmp_path):

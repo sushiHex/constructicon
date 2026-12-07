@@ -283,6 +283,15 @@ def one_phase(
     return status
 
 
+class RefusalEvidenceRefused(commands.Refused):
+    """A refusal readback was asked where there is no attributable capture."""
+
+    def __init__(self, reason):
+        commands.require(reason in ("phase-not-refused", "capture-status-not-read"))
+        self.reason = "refusal-evidence-refused " + reason
+        super().__init__(self.reason)
+
+
 def readback_argv(bindings, phase, part, manifest, target, alias):
     """Declare the exact fixed transport argv before crossing its boundary."""
     _target(target, alias)
@@ -316,6 +325,14 @@ def readback(package, manifest, operator_revision, evidence, part, captures, tar
         and status["timed_out"] is False
     )
     _, limit, _, slot = commands.readback_spec(bindings, phase, part, manifest)
+    if part in commands.REFUSAL_OUTPUTS:
+        # Refusal evidence belongs to a refused phase. A clean one has none to read.
+        if status["returncode"] != 1:
+            raise RefusalEvidenceRefused("phase-not-refused")
+        # The guard writes its status last, and only into a capture it created.
+        # Without that record a stream leaf says nothing about this invocation.
+        if part != "drift-status" and not (evidence / (phase + ".refusal.drift-status")).is_file():
+            raise RefusalEvidenceRefused("capture-status-not-read")
     argv = readback_argv(bindings, phase, part, manifest, target, alias)
     name = phase + "-readback-" + part
     result, raw, err = capture(name, captures, argv, 45, limit, run=run)
@@ -385,6 +402,7 @@ def main():
                 name: {
                     "checks": sorted(commands.COMMON_CHECKS | phase.checks),
                     "readbacks": sorted(phase.outputs),
+                    "refusal_readbacks": sorted(commands.refusal_outputs(name)),
                 }
                 for name, phase in commands.PHASES.items()
             },
@@ -497,7 +515,9 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (commands.SourceOriginRefused, StagingPreflightRefused) as error:
+    except (
+        commands.SourceOriginRefused, StagingPreflightRefused, RefusalEvidenceRefused,
+    ) as error:
         print(error.reason, file=sys.stderr)
         raise SystemExit(1) from None
     except Exception:
