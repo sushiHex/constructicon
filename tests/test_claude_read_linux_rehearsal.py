@@ -489,3 +489,81 @@ def test_generated_phases_carry_actual_receipts_through_withdrawal(
         checked = metadata.check(package, manifest, metadata_revision, history, metadata_captures)
         assert checked["collection_checked"] is True
         assert checked["observation"] == report
+
+
+TAMPERS = {
+    "leaf-group-readable": lambda leaf, spare: leaf.chmod(0o640),
+    "leaf-hard-linked": lambda leaf, spare: os.link(leaf, spare / "second-name"),
+    "leaf-symlinked": lambda leaf, spare: (
+        leaf.rename(spare / "real"), leaf.symlink_to(spare / "real")),
+    "leaf-oversized": lambda leaf, spare: leaf.write_bytes(b"x" * 4097),
+    "leaf-absent": lambda leaf, spare: leaf.unlink(),
+    "capture-group-writable": lambda leaf, spare: leaf.parent.chmod(0o770),
+    "staged-directory-symlinked": lambda leaf, spare: (
+        leaf.parents[1].rename(spare / "moved"), leaf.parents[1].symlink_to(spare / "moved")),
+}
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the guest reader needs POSIX ownership")
+@pytest.mark.parametrize("capture", commands.REFUSAL_CAPTURES)
+@pytest.mark.parametrize("tamper", [None, *TAMPERS], ids=["intact", *TAMPERS])
+def test_real_guest_reader_serves_only_an_intact_staged_capture(capture, tamper):
+    """The exact remote program of a refusal readback, run as the operator user.
+
+    Nothing is substituted but the SSH hop: the shell expands `$HOME` and
+    `$PWD`, and the real protected reader decides. The capture is laid out
+    with the modes the frozen guard produces under `umask 077`.
+    """
+    home = Path.home()
+    usable = (
+        home == home.resolve() and home.stat().st_uid == os.getuid() and os.getuid() != 0
+        and all(not p.stat().st_mode & 0o022 and p.stat().st_uid in (0, os.getuid())
+                for p in (home, *home.parents))
+    )
+    if not usable:
+        if os.environ.get("M8_CLAUDE_REHEARSAL_REQUIRED"):
+            pytest.fail("the operator home is not a custody the guest reader accepts")
+        pytest.skip("the operator home is not a custody the guest reader accepts")
+    name = "reader-proof-" + os.urandom(6).hex()
+    staged, spare = home / name, home / (name + "-spare")
+    leaves = {
+        "drift-status": b'{"launch_requested": true, "returncode": 0}\n',
+        "drift-stdout": b"synthetic drifted state\n",
+        "drift-stderr": b"synthetic drift diagnostic\n",
+    }
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+    def read(part, home_value=str(home)):
+        program = (
+            'test "$(/usr/bin/cat /proc/sys/kernel/random/boot_id)" = ' + boot + " && "
+            + commands.staged_read_command(name, capture, part)
+        )
+        return subprocess.run(
+            ["/usr/bin/env", "-i", "HOME=" + home_value, "PATH=/usr/bin:/bin", "LANG=C.UTF-8",
+             "/bin/sh", "-c", program],
+            stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=60, cwd="/",
+        )
+
+    previous = os.umask(0o077)
+    try:
+        spare.mkdir()
+        (staged / capture).mkdir(parents=True)
+        for part, raw in leaves.items():
+            (staged / capture / commands.REFUSAL_OUTPUTS[part][0]).write_bytes(raw)
+        if tamper is None:
+            for part, raw in leaves.items():
+                result = read(part)
+                assert (result.returncode, result.stdout) == (0, raw), result.stderr
+                assert result.stderr == b""
+            # A home reached through a symlink is not the canonical custody.
+            alias = spare / "home-alias"
+            alias.symlink_to(home)
+            result = read("drift-stdout", str(alias))
+            assert result.returncode != 0 and result.stdout == b""
+            return
+        TAMPERS[tamper](staged / capture / "stdout", spare)
+        result = read("drift-stdout")
+        assert result.returncode != 0 and result.stdout == b"", tamper
+    finally:
+        os.umask(previous)
+        subprocess.run(["/usr/bin/rm", "-rf", "--", str(staged), str(spare)], check=False)
