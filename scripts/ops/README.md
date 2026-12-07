@@ -330,6 +330,23 @@ transport exit means native completion, not permission to skip the remaining
 receipt, actual-pin or owner checks. Failed native transport returns nonzero
 while retaining its status and bounded captures.
 
+After a phase completes with status 1, `readback` also accepts the parts
+`drift-status`, `drift-stdout` and `drift-stderr`, except for the two D2 phases.
+They read the drift guard's retained capture from that phase's own directory,
+bounded at 256, 4096 and 4096 bytes. The step does not rerun the guard or any
+phase command, and it releases nothing: the phase stays refused. Read
+`drift-status` first. The guard writes it last and only into a capture it
+created, so the two stream parts are refused as `capture-status-not-read` until
+it has been retrieved. After a phase that completed with status 0 every part
+is refused as `phase-not-refused` before any transport.
+
+Status 1 does not say which step refused. When a later command refused, the
+capture shows a passing guard: return code 0, the expected line and an empty
+stderr. Attribution rests on host custody, as for every readback: the staged
+phase directory must be the one this session created and must stay in place
+until collection. The retrieved bytes are private diagnostics. Keep them with
+the other captures.
+
 ## Source bytes before host use
 
 Use `reviewed_source.py` from its reviewed tooling revision to materialize the

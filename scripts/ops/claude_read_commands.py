@@ -408,6 +408,22 @@ class Bindings:
         }
 
 
+# G1's retained capture in the claimed phase directory. Readable only after
+# the phase completed with status 1; a checked phase has nothing to retrieve.
+REFUSAL_OUTPUTS = MappingProxyType(
+    {
+        "drift-status": ("PHASE_DIRECTORY", "drift/status.json", 256),
+        "drift-stdout": ("PHASE_DIRECTORY", "drift/stdout", 4096),
+        "drift-stderr": ("PHASE_DIRECTORY", "drift/stderr", 4096),
+    }
+)
+
+
+def refusal_outputs(phase):
+    """The D2 phases do not run the guard in their own directory's `drift`."""
+    return {} if phase in ("d2-preserve", "d2-verify") else REFUSAL_OUTPUTS
+
+
 INSTALLATION_FIELDS = (
     "schema_version", "controller_commit", "controller_workspace", "launch_workspace",
     "mode", "pins", "operator_home", "actor",
@@ -1812,8 +1828,10 @@ def remote_name(bindings, phase, manifest):
 
 
 def readback_spec(bindings, phase, part, manifest):
-    require(phase in PHASES and part in PHASES[phase].outputs)
-    variable, suffix, limit = PHASES[phase].outputs[part]
+    require(phase in PHASES and type(part) is str)
+    refusal = part in refusal_outputs(phase)
+    require(refusal or part in PHASES[phase].outputs)
+    variable, suffix, limit = (REFUSAL_OUTPUTS if refusal else PHASES[phase].outputs)[part]
     base = {
         "CONTROLLER_W": bindings.controller_workspace,
         "CLAUDE_W": bindings.launch_workspace,
@@ -1840,7 +1858,9 @@ def readback_spec(bindings, phase, part, manifest):
     }
     slot = slots.get(
         (phase, part),
-        phase + ".command." + part
+        phase + ".refusal." + part
+        if refusal
+        else phase + ".command." + part
         if part in ("stdout", "stderr")
         else phase + "." + part + ".json",
     )
