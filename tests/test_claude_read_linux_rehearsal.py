@@ -491,6 +491,35 @@ def test_generated_phases_carry_actual_receipts_through_withdrawal(
         assert checked["observation"] == report
 
 
+def _operator_home():
+    """The runner's real home, when it is a custody the guest reader accepts."""
+    home = Path.home()
+    usable = (
+        home == home.resolve() and home.stat().st_uid == os.getuid() and os.getuid() != 0
+        and all(not p.stat().st_mode & 0o022 and p.stat().st_uid in (0, os.getuid())
+                for p in (home, *home.parents))
+    )
+    if not usable:
+        if os.environ.get("M8_CLAUDE_REHEARSAL_REQUIRED"):
+            pytest.fail("the operator home is not a custody the guest reader accepts")
+        pytest.skip("the operator home is not a custody the guest reader accepts")
+    return home
+
+
+def _staged_read(home_value, name, capture, part):
+    """The exact remote program of a refusal readback, minus the SSH hop."""
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    program = (
+        'test "$(/usr/bin/cat /proc/sys/kernel/random/boot_id)" = ' + boot + " && "
+        + commands.staged_read_command(name, capture, part)
+    )
+    return subprocess.run(
+        ["/usr/bin/env", "-i", "HOME=" + str(home_value), "PATH=/usr/bin:/bin", "LANG=C.UTF-8",
+         "/bin/sh", "-c", program],
+        stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=60, cwd="/",
+    )
+
+
 TAMPERS = {
     "leaf-group-readable": lambda leaf, spare: leaf.chmod(0o640),
     "leaf-hard-linked": lambda leaf, spare: os.link(leaf, spare / "second-name"),
@@ -514,16 +543,7 @@ def test_real_guest_reader_serves_only_an_intact_staged_capture(capture, tamper)
     `$PWD`, and the real protected reader decides. The capture is laid out
     with the modes the frozen guard produces under `umask 077`.
     """
-    home = Path.home()
-    usable = (
-        home == home.resolve() and home.stat().st_uid == os.getuid() and os.getuid() != 0
-        and all(not p.stat().st_mode & 0o022 and p.stat().st_uid in (0, os.getuid())
-                for p in (home, *home.parents))
-    )
-    if not usable:
-        if os.environ.get("M8_CLAUDE_REHEARSAL_REQUIRED"):
-            pytest.fail("the operator home is not a custody the guest reader accepts")
-        pytest.skip("the operator home is not a custody the guest reader accepts")
+    home = _operator_home()
     name = "reader-proof-" + os.urandom(6).hex()
     staged, spare = home / name, home / (name + "-spare")
     leaves = {
@@ -531,18 +551,9 @@ def test_real_guest_reader_serves_only_an_intact_staged_capture(capture, tamper)
         "drift-stdout": b"synthetic drifted state\n",
         "drift-stderr": b"synthetic drift diagnostic\n",
     }
-    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
-    def read(part, home_value=str(home)):
-        program = (
-            'test "$(/usr/bin/cat /proc/sys/kernel/random/boot_id)" = ' + boot + " && "
-            + commands.staged_read_command(name, capture, part)
-        )
-        return subprocess.run(
-            ["/usr/bin/env", "-i", "HOME=" + home_value, "PATH=/usr/bin:/bin", "LANG=C.UTF-8",
-             "/bin/sh", "-c", program],
-            stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=60, cwd="/",
-        )
+    def read(part, home_value=home):
+        return _staged_read(home_value, name, capture, part)
 
     previous = os.umask(0o077)
     try:
@@ -558,7 +569,7 @@ def test_real_guest_reader_serves_only_an_intact_staged_capture(capture, tamper)
             # A home reached through a symlink is not the canonical custody.
             alias = spare / "home-alias"
             alias.symlink_to(home)
-            result = read("drift-stdout", str(alias))
+            result = read("drift-stdout", alias)
             assert result.returncode != 0 and result.stdout == b""
             return
         TAMPERS[tamper](staged / capture / "stdout", spare)
@@ -567,3 +578,66 @@ def test_real_guest_reader_serves_only_an_intact_staged_capture(capture, tamper)
     finally:
         os.umask(previous)
         subprocess.run(["/usr/bin/rm", "-rf", "--", str(staged), str(spare)], check=False)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the guard and reader need POSIX ownership")
+@pytest.mark.parametrize("capture", commands.REFUSAL_CAPTURES)
+@pytest.mark.parametrize("drifted", [True, False], ids=["refused", "checked"])
+def test_real_guest_reader_reads_what_the_real_guard_retained(tmp_path, capture, drifted):
+    """The frozen guard writes the capture; the real reader then serves it.
+
+    Only the host drift tool is synthetic: its fixed path is replaced by a
+    fixture's. The guard runs under the phase header's `umask 077`, so the
+    modes the reader checks are the ones the guard itself produced.
+    """
+    home = _operator_home()
+    name = "guard-proof-" + os.urandom(6).hex()
+    staged = home / name
+    expected = b"NO DRIFT: fixture inputs unchanged.\n"
+    observed = b"synthetic drifted state\n" if drifted else expected
+    diagnostic = b"synthetic drift diagnostic\n" if drifted else b""
+    tool = tmp_path / "fake-drift.py"
+    tool.write_bytes((
+        "#!/usr/bin/python3\nimport sys\n"
+        f"sys.stdout.buffer.write({observed!r})\nsys.stderr.buffer.write({diagnostic!r})\n"
+    ).encode())
+    tool.chmod(0o700)
+    guard = commands._fence("guard", "G1: private drift boundary")
+    fixed = 'Path("/usr/local/bin/m8-host-drift")'
+    assert guard.count(fixed) == 1
+    script = (
+        "#!/bin/bash\nset -Eeuo pipefail -C\numask 077\n"
+        f"readonly DRIFT_STDOUT_HEX={expected.hex()}\n"
+        f"readonly DRIFT_TOOL_SHA256={commands.sha(tool.read_bytes())}\n"
+        f'cd "$HOME/{name}"\n'
+        + (f'/usr/bin/mkdir -m 0700 -- "$PWD/{Path(capture).parent}"\n'
+           if "/" in capture else "")
+        + f'DRIFT_CAPTURE="$PWD/{capture}"\n'
+        + guard.replace(fixed, f"Path({str(tool)!r})")
+    )
+    try:
+        staged.mkdir(mode=0o700)
+        ran = subprocess.run(
+            ["/usr/bin/env", "-i", "HOME=" + str(home), "PATH=/usr/bin:/bin", "LANG=C.UTF-8",
+             "/bin/bash", "-c", script],
+            stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=60, cwd="/",
+        )
+        assert (ran.returncode, ran.stdout, ran.stderr) == (
+            (1, b"", b"drift-guard-refused\n") if drifted else (0, b"drift-checked\n", b"")
+        )
+        directory = staged / capture
+        assert directory.stat().st_mode & 0o777 == 0o700
+        assert {p.name: p.stat().st_mode & 0o777 for p in directory.iterdir()} == {
+            "status.json": 0o600, "stdout": 0o600, "stderr": 0o600,
+        }
+        retained = {
+            "drift-status": b'{"launch_requested": true, "returncode": 0}\n',
+            "drift-stdout": observed,
+            "drift-stderr": diagnostic,
+        }
+        for part, raw in retained.items():
+            result = _staged_read(home, name, capture, part)
+            assert (result.returncode, result.stdout) == (0, raw), (part, result.stderr)
+            assert result.stderr == b""
+    finally:
+        subprocess.run(["/usr/bin/rm", "-rf", "--", str(staged)], check=False)
