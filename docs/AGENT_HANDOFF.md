@@ -16,6 +16,53 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Lane status at `8b006bb`: what the last live runs qualified
+
+Read from the written record and `git log` only, on 2026-12-07. No host was
+contacted, so what is installed now is not established here. Corrects and
+replaces the inventory comment on #438.
+
+| Lane | Last recorded live run | Changed since in the paths its identities hash | State |
+| --- | --- | --- | --- |
+| Codex READ | Generation 35, controller `2f40402`, 2026-12-05 (#515) | Nothing under `src/` | Current |
+| M9 comparison | Generation 35, the same window | Nothing under `src/`; operator tooling changed in #517, #531, #537 and #539 | Source current; any package is rebuilt at the current tooling revision |
+| Codex host and store qualification | Startup at `a9ea4c8` for client 0.172.0 (#481), no model turn | Nothing in the store or Codex files | Current, per the record |
+| Maintenance application (Codex) | Generation 19, `cf7042f`, 2026-11-14, accepted (#77) | #428, #435, #476, #490 and others | Stale |
+| N5 Codex WRITE | Generation 8, `59de73b`, 2026-10-13 UTC (#78) | #427, #435, #441, #474, #476 and others | Stale |
+| Claude READ | Generation 13, `196d220`, 2026-10-31 | #377, #435; the controller was replaced several times since | Stale |
+| Claude WRITE | Generation 15, `fabd271`, 2026-11-03 | The same | Stale |
+
+Generations 20 to 34 were Codex READs or qualification-only windows:
+20 to 22 at `6bd6d57`, 24 to 27 at `01fbad1`, 28 to 30 at `6f4a062`, 34 at
+`6470076`. The record does not state the controller for generations 23, 31, 32
+and 33. Generation number 13 appears twice, for the Claude READ above and for
+a Codex M9 qualification on 2026-11-07 with no model turn; the record does not
+say whether counters are per store.
+
+What a next window would need, read from the record's own rules. This is not a
+plan and authorizes nothing.
+
+- Every window re-observes custody, boot, drift and installed identities. A
+  later boot inherits nothing.
+- A Codex READ or M9 comparison can stay on `2f40402`. It needs a fresh
+  same-boot qualification, a package built at the current tooling revision and
+  new one-run permits. M9 packages have no repository revision function; each
+  is identified by the digest of its manifest.
+- A maintenance application or N5 WRITE needs a new generation and a rebuilt
+  package, because the application revision moved.
+- Claude READ or WRITE needs a controller replacement and a fresh authenticated
+  Claude qualification on a fresh boot, READ before WRITE. #481 records that
+  replacing the controller invalidated the earlier Claude qualification.
+
+Offline evidence at `8b006bb`: the M9 operator and comparison tests, including
+the portable preflight through the real package constructor, gave 160 passed
+on Windows. That shows the tooling changes since generation 35 did not break
+the offline path. It is not a package rebuild; that step needs private inputs.
+
+Since #540, `tests/test_claude_read_linux_rehearsal.py` also runs the frozen
+guard and then the real reader on the guard's own capture (#542). Only the
+drift tool is synthetic there.
+
 ## The revision-unit record's open questions are decided (#438)
 
 The status line of `docs/designs/REVISION_UNITS.md` said three questions
