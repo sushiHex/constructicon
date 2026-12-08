@@ -16,6 +16,44 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Owner decisions of 2026-12-08: what is parked, frozen and dormant
+
+Five questions were open. An alternating review between Claude and Astra
+reduced them, and the owner accepted the result. Each is also on its issue.
+
+- **The next M9 comparison exam (#535) is parked.** A second identifier in the
+  observation still leaves the correct ID under the key both arms fill. The
+  exam is reopened only when the owner names a diagnostic task where citing the
+  wrong ID matters and the result would change whether the citation sentence
+  is kept. #535 is closed as not planned and records the conditions.
+- **The Codex file freeze is scoped (#438).** #476 is a one-change exception:
+  the ADR index already records the owner's acceptance of ADR 0028 on
+  2026-12-02. `codex.py` and `codex_protocol.py` stay frozen. A later edit to
+  either needs explicit owner approval naming the file and the change; a scoped
+  comment or an accepted ADR is enough. Routine pin updates write the
+  acquisition workflow and `codex_lane.py`, which are outside the freeze. This
+  answers the question the entry "The revision-unit record's open questions
+  are decided" left unrecorded.
+- **Live comparisons get no new authorization rule.** The operator procedure in
+  `scripts/ops/README.md` already has the owner select the installed host's
+  exact selection digest and accept the exposure before placement, per window,
+  with no standing approval and no retries.
+- **Pay-per-token routes stay unselected.** #47 and #39 remain open and parked.
+  Reopening needs a named need and an explicit billing choice; provider,
+  authentication and gateway qualification would still be required.
+- **The stale lanes are deliberately dormant:** the maintenance application,
+  N5 Codex WRITE, Claude READ and Claude WRITE, as listed in the next entry. A
+  lane is requalified only when named work needs it.
+
+What earns the next live window: a real user task with an observable
+acceptance condition, ahead of any exam. One candidate is recorded, not
+scheduled. Earlier Codex READs delivered advice to requesters, but the record
+does not show a live reply joined to a specific change-review batch member.
+The first step costs nothing: check retained batch state with the pinned
+operator handback (`docs/CHANGE_REVIEW.md`, "status" with `--handback`). A
+window is selected only if that leaves the question open and a reviewer needs
+advice on a named change.
+
 ## Lane status at `8b006bb`: what the last live runs qualified
 
 Read from the written record and `git log` only, on 2026-12-07. No host was
