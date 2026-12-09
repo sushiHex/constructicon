@@ -133,6 +133,13 @@ formats include `rename_detection: false` and `review_submitted: false`.
 The command reads the two committed trees from the repository root. It needs
 no state directory or key, opens no journal, and creates no review request.
 
+In text mode, each path shows which revision is absent, unsupported, too
+large or undecodable for a two-sided batch. A syntax error limits comparison
+but still permits a reply. Submission checks the path and batch separately.
+To measure coverage, match the inventory to the status paths for the same
+commit pair. Count completed files, pending files, excluded paths and
+unselected paths separately. The denominator covers changed Python paths only.
+
 Each side reports one of these source states:
 
 | State | Evidence |
@@ -188,6 +195,11 @@ syntax/comparison limits and opaque advice marked untrusted. Static facts do
 not establish runtime behavior, useful coverage, or correctness of an advice
 claim. A successful workflow means the advice was recorded, not that the code
 is correct or approved for merge.
+
+Read root and file `status` for progress. A parked batch can have a complete
+observation (`partial: false`). A successful batch can have incomplete evidence
+(`partial: true`). Check `limitations` and retained detail references in that
+case. The separate `report_partial` flag covers omissions in the text view.
 
 For an existing repository, use the same module with these argument shapes:
 

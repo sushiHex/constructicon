@@ -49,16 +49,29 @@ def test_walkthrough_runs_real_fresh_processes_and_retains_readable_exact_facts(
         timeout=6 * CHILD_TIMEOUT_SECONDS + 60,
     ))
     assert "Submitted: both files await advice." in experience
-    assert ("Fresh-process partial status: second file complete; first still needs advice."
-            in experience)
-    partial_lines = experience.split("Fresh-process partial status:", 1)[1].split(
+    progress_heading = "Fresh-process status: second file complete; first still needs advice."
+    assert progress_heading in experience
+    progress_lines = experience.split(progress_heading, 1)[1].split(
         "command_argv:", 1,
     )[0].splitlines()
-    assert partial_lines[partial_lines.index('path: "alpha.py"') + 1] == 'status: "parked"'
-    assert (partial_lines[partial_lines.index('path: "nested/beta.py"') + 1]
+    assert next(line for line in progress_lines if line.startswith("status: ")) == (
+        'status: "parked"'
+    )
+    assert "partial: false" in progress_lines
+    assert "report_partial: false" in progress_lines
+    assert progress_lines[progress_lines.index('path: "alpha.py"') + 1] == 'status: "parked"'
+    assert (progress_lines[progress_lines.index('path: "nested/beta.py"') + 1]
             == 'status: "succeeded"')
-    assert "Fresh-process later reply: batch complete." in experience
-    assert "Verified same-key submit replay: true; same-key reply replay: true." in experience
+    completion_heading = "Fresh-process later reply: batch complete."
+    replay_heading = "Verified same-key submit replay: true; same-key reply replay: true."
+    assert completion_heading in experience and replay_heading in experience
+    completion_lines = experience.split(completion_heading, 1)[1].split(
+        replay_heading, 1,
+    )[0].splitlines()
+    assert next(line for line in completion_lines if line.startswith("status: ")) == (
+        'status: "succeeded"'
+    )
+    assert "partial: false" in completion_lines and "report_partial: false" in completion_lines
     assert "Usage is unmeasured; money unknown." in experience
     assert "completion is not code or merge approval" in experience
     assert "command_argv:" in experience and "--file-id" in experience

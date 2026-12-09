@@ -132,15 +132,14 @@ def walkthrough(workspace: Path) -> None:
     show_command(state, *second_reply)
     entry(state, *second_reply)
     show_command(state, "status", "--run-id", run_id)
-    partial = entry(state, "status", "--run-id", run_id)
-    partial_files = {file["path"]: file for file in partial["files"]}
-    require(partial["result"]["status"] == "parked", "partial root must stay parked")
-    require(partial_files["alpha.py"]["status"] == "parked", "first file must stay parked")
-    require(partial_files["nested/beta.py"]["status"] == "succeeded",
+    progress = entry(state, "status", "--run-id", run_id)
+    progress_files = {file["path"]: file for file in progress["files"]}
+    require(progress["result"]["status"] == "parked", "root must stay parked")
+    require(progress_files["alpha.py"]["status"] == "parked", "first file must stay parked")
+    require(progress_files["nested/beta.py"]["status"] == "succeeded",
             "second file must complete independently")
-    print("\nFresh-process partial status: second file complete; first still needs advice.",
-          flush=True)
-    print(render_batch_text(partial), end="", flush=True)
+    print("\nFresh-process status: second file complete; first still needs advice.", flush=True)
+    print(render_batch_text(progress), end="", flush=True)
 
     first_reply = reply_arguments("alpha.py")
     show_command(state, *first_reply)

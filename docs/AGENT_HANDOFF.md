@@ -16,6 +16,32 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Review coverage and advice baseline (#547)
+
+The [batch guide](CHANGE_REVIEW.md#inventory-changed-python-paths) separates
+source exclusions, workflow progress and observation limits. On #524 and
+#526, four of seven changed Python path occurrences completed with scripted
+advice. The test file exceeded the byte limit in both comparisons and the
+new inventory module lacked a before revision. Both runs replayed.
+
+For a repeatable quality check, compare each suggestion with both pinned
+revisions and the tests already present. Credit a new defect only with a
+reproduction. Keep supported questions, checks that distinguish revisions,
+checks that pass on both, false premises and unavailable evidence separate.
+
+- [#473](https://github.com/sushiHex/constructicon/issues/473#issuecomment-7355942088)
+  and [#483](https://github.com/sushiHex/constructicon/issues/483#issuecomment-7366390702)
+  missed the actual V2 contracts. The latter met all five requested format
+  elements. The closeouts omit the exact assertions.
+- [#484](https://github.com/sushiHex/constructicon/issues/484#issuecomment-7366741332)
+  distinguished the new persistence helper. The invalid option exited 2 on
+  both revisions and the seal returned a dictionary despite a boolean premise.
+- [#489](https://github.com/sushiHex/constructicon/issues/489#issuecomment-7370858064)
+  asked for missing caller evidence but omitted the expected docstring check.
+
+These four live closeouts credit no new defect. The cases used different
+criteria. The later #507 framing comparison was offline.
+
 ## Owner decisions of 2026-12-08: what is parked, frozen and dormant
 
 Five questions were open. An alternating review between Claude and Astra

@@ -115,10 +115,11 @@ def inventory_entry(
 def test_inventory_uses_literal_committed_paths_and_distinguishes_directory(tmp_path, monkeypatch):
     repository, before, after = source_commits(
         tmp_path,
-        {"module.py/data.txt": b"x", "nested/[first].py": b"def previous(): pass\n"},
-        {"module.py": b"# Present but no public definitions\n",
+        {"deleted.py": b"pass\n", "encoding.py": b"pass\n", "module.py/data.txt": b"x",
+         "nested/[first].py": b"def previous(): pass\n", "syntax.py": b"pass\n"},
+        {"encoding.py": b"\xff", "module.py": b"# Present but no public definitions\n",
          "nested/[first].py": b"async def current(): return '\\q'\n", "empty.py": b"",
-         "sibling/new.py": b""},
+         "sibling/new.py": b"", "syntax.py": b"def broken(:\n"},
     )
     (repository / "nested/[first].py").write_bytes(b"def dirty(): pass\n")
     state = tmp_path / "unused-state"
@@ -129,9 +130,10 @@ def test_inventory_uses_literal_committed_paths_and_distinguishes_directory(tmp_
     assert report["rename_detection"] is False
     assert report["review_submitted"] is False
     assert [item["path"] for item in report["files"]] == [
-        "empty.py", "module.py", "nested/[first].py", "sibling/new.py",
+        "deleted.py", "empty.py", "encoding.py", "module.py", "nested/[first].py",
+        "sibling/new.py", "syntax.py",
     ]
-    empty, directory, modified, _ = report["files"]
+    _, empty, _, directory, modified, _, _ = report["files"]
     assert empty["change"] == "added"
     assert empty["before"]["status"] == "absent" and empty["before"]["symbols"] is None
     assert empty["after"]["status"] == "empty" and empty["after"]["symbols"] == []
@@ -151,7 +153,18 @@ def test_inventory_uses_literal_committed_paths_and_distinguishes_directory(tmp_
     text = inventory_entry(repository, before, after, "--format", "text")
     assert text.returncode == 0, text.stderr
     assert b"rename_detection: false\nreview_submitted: false\n" in text.stdout
-    assert b'two_sided: "nested/[first].py"' in text.stdout
+    assert (
+        b'deleted: "deleted.py"\n  two-sided batch input excluded: after: absent\n' in text.stdout
+    )
+    assert b'added: "empty.py"\n  two-sided batch input excluded: before: absent\n' in text.stdout
+    assert (b'two_sided: "module.py"\n  two-sided batch input excluded: before: unsupported_mode\n'
+            in text.stdout)
+    assert (b'two_sided: "nested/[first].py"\n'
+            b'  two-sided batch input: no source-side exclusion found\n' in text.stdout)
+    assert (b'two_sided: "encoding.py"\n  two-sided batch input excluded: after: invalid_utf8\n'
+            in text.stdout)
+    assert (b'two_sided: "syntax.py"\n'
+            b'  two-sided batch input: no source-side exclusion found\n' in text.stdout)
     assert b'"symbols": ["current"]' in text.stdout
 
 
@@ -414,6 +427,15 @@ def test_oversized_git_blob_identifies_the_file_and_revision_without_creating_st
         {"a.py": b"pass\n", path: oversized if side == "after" else b""},
     )
     assert len(batch.prepare_batch(repository, before, after, ("a.py",))) == 1
+
+    text = inventory_entry(repository, before, after, "--format", "text")
+    assert text.returncode == 0, text.stderr
+    assert (b'two_sided: "a.py"\n  two-sided batch input: no source-side exclusion found\n'
+            in text.stdout)
+    assert (
+        f'two_sided: "{path}"\n  two-sided batch input excluded: {side}: source_bytes_exceeded\n'
+        .encode() in text.stdout
+    )
 
     state = tmp_path / "state"
     refused = entry(state, *submit_arguments(repository, before, after, ("a.py", path)))
