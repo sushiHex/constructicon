@@ -137,6 +137,8 @@ def local_diff(repository: Path, report: dict[str, Any], path: str) -> str:
         report["after_commit"], "--", ":(top,literal)" + path,
         literal_paths=False, max_stdout=4096,
     )
+    # Git v2.53.0 xdiff/xutils.c:391-398 starts two-way hunks with "@@ -".
+    # diff.c:1701,1885,2414 handles that header. Color is disabled above.
     if b"\n@@ " not in patch:
         raise ValueError("inventory_diff_unavailable: no text hunks")
     lines = patch.decode("utf-8").split("\n")
