@@ -47,20 +47,20 @@ from examples.change_review import (
     CHANGE,
     CHANNEL_ID,
     OPERATOR,
+    SOURCE_BYTES,
     ReviewInput,
+    _read_committed_blob,
     assemble,
     checked,
-    SOURCE_BYTES,
-    _read_committed_blob,
     committed_blob_size,
-    oversized_blob_detail,
     compare_sources,
+    oversized_blob_detail,
     register,
     review_graph,
 )
 from examples.change_review_batch_text import render_batch_text
 from examples.change_review_handback_status import read_handback
-from examples.change_review_inventory import inventory, render_inventory_text
+from examples.change_review_inventory import inventory, local_diff, render_inventory_text
 
 MAX_FILES = 16
 MAX_RESPONSE_BYTES = 256 * 1024
@@ -692,6 +692,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     reply.add_argument("--advice", required=True)
     reply.add_argument("--key", required=True)
     inspect = commands.add_parser("inventory", help="list changed committed Python paths locally")
+    inspect.add_argument("--local-diff", metavar="PATH", help="show one local patch in text mode")
     inspect.add_argument("--repository", type=Path, required=True)
     inspect.add_argument("--before-commit", required=True)
     inspect.add_argument("--after-commit", required=True)
@@ -705,6 +706,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 render_inventory_text(report) if args.format == "text"
                 else canonical_json(report) + "\n"
             ).encode("utf-8")
+            if args.local_diff is not None:
+                if args.format != "text":
+                    parser.error("--local-diff requires --format text")
+                output += local_diff(args.repository, report, args.local_diff).encode("ascii")
             if len(output) > MAX_RESPONSE_BYTES:
                 raise ValueError("inventory_response_unbounded: report exceeds 256 KiB")
             sys.stdout.buffer.write(output)

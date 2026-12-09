@@ -203,25 +203,21 @@ case. The separate `report_partial` flag covers omissions in the text view.
 
 ### Check a behavioral claim locally
 
-Before answering a parked request or acting on advice, compare the committed
-file in the original checkout. Use the retained commit pair and exact path,
-not the working tree. For example, with `member` taken from a trusted local
-status response's `files` list, run this from the repository root:
+To inspect one changed Python path, run the text inventory from the original
+checkout with the same full commit IDs and exact repository-relative path:
 
-```python
-from pathlib import Path
-from examples.change_review import git
-
-patch = git(
-    Path.cwd(), "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-    "--unified=0", member["before_ref"]["commit"], member["after_ref"]["commit"],
-    "--", member["path"], max_stdout=4096,
-)
-for line in patch.decode("utf-8").split("\n"):
-    print(ascii(line))
+```text
+uv run --no-active python -m examples.change_review_batch --format text inventory --repository . --before-commit <sha> --after-commit <sha> --local-diff <path>
 ```
 
-This local check refuses output over 4 KiB. If it refuses or the changed
+This also works for additions, deletions and oversized files when their
+zero-context Git patch fits in 4 KiB. The terminal shows escaped lines of
+untrusted source. Keep the output local. This creates no request or journal
+entry and gives no batch credit for excluded files. Ordinary inventory and
+JSON output contain no patch. Unsupported modes, missing text hunks, invalid
+UTF-8 and over-budget patches refuse without partial output.
+
+If the command refuses or the changed
 lines lack context, inspect the pinned files locally. Keep source and diffs
 out of the advice instruction. Pick one input that exercises the change and
 one that should behave identically. Verify both against both revisions and

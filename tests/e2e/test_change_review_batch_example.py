@@ -103,11 +103,12 @@ def source_commits(
 
 
 def inventory_entry(
-    repository: Path, before: str, after: str, *options: str,
+    repository: Path, before: str, after: str, *options: str, diff: str | None = None,
 ) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, "-m", "examples.change_review_batch", *options, "inventory",
-         "--repository", str(repository), "--before-commit", before, "--after-commit", after],
+         "--repository", str(repository), "--before-commit", before, "--after-commit", after,
+         *([] if diff is None else ["--local-diff", diff])],
         cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False,
     )
 
@@ -166,6 +167,38 @@ def test_inventory_uses_literal_committed_paths_and_distinguishes_directory(tmp_
     assert (b'two_sided: "syntax.py"\n'
             b'  two-sided batch input: no source-side exclusion found\n' in text.stdout)
     assert b'"symbols": ["current"]' in text.stdout
+
+
+def test_local_diff_is_literal_bounded_and_separate_from_submission(tmp_path):
+    path = "nested/[a].py"
+    prefix = b"# padding\n" * 4000
+    repository, before, after = source_commits(
+        tmp_path, {path: prefix + b"x = 1\n", "old.py": b"lost = 3\n"},
+        {path: prefix + b"x = 2\n", "nested/a.py": b"other = 23\n",
+         "added.py": b"# \x1b[31m\n", "big.py": b"#" * 4097},
+    )
+    (repository / path).write_bytes(b"dirty = 1\n")
+    state = tmp_path / "unused"
+
+    def show(name):
+        return inventory_entry(repository / "nested", before, after, "--format", "text",
+                               "--state", str(state), diff=name)
+
+    result = show(path)
+    assert result.returncode == 0, result.stderr
+    assert b"source_bytes_exceeded" in result.stdout and b"review_submitted: false" in result.stdout
+    assert b"-x = 1" in result.stdout and b"+x = 2" in result.stdout
+    assert b"dirty =" not in result.stdout and b"other =" not in result.stdout
+    assert b"-lost = 3" in show("old.py").stdout
+    added = show("added.py")
+    assert b"\\x1b" in added.stdout and b"\x1b" not in added.stdout
+    for name, reason in (("big.py", b"review_git_output_exceeded"),
+                         ("missing.py", b"inventory_diff_path")):
+        refused = show(name)
+        assert refused.returncode == 1 and not refused.stdout and reason in refused.stderr
+    machine = inventory_entry(repository, before, after, diff=path)
+    assert machine.returncode == 2 and not machine.stdout
+    assert not state.exists()
 
 
 def test_inventory_refuses_a_bound_overflow_and_non_commit_oid(tmp_path):

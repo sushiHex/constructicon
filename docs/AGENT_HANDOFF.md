@@ -16,6 +16,22 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Blind review and local coverage (#553)
+
+For the 20 first-parent changes ending at `0e85af7`, inventory found 48
+changed Python path occurrences. Of 17 excluded (15 oversized, two added),
+11 had [local text patches](CHANGE_REVIEW.md#check-a-behavioral-claim-locally)
+within 4 KiB. Six exceeded the patch limit. Local inspection adds no durable
+review coverage.
+
+Separate Codex readers saw only the selected source and review question.
+One reproduced the pre-`4e5ba2a` unchanged-AST contradiction. On the fixed
+control the proposed diagnostic was invalid. A corrected fixture exposed
+a distinct [validation gap](https://github.com/sushiHex/constructicon/issues/554).
+On the `a7e9576` holdout the reader identified acceptance of a verdict-only
+report but qualified the contract impact. The follow-up `b0c2ae2` refused it.
+These targeted historical checks do not estimate general defect recall.
+
 ## Maintenance capture capacity (#551)
 
 Maintenance WRITE and its CI check now allow 256 MiB of expanded Git objects.
