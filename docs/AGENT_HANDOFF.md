@@ -45,14 +45,21 @@ reduced them, and the owner accepted the result. Each is also on its issue.
   N5 Codex WRITE, Claude READ and Claude WRITE, as listed in the next entry. A
   lane is requalified only when named work needs it.
 
-What earns the next live window: a real user task with an observable
-acceptance condition, ahead of any exam. One candidate is recorded, not
-scheduled. Earlier Codex READs delivered advice to requesters, but the record
-does not show a live reply joined to a specific change-review batch member.
-The first step costs nothing: check retained batch state with the pinned
-operator handback (`docs/CHANGE_REVIEW.md`, "status" with `--handback`). A
-window is selected only if that leaves the question open and a reviewer needs
-advice on a named change.
+A live window requires a real user task with an observable acceptance
+condition. The next review needs a named change and a reviewer who needs advice.
+
+## Historical batch delivery correction (#545)
+
+The December 8 handoff overlooked three recorded live Codex deliveries.
+The closeouts for [#473](https://github.com/sushiHex/constructicon/issues/473),
+[#483](https://github.com/sushiHex/constructicon/issues/483) and
+[#484](https://github.com/sushiHex/constructicon/issues/484) identify accepted
+READs. On December 9, the [batch status command](CHANGE_REVIEW.md#read-batch-status-with-one-retained-handback)
+matched each retained report to its member, request, reply detail and committed
+command on journal copies. Each replay preserved the reply message identity.
+The report checksums were computed during reconciliation. They establish
+which bytes were checked today. The original closeouts supply the live
+provenance. The journal alone cannot establish native origin.
 
 ## Lane status at `8b006bb`: what the last live runs qualified
 

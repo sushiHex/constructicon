@@ -324,9 +324,8 @@ and no trusted bypass around admission.
 Install the optional MCP adapter and start a local stdio control plane:
 
 ```bash
-uv sync --extra mcp --dev
-uv run constructicon-mcp \
-  --database .constructicon/constructicon.db
+uv sync --extra mcp --dev --python 3.11
+uv run --extra mcp constructicon-mcp --database .constructicon/constructicon.db
 ```
 
 The MCP adapter is a thin transport over the same typed `ControlPlane`.
