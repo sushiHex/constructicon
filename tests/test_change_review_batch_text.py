@@ -94,6 +94,8 @@ def test_real_batch_facts_parser_notice_and_opaque_advice_survive(produced):
         assert value(report, "partial") is response["partial"]
         assert_metering(report, response["result"]["metering"])
         assert report.count("root_metering:") == 1
+        assert "inspect the local diff at before_commit and after_commit" in report
+        assert "Verify the same input on both revisions" in report
         assert value(report, "report_partial") is False
         assert report.endswith("\n") and len(report.encode()) <= batch.MAX_RESPONSE_BYTES
         assert [json.loads(line[6:]) for line in report.splitlines()

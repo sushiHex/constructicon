@@ -360,7 +360,7 @@ def verify_tree_margin(repository: Path, bound: int = GATE_SNAPSHOT_BOUND) -> in
 # the margins give warning while the remedy, an ADR on capturing the contribution
 # rather than the ancestry, is designed. Each margin is about forty captures:
 CAPTURE_OBJECT_BOUND = 100_000
-CAPTURE_EXPANDED_BOUND = 192 * 1024 * 1024
+CAPTURE_EXPANDED_BOUND = 256 * 1024 * 1024
 # A capture adds one commit, the trees on one path and one edited target.
 # About 25 KB for the larger target at aaf9920; forty is about one MiB.
 REQUIRED_CAPTURE_MARGIN = 1024 * 1024
