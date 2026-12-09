@@ -16,6 +16,34 @@ a second PR just to record the merge. Nothing here authorizes work.
 
 ---
 
+## Local evidence for behavioral checks (#549)
+
+In the [fixed offline comparison](https://github.com/sushiHex/constructicon/issues/549),
+two independent Codex readers used the same V2 instructions at `6944f41`.
+One also inspected a local zero-context diff capped at 4 KiB per file.
+The summary alone yielded 0/2 distinguishing behavioral checks and three
+follow-up questions. With the diff, both checks reproduced. The reader
+flagged one need for surrounding context to locate the failure output.
+Neither reader claimed a behavior change on the documentation control.
+
+Repeat with each commit against its first parent. Use the existing
+`scripts.ops.change_review_input.prepare` producer and the
+[local comparison](CHANGE_REVIEW.md#check-a-behavioral-claim-locally).
+Score a concrete input and correct before/after observation together.
+
+- `15e87ef` · `src/constructicon/core/effect.py`. Validate a CheckResult
+  with name "n", empty detail, elapsed_s 0 and string "false" for ok.
+  Status went from passed to failed with ok false. Boolean true passed both.
+- `f68019c` · `src/constructicon/_verify.py`. The module docstring changed.
+  Four stubbed child successes or a final exit 7 gave identical outcomes
+  across revisions for each input.
+- `f40a056` · Same file. A final pytest exit 7 added `(returncode=7)` to
+  the failure summary. Both revisions exited 1. Four successes still passed.
+
+This measures test planning on known fixes with one response per arm per
+case. It establishes neither unseen defect detection nor native model quality.
+The diff stays with the local reviewer under ADR 0027.
+
 ## Review coverage and advice baseline (#547)
 
 The [batch guide](CHANGE_REVIEW.md#inventory-changed-python-paths) separates

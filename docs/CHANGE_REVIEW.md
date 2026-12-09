@@ -201,6 +201,35 @@ observation (`partial: false`). A successful batch can have incomplete evidence
 (`partial: true`). Check `limitations` and retained detail references in that
 case. The separate `report_partial` flag covers omissions in the text view.
 
+### Check a behavioral claim locally
+
+Before answering a parked request or acting on advice, compare the committed
+file in the original checkout. Use the retained commit pair and exact path,
+not the working tree. For example, with `member` taken from a trusted local
+status response's `files` list, run this from the repository root:
+
+```python
+from pathlib import Path
+from examples.change_review import git
+
+patch = git(
+    Path.cwd(), "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+    "--unified=0", member["before_ref"]["commit"], member["after_ref"]["commit"],
+    "--", member["path"], max_stdout=4096,
+)
+for line in patch.decode("utf-8").split("\n"):
+    print(ascii(line))
+```
+
+This local check refuses output over 4 KiB. If it refuses or the changed
+lines lack context, inspect the pinned files locally. Keep source and diffs
+out of the advice instruction. Pick one input that exercises the change and
+one that should behave identically. Verify both against both revisions and
+report the observed difference. If evidence is missing, ask for the specific
+caller or expected result.
+
+### Submit and recover a batch
+
 For an existing repository, use the same module with these argument shapes:
 
 ```text

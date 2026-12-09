@@ -85,6 +85,11 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
             "Retry an interrupted mutation only with its identical arguments and original key; "
             "status reads do not start workers."
         )
+    if status in {"parked", "succeeded"} and response.get("wait_status") != "timed_out":
+        action += (
+            " For behavioral checks, inspect the local diff at before_commit and after_commit "
+            "for the file path. Verify the same input on both revisions."
+        )
     lines.append(f"next_action: {action}")
     metering = result["metering"]
     lines.extend([
