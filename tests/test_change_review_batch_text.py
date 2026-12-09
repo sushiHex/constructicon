@@ -203,6 +203,36 @@ def test_invalid_format_refuses_before_execute(monkeypatch, tmp_path, capsys):
     assert "invalid choice" in capsys.readouterr().err
 
 
+def test_response_budget_can_omit_evidence_from_succeeded_run(produced, monkeypatch):
+    complete = produced[-1]
+    response = copy.deepcopy(complete)
+    # Bind the actual machine projection's budget while preserving the
+    # retained status, message identities and metering from the real batch.
+    budget = len(canonical_json(response).encode("utf-8"))
+    monkeypatch.setattr(batch, "MAX_RESPONSE_BYTES", budget)
+    bounded = batch.bounded_response(response)
+    assert len(canonical_json(bounded).encode("utf-8")) + 1 <= budget
+    assert complete["partial"] is False and bounded["partial"] is True
+    assert bounded["run_id"] == complete["run_id"]
+    assert bounded["result"] == complete["result"]
+    assert bounded["result"]["status"] == "succeeded"
+    report = text.render_batch_text(bounded)
+    assert value(report, "status") == "succeeded"
+    assert value(report, "partial") is True
+    assert value(report, "report_partial") is False
+    assert "batch_response_bytes_exceeded" in report
+    assert "observation_recovery:" in report and "retained detail references" in report
+    assert_metering(report, complete["result"]["metering"])
+    for file, original in zip(bounded["files"], complete["files"], strict=True):
+        assert file["file_id"] == original["file_id"]
+        assert file["status"] == original["status"] == "succeeded"
+        assert file["omitted"] == ["analysis", "advice"]
+        for name in ("request", "reply"):
+            assert file[name] == original[name]
+            detail = json.dumps(file[name]["detail"], sort_keys=True, separators=(",", ":"))
+            assert f"{name}_detail: {detail}" in report
+
+
 def test_timeout_partial_and_omissions_preserve_recovery_identity_and_metering(produced):
     response = copy.deepcopy(produced[1])
     response.update(partial=True, wait_status="timed_out",

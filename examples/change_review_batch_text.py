@@ -48,6 +48,7 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
         f"status: {data(status)}",
         f"through_event_seq: {data(response['through_event_seq'])}",
         f"partial: {data(response['partial'])}",
+        "partial flags limitations in the observation. See status for workflow progress.",
         f"mapping_status: {data(response['mapping_status'])}",
         f"wait_status: {data(response.get('wait_status'))}",
         "A null wait_status means no wait was requested.",
@@ -61,6 +62,12 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
             lines.append(f"{name}_replayed: {data(response[name]['command']['replayed'])}")
     if response["partial"] or result["failures"] or result["failures_partial"]:
         lines.append(f"result_detail: {data(result['detail'])}")
+    if response["partial"]:
+        lines.append(
+            "observation_recovery: Check limitations, reread status with the retained "
+            "root_run_id and follow any retained detail references for omitted evidence. "
+            "Status reads do not start workers."
+        )
     if response.get("wait_status") == "timed_out":
         action = (
             "Inspect status with the retained root_run_id; to recover, retry the original "
@@ -188,6 +195,7 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
             *lines, *details,
             f"report_partial: {_json(bool(omissions))}",
             f"report_limitations: {_json(sorted(set(omissions)))}",
+            "report_partial describes omissions added by this text report.",
         ]) + "\n"
 
     report = finish(blocks)

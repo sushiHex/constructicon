@@ -135,5 +135,17 @@ def render_inventory_text(report: dict[str, Any]) -> str:
     ))
     for item in report["files"]:
         lines.append(f"{item['change']}: {data(item['path'])}")
+        exclusions = []
+        for side in ("before", "after"):
+            evidence = item[side]
+            if evidence["status"] == "absent":
+                exclusions.append(f"{side}: absent")
+            elif evidence["status"] == "skipped" or evidence["reason"] == "invalid_utf8":
+                exclusions.append(f"{side}: {evidence['reason']}")
+        coverage = ", ".join(exclusions)
+        if coverage:
+            lines.append(f"  two-sided batch input excluded: {coverage}")
+        else:
+            lines.append("  two-sided batch input: no source-side exclusion found")
         lines.extend(f"  {side}: {data(item[side])}" for side in ("before", "after"))
     return "\n".join(lines) + "\n"
