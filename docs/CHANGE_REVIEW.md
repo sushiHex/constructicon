@@ -117,6 +117,7 @@ and GitRefs. No model, provider or VM is called.
 
 ### Inventory changed Python paths
 
+On a fresh checkout, run `uv sync --dev --python 3.11` first.
 Run the optional local report before selecting paths for a durable batch. Use
 full lowercase commit SHAs, in the direction you want to inspect:
 
@@ -154,7 +155,8 @@ explicit path backed by an ordinary file at both commits.
 
 ### Run the durable batch
 
-Run the portable Python walkthrough from the checkout environment:
+From the checkout root, run `uv sync --dev --python 3.11` once before the
+portable Python walkthrough:
 
 ```text
 uv run --no-active python -m examples.change_review_walkthrough
