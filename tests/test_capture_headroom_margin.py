@@ -57,9 +57,12 @@ def _guard(limits: PackLimits) -> None:
 
 
 def test_the_scope_script_restates_the_maintenance_capture_bounds_exactly():
+    assert PackLimits().expanded_bytes == 128 * 1024 * 1024
     assert MAINTENANCE_PACK_LIMITS.expanded_bytes == scope.CAPTURE_EXPANDED_BOUND
-    assert MAINTENANCE_PACK_LIMITS.objects == scope.CAPTURE_OBJECT_BOUND
-    assert scope.REQUIRED_CAPTURE_MARGIN > 0 and scope.REQUIRED_CAPTURE_OBJECTS > 0
+    assert scope.CAPTURE_EXPANDED_BOUND == 256 * 1024 * 1024
+    assert MAINTENANCE_PACK_LIMITS.objects == scope.CAPTURE_OBJECT_BOUND == 100_000
+    assert scope.REQUIRED_CAPTURE_MARGIN == 1024 * 1024
+    assert scope.REQUIRED_CAPTURE_OBJECTS == 400
 
 
 def test_only_full_history_jobs_run_the_check():

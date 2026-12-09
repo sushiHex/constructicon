@@ -77,8 +77,9 @@ A *pause* hands over in the issue. A delivery PR includes one entry to
 `docs/AGENT_HANDOFF.md` that becomes durable on merge: what the slice established,
 what it deliberately did not, and any reported fact that turned out to be wrong.
 Do not invent a merge SHA before merge or require a follow-up PR to insert it.
-That file carries what outlives an issue and holds no open work — the issue keeps
-that. Incidental prose corrections do not require a new handoff entry.
+Keep the handoff focused on recent findings. Move older entries into a linked
+archive with their original wording and revisions. The issue carries open work.
+Incidental prose corrections do not require a new handoff entry.
 
 ## Implement, review, close
 

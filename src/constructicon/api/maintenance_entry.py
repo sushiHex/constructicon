@@ -102,7 +102,7 @@ CHANNEL_WRITER_SCOPE = CHANNEL_STORED_REPLY.writer_scope
 MAX_RESULT_BYTES = 65536
 # This private authority exports full commit ancestry even for a one-file edit.
 # The wire, object-count and native parser limits are independent and unchanged.
-MAINTENANCE_PACK_LIMITS = PackLimits(expanded_bytes=192 * 1024 * 1024)
+MAINTENANCE_PACK_LIMITS = PackLimits(expanded_bytes=256 * 1024 * 1024)
 
 
 class _PreflightStage(StrEnum):
