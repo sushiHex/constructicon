@@ -37,7 +37,10 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
 
     result = response["result"]
     status = result["status"]
-    first = response["files"][0]
+    files = response["files"]
+    first = files[0]
+    completed = sum(item["status"] == "succeeded" for item in files)
+    patch_only_count = sum(item.get("evidence_partial") is True for item in files)
     lines = [
         "Change review batch",
         "succeeded means workflow recorded; it does not establish correctness or merge approval.",
@@ -46,6 +49,10 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
         f"before_commit: {data(first['before_ref']['commit'])}",
         f"after_commit: {data(first['after_ref']['commit'])}",
         f"status: {data(status)}",
+        f"Selected files: {completed}/{len(files)} completed, {patch_only_count} patch-only.",
+        f"resume_count: {data(response.get('resume_count'))}",
+        f"elapsed_seconds: {data(response.get('elapsed_seconds'))}",
+        "Elapsed time includes waits through completion or cancellation. Null means unknown.",
         f"through_event_seq: {data(response['through_event_seq'])}",
         f"partial: {data(response['partial'])}",
         "partial flags limitations in the observation. See status for workflow progress.",

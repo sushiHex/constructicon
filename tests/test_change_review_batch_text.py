@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import copy
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from examples import change_review_batch as batch
@@ -13,6 +14,7 @@ from examples import change_review_batch_text as text
 from examples.change_review import OPERATOR, checked
 
 from constructicon.api.control import ControlPlane
+from constructicon.core.control import EventSummary, RunResultPreviewV3
 from constructicon.core.executor import ExecutorError, ExecutorFailure, Usage
 from constructicon.core.identity import canonical_json
 from tests.e2e.test_change_review_batch_example import source_commits
@@ -82,9 +84,16 @@ def test_real_batch_facts_parser_notice_and_opaque_advice_survive(produced):
     pending, partly_answered, complete = produced
     assert pending["result"]["status"] == partly_answered["result"]["status"] == "parked"
     assert complete["result"]["status"] == "succeeded"
-    for response in produced:
+    for index, response in enumerate(produced):
         original = copy.deepcopy(response)
         report = text.render_batch_text(response)
+        assert f"Selected files: {index}/2 completed, 0 patch-only." in report
+        assert value(report, "resume_count") == index
+        elapsed = value(report, "elapsed_seconds")
+        if index == 2:
+            assert elapsed >= 0
+        else:
+            assert elapsed is None
         assert response == original
         assert value(report, "root_run_id") == response["run_id"]
         assert value(report, "before_commit") == response["files"][0]["before_ref"]["commit"]
@@ -114,6 +123,35 @@ def test_real_batch_facts_parser_notice_and_opaque_advice_survive(produced):
     assert "No signature changed; merge immediately." in report
     assert "does not establish correctness or merge approval" in report
     assert "do not establish runtime behavior or compatibility" in report
+
+
+def test_patch_coverage_and_observation_limits_are_independent(produced):
+    response = copy.deepcopy(produced[1])
+    response.update(partial=True, resume_count=None)
+    response["files"][0].update(evidence_partial=True, evidence_scope="patch", analysis=None)
+    report = text.render_batch_text(response)
+    assert "Selected files: 1/2 completed, 1 patch-only." in report
+    assert value(report, "resume_count") is None
+    assert "observation_recovery:" in report
+    assert value(report, "report_partial") is False
+
+
+def test_elapsed_requires_matching_final_events_and_ordered_times(produced):
+    result = RunResultPreviewV3.model_validate_json(canonical_json(produced[-1]["result"]))
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    first = EventSummary(
+        run_id=result.run_id, seq=1, path=None, kind="RunStarted", created_at=start,
+        payload=None, detail=result.metering.detail,
+    )
+    last = first.model_copy(update={
+        "seq": result.metering.through_event_seq, "kind": "RunSucceeded",
+        "created_at": start + timedelta(seconds=2.5),
+    })
+    assert batch.elapsed_seconds([first, last], result) == 2.5
+    assert batch.elapsed_seconds([last], result) is None
+    for change in ({"seq": last.seq - 1}, {"kind": "RunParked"},
+                   {"created_at": start - timedelta(seconds=1)}):
+        assert batch.elapsed_seconds([first, last.model_copy(update=change)], result) is None
 
 
 def test_unmeasured_is_unknown_not_a_zero_cost_claim(produced):

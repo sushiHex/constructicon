@@ -16,6 +16,25 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Historical review and batch outcomes (#563, #564)
+
+Two independent readers inspected opposite revisions of six targeted cases.
+They identified all six historical problems: instruction overflow escaping
+the CLI, incomplete report framing, duplicated usage, missing path diagnostics,
+first-only size diagnostics and contradictory syntax status. The controls
+were clean for those specific behaviors. Readers had source and a topic,
+so this measures guided review, not unaided model recall.
+
+One control exposed a separate defect. After a failed parse, V2 accepted
+symbol claims and truncation flags. Across before, after and both-side
+parse failures, nine altered summaries passed at `37c119a` and now refuse.
+All three genuine summaries still pass. The guard revision changes.
+
+On #548 a fresh-process review of one whole file and one patch took 37.17 s
+through two operator replies and 52.09 s through replay. The retained span
+was 26.64 s including waits, with two resumes, zero recorded native attempts
+and unknown cost. The journal span excludes CLI setup and replay overhead.
+
 ## Partial review and usage (#560, #561)
 
 On the same 48 Python path occurrences as #553, 31 passed whole-file

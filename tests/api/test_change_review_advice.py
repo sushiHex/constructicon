@@ -158,6 +158,8 @@ async def test_the_permitted_graph_runs_one_turn_and_every_reason_stays_publishe
     summary = summary_of(before, after)
     assert summary.syntax_errors == diagnostics
     assert summary.comparison_available is (not diagnostics)
+    if diagnostics:
+        assert summary.symbols == {} and summary.counts == {} and not summary.symbols_partial
     native = adapter.clean_native(records=[completed(answer="Add empty-input tests.")])
     executor = provider(tmp_path, portable_binding, native, summary=summary)
     during = []
@@ -462,6 +464,29 @@ async def test_contradictory_syntax_status_refuses_before_capability_lookup(summ
     with pytest.raises(ContractViolation) as refused:
         await route.advise_node(ctx, {"summary": payload})
     assert refused.value.refusal == (RefusalCode.ADVICE_SUMMARY,)
+
+
+@pytest.mark.parametrize("claims", [
+    {"symbols": {"added": ["invented"]}},
+    {"symbols": {"added": []}},
+    {"counts": {"added": 1}},
+    {"counts": {"added": 0}},
+    {"symbols_partial": True},
+], ids=["symbol", "empty-symbol-list", "count", "zero-count", "partial"])
+async def test_unavailable_comparison_claims_refuse_before_capability_lookup(claims):
+    summary = summary_of("def broken(:\n", DEMO_AFTER)
+    contradictory = summary.model_copy(update=claims)
+    payload = contradictory.model_dump(mode="json")
+
+    def capability(alias):
+        pytest.fail(f"unexpected lookup of {alias}")
+
+    ctx = Namespace(run_id=route.bound_values(contradictory).run_id, capability=capability)
+    with pytest.raises(ContractViolation) as refused:
+        await route.advise_node(ctx, {"summary": payload})
+    assert refused.value.refusal == (RefusalCode.ADVICE_SUMMARY,)
+    with pytest.raises(ValidationError, match="an unavailable comparison"):
+        route.ChangeSummaryV2.model_validate(payload)
 
 
 async def test_the_node_compares_its_run_before_it_touches_the_executor():
