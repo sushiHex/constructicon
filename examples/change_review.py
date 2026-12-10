@@ -407,6 +407,9 @@ def validate_review_commits(
     repository: Path, *commits: str, max_stdout: int | None = None,
 ) -> int:
     """Check exact commit IDs and return the repository's object ID width."""
+    # Git 67ad42147a7acc2af6074753ebd03d904476118f: builtin/rev-parse.c:1104-1121
+    # puts the storage algorithm name (hash.c:201,217) followed by LF.
+    # builtin/cat-file.c:133-139 prints the object type followed by LF for -t.
     object_format = git(repository, "rev-parse", "--show-object-format=storage",
                         max_stdout=max_stdout)
     oid_width = {b"sha1\n": 40, b"sha256\n": 64}.get(object_format)
