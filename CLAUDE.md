@@ -1,8 +1,10 @@
-Read [AGENTS.md](AGENTS.md) and its canonical
-[delivery policy](docs/WORK_TRACKING.md#delivery-policy) before starting work.
-These rules apply equally to Claude Code, Codex and their subagents. There is
-no separate Claude workflow or unconditional full-local-test requirement.
+Follow [AGENTS.md](AGENTS.md) and the shared [delivery policy](docs/WORK_TRACKING.md#delivery-policy).
+Check the current issue and linked PRs for scope and ownership. Read the
+[invariants](docs/INVARIANTS.md) before implementation.
 
-Read [docs/INVARIANTS.md](docs/INVARIANTS.md) before implementation. Follow the
-selected verification tier, preserve authority boundaries, and report outcomes
-and blockers rather than substituting activity for delivery.
+Define what the user should observe. Choose the smallest change that delivers
+it, then match verification to risk. Run focused checks locally and let CI
+verify the final revision.
+
+Reproduce findings before acting on them. Report what changed, what you
+verified, and what remains uncertain or blocked.
