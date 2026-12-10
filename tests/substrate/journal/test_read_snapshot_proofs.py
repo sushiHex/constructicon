@@ -113,6 +113,22 @@ def test_one_recent_success_is_reused_but_every_distinct_world_is_actually_prove
     assert snapshots._READ_SNAPSHOT_PROOFS.get() is None
 
 
+def test_creator_identity_proves_the_world_without_copying_its_graph(
+    created_worlds, journal, monkeypatch,
+):
+    run_id, _ = created_worlds
+    calls = count_uncached(monkeypatch)
+    with journal._read() as connection:
+        row = world_row(connection, run_id)
+        with monkeypatch.context() as scalar:
+            scalar.setattr(runs, "deepcopy", lambda _: pytest.fail("copied entire creator world"))
+            for _ in range(2):
+                identity = runs.validated_creator_identity(connection, row)
+                assert identity == (run_id, row["manifest_hash"])
+        assert runs.validated_run_world(connection, row).run_id == run_id
+        assert connection_counts(calls, connection) == {run_id: 1}
+
+
 def test_publish_and_hit_copies_protect_nested_inputs_manifest_and_creation_plan(
     created_worlds, journal, monkeypatch,
 ) -> None:

@@ -35,7 +35,6 @@ from constructicon.core.identity import (
     JsonValue,
     canonical_json,
     digest,
-    json_value,
     parse_json_value,
 )
 from constructicon.core.manifest import ExecutionManifest, validated_manifest_identity
@@ -768,13 +767,14 @@ def validated_run_creation_command(command: CommandRecord) -> RunCreationPlan:
         )
     current = "schema_version" in raw
     try:
+        encoded = canonical_json(raw)
         if current:
-            stored = StoredRunCreationPlan.model_validate_json(canonical_json(raw))
+            stored = StoredRunCreationPlan.model_validate_json(encoded)
             plan = stored.plan
-            normalized = json_value(stored.model_dump(mode="json"))
+            normalized = canonical_json(stored)
         else:
-            legacy = LegacyRunCreationPlan.model_validate_json(canonical_json(raw))
-            normalized = json_value(legacy.model_dump(mode="json"))
+            legacy = LegacyRunCreationPlan.model_validate_json(encoded)
+            normalized = canonical_json(legacy)
             plan = RunCreationPlan(
                 run_id=legacy.run_id,
                 manifest=legacy.manifest,
@@ -785,7 +785,7 @@ def validated_run_creation_command(command: CommandRecord) -> RunCreationPlan:
         raise JournalDamaged(
             f"run creation command {command.command_id!r} has an invalid plan"
         ) from exc
-    if canonical_json(raw) != canonical_json(normalized):
+    if encoded != normalized:
         raise JournalDamaged(
             f"run creation command {command.command_id!r} has a non-lossless plan"
         )
@@ -857,11 +857,9 @@ def _validated_run_creation_plan(
         except (TypeError, ValueError) as exc:
             raise JournalDamaged("start request has invalid inputs") from exc
         if (
-            canonical_json(json_value(graph.model_dump(mode="json")))
-            != canonical_json(json_value(plan.manifest.source_graph.model_dump(mode="json")))
+            canonical_json(graph) != canonical_json(plan.manifest.source_graph)
             or exact_request != canonical_json(plan.inputs)
-            or canonical_json(json_value(plan.origin.model_dump(mode="json")))
-            != canonical_json(json_value(expected_origin.model_dump(mode="json")))
+            or canonical_json(plan.origin) != canonical_json(expected_origin)
         ):
             raise JournalDamaged("start plan contradicts its canonical request")
         return plan
@@ -892,8 +890,7 @@ def _validated_run_creation_plan(
     )
     source_lock = plan.source_lock
     if (
-        canonical_json(json_value(plan.origin.model_dump(mode="json")))
-        != canonical_json(json_value(expected_origin.model_dump(mode="json")))
+        canonical_json(plan.origin) != canonical_json(expected_origin)
         or (current and source_lock is None)
         or (source_lock is not None and source_lock.run_id != source_run_id)
         or (
