@@ -16,6 +16,24 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Partial review and usage (#560, #561)
+
+On the same 48 Python path occurrences as #553, 31 passed whole-file
+preparation and eight more parked for human review with partial evidence.
+Fresh processes recovered all eight requests. Two additions and seven
+oversized patches remained outside the batch. Full Git object IDs pushed
+two otherwise displayable patches past 4 KiB.
+
+An offline mixed review of #558 completed in 30.81 seconds with two
+operator replies. Replaying submit and reply preserved the result and
+metering (44.41 seconds total, unmeasured usage, unknown cost). An independent
+reader given only the prior collector and report identified the copied-window
+defect. With identical fixture observations across two directories, the
+report counted eight input tokens before the fix and four after. Repeating
+one directory gave four on both revisions. This is one targeted check.
+
+The offline usage report now offers text and retains JSON by default.
+
 ## Review evidence and usage (#554, #557)
 
 V2 advice rejects either mismatch between syntax diagnostics and comparison

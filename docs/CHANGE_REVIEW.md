@@ -224,6 +224,26 @@ one that should behave identically. Verify both against both revisions and
 report the observed difference. If evidence is missing, ask for the specific
 caller or expected result.
 
+### Review a small edit in a large file
+
+Add `--allow-local-patch` to `submit` when an ordinary Python file exists at
+both commits and either blob exceeds 32,768 bytes. Smaller files in the same
+batch keep their usual structural comparison. The entire submission refuses
+if an oversized member lacks a UTF-8 text patch within 4 KiB.
+
+For each file marked `evidence_partial: true`, inspect the changed lines
+locally before replying:
+
+```text
+uv run --no-active python -m examples.change_review_batch --state <state-directory> --format text status --run-id <run-id> --local-diff <file-id>
+```
+
+This prints only the escaped zero-context patch. The journal retains the
+commit and blob identities, path, sizes and patch digest. Display regenerates
+the patch from the original repository and refuses a mismatch. Ordinary
+status and reply work from retained state. A completed reply records human
+advice on partial evidence. Native preparation requires whole-file inputs.
+
 ### Submit and recover a batch
 
 For an existing repository, use the same module with these argument shapes:

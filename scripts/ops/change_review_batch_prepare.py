@@ -18,6 +18,7 @@ if __name__ == "__main__":
 
 from examples import change_review as source
 from examples import change_review_batch as batch
+from examples.change_review_patch import PatchReviewInput
 from scripts.ops import change_review_input as consumer
 
 from constructicon.api import Constructicon
@@ -49,6 +50,8 @@ def select_binding(
     if file_id not in files:
         raise ValueError("batch_file_unknown: select one retained file_id")
     change = files[file_id]
+    if isinstance(change, PatchReviewInput):
+        raise ValueError("batch_patch_human_only: native preparation requires full source facts")
     if len(change.before_ref.repository.encode("utf-8")) > 4_096:
         raise ValueError("batch_repository_unbounded: retained locator exceeds 4096 bytes")
     requests, partial = batch.requests_for(control, run_id, {file_id: change}, manifest)

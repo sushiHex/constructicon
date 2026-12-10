@@ -13,6 +13,7 @@ from examples.change_review import SOURCE_BYTES, SYMBOL_LIMIT, _public_definitio
 
 MAX_LISTING_BYTES = 64 * 1024
 MAX_PATH_LENGTH = 200
+MAX_PATCH_BYTES = 4 * 1024
 SCOPE = "top-level public function and class names; AST inspection only"
 
 # Git producer references below use v2.53.0 (67ad42147a7acc2af6074753ebd03d904476118f).
@@ -131,16 +132,37 @@ def local_diff(repository: Path, report: dict[str, Any], path: str) -> str:
         raise ValueError("inventory_diff_path: select an exact changed Python path")
     if any(item[side]["reason"] == "unsupported_mode" for side in ("before", "after")):
         raise ValueError("inventory_diff_mode: expected ordinary files or absence")
+    patch = bounded_patch(repository, report["before_commit"], report["after_commit"], path)
+    return render_local_patch(patch)
+
+
+def bounded_patch(
+    repository: Path, before_commit: str, after_commit: str, path: str, *, retained: bool = False,
+) -> bytes:
+    """Read one validated path at two validated commits."""
+    stable_options = (
+        "--ignore-submodules=none", "--inter-hunk-context=0", "--diff-algorithm=myers",
+        "--no-indent-heuristic", "--full-index", "--src-prefix=a/", "--dst-prefix=b/",
+    ) if retained else ()
     patch = git(
         repository, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-        "--no-relative", "--no-color", "--unified=0", report["before_commit"],
-        report["after_commit"], "--", ":(top,literal)" + path,
-        literal_paths=False, max_stdout=4096,
+        "--no-relative", "--no-color", "--unified=0", *stable_options,
+        before_commit, after_commit, "--", ":(top,literal)" + path,
+        literal_paths=False, max_stdout=MAX_PATCH_BYTES,
     )
     # Git v2.53.0 xdiff/xutils.c:391-398 starts two-way hunks with "@@ -".
     # diff.c:1701,1885,2414 handles that header. Color is disabled above.
-    if b"\n@@ " not in patch:
+    if b"\n@@ " not in patch or (retained and b"\0" in patch):
         raise ValueError("inventory_diff_unavailable: no text hunks")
+    if retained:
+        try:
+            patch.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError("inventory_diff_invalid_utf8: patch is not UTF-8") from error
+    return patch
+
+
+def render_local_patch(patch: bytes) -> str:
     lines = patch.decode("utf-8").split("\n")
     return "Local Git diff (untrusted, zero context)\n" + "".join(
         ascii(line) + "\n" for line in lines if line

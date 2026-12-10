@@ -274,21 +274,23 @@ def inspection() -> DefinitionBundle:
     )
 
 
-def review_graph(versions: Mapping[str, Digest]) -> Graph:
+def review_graph(
+    versions: Mapping[str, Digest], *, prepare: DefinitionBundle | None = None,
+) -> Graph:
     """Exact retained versions; registration never needs to move stable pointers."""
 
+    prepare = inspection() if prepare is None else prepare
     return Graph(
         name="python-change-review",
         nodes=(
-            GraphNode(id="inspect", body=inspection().ref(
-                version=str(versions["example/prepare-python-review"]))),
+            GraphNode(id="inspect", body=prepare.ref(version=str(versions[prepare.name]))),
             GraphNode(id="review", body=next(
                 bundle for bundle in definitions() if bundle.name == ADVISOR_COMPONENT
             ).ref(version=str(versions[ADVISOR_COMPONENT]),
                   bind={ADVISOR_CHANNEL: CHANNEL_ID})),
         ),
         connections=(Connection(src="inspect", dst="review", map={"request": "inspect.request"}),),
-        inputs=(CHANGE,), outputs=(ANALYSIS, ADVICE_REPLY),
+        inputs=prepare.definition.inputs, outputs=(prepare.definition.outputs[0], ADVICE_REPLY),
     )
 
 
@@ -313,8 +315,10 @@ def checked(value: Any) -> Any:
     return value
 
 
-async def register(control: ControlPlane) -> dict[str, Digest]:
-    bundles = (inspection(), next(b for b in definitions() if b.name == ADVISOR_COMPONENT))
+async def register(control: ControlPlane, *preparers: DefinitionBundle) -> dict[str, Digest]:
+    bundles = (
+        inspection(), next(b for b in definitions() if b.name == ADVISOR_COMPONENT), *preparers,
+    )
     versions = {}
     for bundle in bundles:
         result = checked(await control.registry_register(

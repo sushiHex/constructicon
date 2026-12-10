@@ -43,8 +43,6 @@ from constructicon.core.run import RunStatus
 from examples.change_review import (
     ADVICE_REPLY,
     ADVISOR_COMPONENT,
-    ANALYSIS,
-    CHANGE,
     CHANNEL_ID,
     OPERATOR,
     SOURCE_BYTES,
@@ -61,6 +59,14 @@ from examples.change_review import (
 from examples.change_review_batch_text import render_batch_text
 from examples.change_review_handback_status import read_handback
 from examples.change_review_inventory import inventory, local_diff, render_inventory_text
+from examples.change_review_patch import (
+    PATCH_COMPONENT,
+    PatchReviewInput,
+    patch_inspection,
+    patch_request,
+    read_patch,
+    render_retained_patch,
+)
 
 MAX_FILES = 16
 MAX_RESPONSE_BYTES = 256 * 1024
@@ -71,6 +77,7 @@ WAIT_SECONDS = 180.0
 POLL_SECONDS = 1.0
 ROOT_NAME = "python-change-review-batch"
 PREPARE_COMPONENT = "example/prepare-python-review"
+BatchInput = ReviewInput | PatchReviewInput
 
 
 def file_identity(repository: str, path: str) -> str:
@@ -92,7 +99,9 @@ def prepare_batch(
     before_commit: str,
     after_commit: str,
     paths: Sequence[str],
-) -> dict[str, ReviewInput]:
+    *,
+    allow_local_patch: bool = False,
+) -> dict[str, BatchInput]:
     """Validate every immutable blob before opening any application state."""
     if not 1 <= len(paths) <= MAX_FILES:
         raise ValueError(f"batch_file_count_invalid: select between 1 and {MAX_FILES} files")
@@ -102,6 +111,7 @@ def prepare_batch(
         raise ValueError("batch_repository_unbounded: repository locator exceeds 4096 bytes")
     ordered_paths = sorted(paths)
     exclusions = []
+    patch_paths = set()
     refusal_code = "source_bytes_exceeded"
     for path in ordered_paths:
         for side, commit in (("before", before_commit), ("after", after_commit)):
@@ -110,36 +120,46 @@ def prepare_batch(
                 refusal_code = "review_source_invalid"
                 exclusions.append(f"{json.dumps(path)} at {side} revision {commit} is absent")
             elif size > SOURCE_BYTES:
-                exclusions.append(oversized_blob_detail(path, side, commit, size))
+                if allow_local_patch and path.endswith(".py"):
+                    patch_paths.add(path)
+                else:
+                    exclusions.append(oversized_blob_detail(path, side, commit, size))
     if exclusions:
         message = "; ".join(exclusions)
         raise ValueError(f"{refusal_code}: {message}; batch refused before submission")
 
-    changes = {}
+    changes: dict[str, BatchInput] = {}
     for path in ordered_paths:
-        before_ref, before = _read_committed_blob(repository, before_commit, path)
-        after_ref, after = _read_committed_blob(repository, after_commit, path)
-        identity = file_identity(before_ref.repository, path)
+        change: BatchInput
+        if path in patch_paths:
+            change, _ = read_patch(repository, before_commit, after_commit, path)
+        else:
+            before_ref, before = _read_committed_blob(repository, before_commit, path)
+            after_ref, after = _read_committed_blob(repository, after_commit, path)
+            change = ReviewInput(
+                **compare_sources(before, after).model_dump(),
+                before_ref=before_ref,
+                after_ref=after_ref,
+            )
+        identity = file_identity(change.before_ref.repository, path)
         if identity in changes:
             raise ValueError("batch_file_identity_collision: distinct paths have one identity")
-        changes[identity] = ReviewInput(
-            **compare_sources(before, after).model_dump(),
-            before_ref=before_ref,
-            after_ref=after_ref,
-        )
+        changes[identity] = change
     return changes
 
 
-def batch_graph(versions: Mapping[str, Digest], files: Mapping[str, ReviewInput]) -> Graph:
+def batch_graph(versions: Mapping[str, Digest], files: Mapping[str, BatchInput]) -> Graph:
     """Rename boundaries only; each child remains the existing review_graph."""
     nodes = []
     inputs = []
     outputs = []
     for identity in sorted(files, key=lambda key: files[key].after_ref.paths[0]):
-        incoming = CHANGE.model_copy(update={"name": f"change_{identity}"})
-        analysis = ANALYSIS.model_copy(update={"name": f"analysis_{identity}"})
+        prepare = patch_inspection() if isinstance(files[identity], PatchReviewInput) else None
+        graph = review_graph(versions, prepare=prepare)
+        incoming = graph.inputs[0].model_copy(update={"name": f"change_{identity}"})
+        analysis = graph.outputs[0].model_copy(update={"name": f"analysis_{identity}"})
         advice = ADVICE_REPLY.model_copy(update={"name": f"advice_{identity}"})
-        child = review_graph(versions).model_copy(
+        child = graph.model_copy(
             update={
                 "inputs": (incoming,),
                 "outputs": (analysis, advice),
@@ -192,7 +212,7 @@ def retained_batch(
     system: Constructicon,
     control: ControlPlane,
     run_id: RunId,
-) -> tuple[dict[str, ReviewInput], ExecutionManifest]:
+) -> tuple[dict[str, BatchInput], ExecutionManifest]:
     """Recover mapping from public durable inputs, including a prepared command.
 
     The trusted local transport owns this assembled system. inputs_for_run is
@@ -215,10 +235,13 @@ def retained_batch(
         raise ValueError("batch_inputs_invalid: retained inputs contradict the sealed run")
     if not 1 <= len(inputs) <= MAX_FILES:
         raise ValueError("batch_membership_invalid: run does not contain a bounded review batch")
-    files = {}
+    files: dict[str, BatchInput] = {}
     subject = None
     for name, raw in inputs.items():
-        change = ReviewInput.model_validate(raw)
+        if isinstance(raw, Mapping) and "patch_sha256" in raw:
+            change = PatchReviewInput.model_validate(raw)
+        else:
+            change = ReviewInput.model_validate(raw)
         before, after = change.before_ref, change.after_ref
         if (
             len(before.paths) != 1
@@ -237,6 +260,7 @@ def retained_batch(
             or ":" in path
             or "\\" in path
             or any(part in {"", ".", ".."} for part in path.split("/"))
+            or (isinstance(change, PatchReviewInput) and not path.endswith(".py"))
         ):
             raise ValueError("batch_membership_invalid: retained path is not canonical")
         current = (before.repository, before.commit, after.commit)
@@ -252,7 +276,11 @@ def retained_batch(
         previous = versions.setdefault(resolution.component, resolution.resolved_version)
         if previous != resolution.resolved_version:
             raise ValueError("batch_membership_invalid: review children use inconsistent pins")
-    if set(versions) != {PREPARE_COMPONENT, ADVISOR_COMPONENT}:
+    preparers = {
+        PATCH_COMPONENT if isinstance(change, PatchReviewInput) else PREPARE_COMPONENT
+        for change in files.values()
+    }
+    if set(versions) != preparers | {ADVISOR_COMPONENT}:
         raise ValueError(
             "batch_membership_invalid: run contains components outside the review batch"
         )
@@ -279,7 +307,7 @@ def events_for(control: ControlPlane, run_id: RunId) -> tuple[list[EventSummary]
 def requests_for(
     control: ControlPlane,
     run_id: RunId,
-    files: Mapping[str, ReviewInput],
+    files: Mapping[str, BatchInput],
     manifest: ExecutionManifest,
 ) -> tuple[dict[str, tuple[ChannelMessageSummary, ChannelMessage]], bool]:
     """At most one addressed lookup per file, independent of inbox history."""
@@ -315,19 +343,18 @@ def requests_for(
                 continue
             checked(item)
         message = ChannelMessage.model_validate(read_detail(control, item.detail))
-        expected = change.model_dump(mode="json")
+        expected = (
+            patch_request(change) if isinstance(change, PatchReviewInput) else {
+                "question": "What tests or follow-up does this change need?",
+                "analysis": change.model_dump(mode="json"),
+            }
+        )
         if (
             message.envelope.run_id != run_id
             or message.envelope.path != path
             or message.kind != "request"
             or message.channel_id != CHANNEL_ID
-            or canonical_json(message.envelope.payload)
-            != canonical_json(
-                {
-                    "question": "What tests or follow-up does this change need?",
-                    "analysis": expected,
-                }
-            )
+            or canonical_json(message.envelope.payload) != canonical_json(expected)
         ):
             raise ValueError(
                 "batch_request_invalid: request does not match its retained file input"
@@ -467,6 +494,10 @@ def observe(system: Constructicon, control: ControlPlane, run_id: RunId) -> dict
                 },
             }
         )
+        if isinstance(change, PatchReviewInput):
+            # Keep evidence scope visible even if the bounded response omits analysis.
+            response["files"][-1]["evidence_partial"] = change.evidence_partial
+            response["files"][-1]["evidence_scope"] = change.scope
     return bounded_response(response)
 
 
@@ -477,6 +508,8 @@ def observe_handback(
     reply = report.reply_command
     command_id = reply.command.command_id
     file = next((item for item in response["files"] if item["file_id"] == report.file_id), None)
+    if file is not None and file.get("evidence_partial") is True:
+        raise ValueError("batch_patch_human_only: native handback requires full source facts")
     # Handback copies its checked selection and reply in
     # scripts/ops/change_review_batch_reply.py:183-189. The command ID format
     # comes from src/constructicon/core/control.py:1435-1442.
@@ -583,7 +616,10 @@ async def wait_for_settlement(
 async def execute(args: argparse.Namespace) -> dict[str, Any]:
     files = None
     if args.command == "submit":
-        files = prepare_batch(args.repository, args.before_commit, args.after_commit, args.path)
+        files = prepare_batch(
+            args.repository, args.before_commit, args.after_commit, args.path,
+            allow_local_patch=getattr(args, "allow_local_patch", False),
+        )
     elif args.command == "reply" and len(args.advice.encode("utf-8")) > MAX_ADVICE_BYTES:
         raise ValueError("batch_advice_bytes_exceeded: advice exceeds 4096 UTF-8 bytes")
     report_path = getattr(args, "handback", None)
@@ -602,9 +638,14 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
     try:
         if files is not None:
             # Discover the assembled vocabulary; exact retained refs need no
-            # stable promotion. The existing two definitions are all we use.
+            # stable promotion.
             system.describe()
-            versions = await register(control)
+            preparers = (
+                (patch_inspection(),)
+                if any(isinstance(change, PatchReviewInput) for change in files.values())
+                else ()
+            )
+            versions = await register(control, *preparers)
             submission = checked(
                 await control.runs_start(
                     OPERATOR,
@@ -667,6 +708,21 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
         await control.shutdown()
 
 
+async def retained_local_diff(state: Path, run_id: RunId, file_id: str) -> str:
+    db = state / "review.db"
+    if not db.is_file():
+        raise ValueError("review_store_missing: submit a review batch first")
+    system, control = assemble(db)
+    try:
+        retained, _ = retained_batch(system, control, run_id)
+        change = retained.get(file_id)
+        if not isinstance(change, PatchReviewInput):
+            raise ValueError("batch_patch_file_required: select a retained local-patch file_id")
+        return render_retained_patch(change)
+    finally:
+        await control.shutdown()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path, help="required for submit, status and reply")
@@ -680,10 +736,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     submit.add_argument("--after-commit", required=True)
     submit.add_argument("--path", action="append", required=True)
     submit.add_argument("--key", required=True)
+    submit.add_argument("--allow-local-patch", action="store_true",
+                        help="allow bounded local patch evidence for oversized two-sided files")
     status = commands.add_parser("status", help="read retained state without starting recovery")
     status.add_argument("--run-id", required=True)
     status.add_argument("--handback", type=Path, help="one retained operator handback JSON")
     status.add_argument("--handback-sha256", help="trusted SHA-256 of the handback file")
+    status.add_argument("--local-diff", metavar="FILE_ID", help="show one retained patch locally")
     reply = commands.add_parser(
         "reply", help="advise one retained file as the fixed local operator"
     )
@@ -716,6 +775,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.state is None:
             parser.error("--state is required for submit, status and reply")
+        if args.command == "status" and args.local_diff is not None:
+            if (
+                args.format != "text"
+                or args.handback is not None
+                or args.handback_sha256 is not None
+            ):
+                parser.error("status --local-diff requires --format text and no handback")
+            patch = asyncio.run(
+                retained_local_diff(args.state, RunId(args.run_id), args.local_diff)
+            )
+            sys.stdout.buffer.write(patch.encode("ascii"))
+            return 0
         response = asyncio.run(execute(args))
         # Write the protocol bytes directly: a Windows text wrapper may expand
         # LF to CRLF and violate the byte bound checked by bounded_response.

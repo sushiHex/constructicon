@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import io
 import json
 import os
@@ -23,6 +24,8 @@ from examples.change_review import (
     register,
     wait_for,
 )
+from examples.change_review_inventory import bounded_patch
+from scripts.ops.change_review_batch_prepare import prepare_batch_input
 
 from constructicon.core.address import RunId
 from constructicon.core.control import DetailChunk, DetailRef, command_id_for
@@ -480,6 +483,133 @@ def test_oversized_git_blob_identifies_the_file_and_revision_without_creating_st
         f"is {len(oversized)} bytes (maximum {SOURCE_BYTES} bytes per file); "
         "batch refused before submission"
     )
+    assert not state.exists()
+
+
+def test_opt_in_retains_only_patch_evidence_and_accepts_a_human_reply(tmp_path: Path) -> None:
+    path = "nested/[é].py"
+    padding = b"# padding\n" * (SOURCE_BYTES // 10 + 2)
+    repository, before, after = source_commits(
+        tmp_path,
+        {path: padding + b"answer = 'sentinel-before'\n", "small.py": b"def f(): return 0\n"},
+        {path: padding + b"answer = 'sentinel-after'\n", "small.py": b"def f(): return 1\n"},
+    )
+    (repository / path).write_bytes(b"dirty-worktree\n")
+    state = tmp_path / "state"
+    arguments = (*submit_arguments(repository, before, after, (path, "small.py")),
+                 "--allow-local-patch")
+    submitted = output(entry(state, *arguments))
+    patch, small = (by_path(submitted)[name] for name in (path, "small.py"))
+    assert submitted["result"]["status"] == "parked"
+    assert patch["evidence_partial"] is True and "evidence_partial" not in small
+    evidence = patch["analysis"]
+    assert evidence["before_ref"]["commit"] == before
+    assert evidence["after_ref"]["commit"] == after
+    assert evidence["after_ref"]["paths"] == [path]
+    assert evidence["before_blob"] == git(
+        repository, "rev-parse", f"{before}:{path}",
+    ).decode("ascii").strip()
+    assert evidence["after_blob"] == git(
+        repository, "rev-parse", f"{after}:{path}",
+    ).decode("ascii").strip()
+    raw = bounded_patch(repository, before, after, path, retained=True)
+    assert evidence["patch_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert evidence["patch_bytes"] == len(raw)
+    assert evidence["tests_executed"] is False
+    assert "counts" not in evidence and "symbols" not in evidence
+
+    run_id = submitted["run_id"]
+    file_id = patch["file_id"]
+    status = ("status", "--run-id", run_id)
+    seen = output(entry(state, *status))
+    assert by_path(seen)[path]["analysis"] == evidence
+    replay = output(entry(state, *arguments))
+    assert replay["run_id"] == run_id and replay["submission"]["command"]["replayed"]
+    report = entry(state, "--format", "text", *status)
+    assert report.returncode == 0, report.stderr
+    assert "evidence_partial: true" in report.stdout and evidence["patch_sha256"] in report.stdout
+    for durable_or_public in (json.dumps(submitted).encode(), (state / "review.db").read_bytes(),
+                              report.stdout.encode()):
+        assert b"sentinel-before" not in durable_or_public
+        assert b"sentinel-after" not in durable_or_public
+    show = ("--format", "text", *status, "--local-diff", file_id)
+    displayed = entry(state, *show)
+    assert displayed.returncode == 0, displayed.stderr
+    assert "sentinel-before" in displayed.stdout and "sentinel-after" in displayed.stdout
+    assert "dirty-worktree" not in displayed.stdout
+    git(repository, "config", "core.quotePath", "false")
+    refused = entry(state, *show)
+    assert refused.returncode == 1 and not refused.stdout
+    assert "batch_patch_mismatch" in refused.stderr
+    json_display = entry(state, *status, "--local-diff", file_id)
+    assert json_display.returncode == 2 and not json_display.stdout
+
+    system, control = assemble(state / "review.db")
+    native_out = tmp_path / "native"
+    try:
+        with pytest.raises(ValueError, match="batch_patch_human_only"):
+            prepare_batch_input(
+                system, control, run_id=RunId(run_id), file_id=file_id, controller=after,
+                controller_repository=repository, out=native_out,
+            )
+        assert not native_out.exists()
+    finally:
+        asyncio.run(control.shutdown())
+
+    for item in (patch, small):
+        command = ("reply", "--run-id", run_id, "--file-id", item["file_id"],
+                   "--key", item["file_id"], "--advice", "Add an input boundary test.")
+        replied = output(entry(state, *command))
+        assert by_path(replied)[item["path"]]["status"] == "succeeded"
+        if item is patch:
+            patch_reply = replied["reply"]
+    assert replied["result"]["status"] == "succeeded"
+    assert by_path(replied)[path]["evidence_partial"] is True
+    assert replied["result"]["metering"]["attempt_count"] == 0
+    # An otherwise corresponding reply is insufficient for a native handback.
+    meter = replied["result"]["metering"]
+    report = {
+        "schema_version": 1, "file_id": file_id, "request_id": patch_reply["request_id"],
+        "binding_sha256": "0" * 64, "reply_command": patch_reply,
+        "batch_root": {"run_id": run_id, "status": "succeeded", "metering": meter},
+        "native_window": {
+            "run_id": "run-" + "0" * 32, "window": "0" * 32,
+            "accepted_read_sha256": "0" * 64, "approval_sha256": "0" * 64, "approval_slot": None,
+            "summary_sha256": "0" * 64, "instruction_digest": "sha256:" + "0" * 64,
+            "metering": meter,
+        },
+        "wait_status": "settled", "partial": False, "usage_relation": "separate_not_attributed",
+    }
+    raw_report = canonical_json(report).encode("utf-8")
+    report_path = tmp_path / "handback.json"
+    report_path.write_bytes(raw_report)
+    refused_handback = entry(
+        state, *status, "--handback", str(report_path),
+        "--handback-sha256", hashlib.sha256(raw_report).hexdigest(),
+    )
+    assert refused_handback.returncode == 1 and not refused_handback.stdout
+    assert "batch_patch_human_only" in refused_handback.stderr
+
+
+@pytest.mark.parametrize(("replacement", "refusal"), [
+    (b"#" * 4_097, "review_git_output_exceeded"),
+    (b"\0binary", "inventory_diff_unavailable"),
+    (b"\xff\n", "inventory_diff_invalid_utf8"),
+    (b"same\n", "inventory_diff_unavailable"),
+    (None, "review_source_invalid"),
+])
+def test_local_patch_opt_in_refuses_before_creating_state(tmp_path, replacement, refusal):
+    path = "large.py"
+    padding = b"# padding\n" * (SOURCE_BYTES // 10 + 2)
+    repository, before, after = source_commits(
+        tmp_path, {path: padding + b"same\n"},
+        {path: padding + replacement} if replacement is not None else {},
+    )
+    state = tmp_path / "state"
+    result = entry(state, *submit_arguments(repository, before, after, (path,)),
+                   "--allow-local-patch")
+    assert result.returncode == 1 and not result.stdout
+    assert refusal in result.stderr
     assert not state.exists()
 
 

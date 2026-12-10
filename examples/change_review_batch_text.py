@@ -139,7 +139,8 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
     # All file identities/statuses remain visible even if optional payloads do
     # not fit. Paths and identities are producer-bounded, not interpreted here.
     for item in response["files"]:
-        analysis = item["analysis"]
+        patch_only = item.get("evidence_partial", False)
+        analysis = None if patch_only else item["analysis"]
         lines.extend([
             "",
             f"file_id: {data(item['file_id'])}",
@@ -150,6 +151,12 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
             f"symbols_partial: {data(analysis['symbols_partial'] if analysis else None)}",
             f"omitted_in_machine_response: {data(item.get('omitted', []))}",
         ])
+        if patch_only:
+            lines.extend([
+                f"evidence_partial: {data(item['evidence_partial'])}",
+                f"evidence_scope: {data(item['evidence_scope'])}",
+                "Inspect the digest-checked patch with text status --local-diff FILE_ID.",
+            ])
 
     blocks = []
     for item in response["files"]:
@@ -157,7 +164,13 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
         # without inventing the model-advice route's richer structural fields.
         analysis = item["analysis"]
         facts = ["analysis: null (not available in the machine response)"]
-        if analysis is not None:
+        patch_only = item.get("evidence_partial", False)
+        if analysis is not None and patch_only:
+            facts = [f"{field}: {_json(analysis[field])}" for field in (
+                "before_blob", "after_blob", "before_bytes", "after_bytes",
+                "patch_sha256", "patch_bytes", "tests_executed",
+            )]
+        elif analysis is not None:
             facts = [f"{field}: {_json(analysis[field])}" for field in (
                 "scope", "syntax_errors", "tests_executed",
             )]
@@ -170,8 +183,11 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
             "",
             f"Details for file_id: {data(item['file_id'])}",
             *facts,
-            "Parser errors make symbol comparison unavailable; symbols_partial discloses "
-            "bounded symbol lists. These facts do not establish runtime behavior or compatibility.",
+            *([] if patch_only else [
+                "Parser errors make symbol comparison unavailable; symbols_partial discloses "
+                "bounded symbol lists. These facts do not establish runtime behavior "
+                "or compatibility.",
+            ]),
             f"failures: {_json(item['failures'])}",
             # Preserve the payload as opaque data, including its recorded actor.
             # Never infer a model source or parse/grade claims in the advice.
