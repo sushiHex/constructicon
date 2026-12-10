@@ -63,7 +63,23 @@ def parse_json_value(payload: str) -> JsonValue:
             result[key] = value
         return result
 
-    return json_value(json.loads(payload, object_pairs_hook=unique_object))
+    def finite_number(token: str) -> float:
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("canonical JSON forbids NaN and Infinity")
+        return value
+
+    # The decoder already allocates detached JSON containers with string keys.
+    # Validate literal Unicode once. Escaped code units need the decoded check
+    # too, since an ASCII escape can introduce a lone surrogate.
+    _unicode_scalar(payload)
+    decoded: JsonValue = json.loads(
+        payload, object_pairs_hook=unique_object,
+        parse_float=finite_number, parse_constant=finite_number,
+    )
+    if "\\ud" in payload or "\\uD" in payload:
+        return json_value(decoded)
+    return decoded
 
 
 def _actor_id_fault(value: object) -> str | None:
@@ -172,17 +188,35 @@ def _json_object(payload: dict[Any, Any]) -> dict[str, JsonValue]:
     return normalized
 
 
-def canonical_json(payload: Any) -> str:
-    """Serialize a value canonically after applying the one wire normalizer."""
+def _wire_tree(value: Any) -> bool:
+    """Only exact JSON builtins can go straight to the encoder."""
+    kind = type(value)
+    if kind is dict:
+        for key, item in value.items():
+            if type(key) is not str or not _wire_tree(item):
+                return False
+        return True
+    if kind is list:
+        return all(_wire_tree(item) for item in value)
+    if kind is float:
+        return math.isfinite(value)
+    return value is None or kind is str or kind is bool or kind is int
 
-    normalized = json_value(payload)
-    return json.dumps(
+
+def canonical_json(payload: Any) -> str:
+    """Normalize domain values, avoiding a detached copy for serialization alone."""
+
+    if isinstance(payload, BaseModel):
+        payload = payload.model_dump(mode="json")
+    normalized = payload if _wire_tree(payload) else json_value(payload)
+    encoded = json.dumps(
         normalized,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
         allow_nan=False,
     )
+    return _unicode_scalar(encoded)
 
 
 def digest(domain: str, schema_version: int, payload: Any) -> Digest:

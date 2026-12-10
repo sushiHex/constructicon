@@ -6,7 +6,6 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from copy import deepcopy
 from dataclasses import dataclass
 from typing import Literal
 
@@ -81,10 +80,9 @@ def _stored_attestation_from_json(raw: object) -> StoredAttestation:
     historical provenance and can never enter today's minting path.
     """
 
-    raw_attestation = parse_json_value(_durable_text(raw, fact="attestation payload"))
-    if not isinstance(raw_attestation, dict):
+    normalized = parse_json_value(_durable_text(raw, fact="attestation payload"))
+    if not isinstance(normalized, dict):
         raise ValueError("attestation payload is not an object")
-    normalized = deepcopy(raw_attestation)
     checks = normalized.get("checks")
     if not isinstance(checks, list):
         raise ValueError("attestation checks are not an array")
