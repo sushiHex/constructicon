@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from examples import change_review
+from examples import change_review, change_review_batch
 from scripts.ops.change_review_input import main, prepare
 
 from constructicon.api import change_review_advice as advice
@@ -96,7 +96,7 @@ def test_real_isolated_entry_prepares_and_refuses_reuse(source_world, tmp_path):
     }
 
 
-def test_git_timeout_is_a_structured_refusal_at_both_entries(tmp_path, monkeypatch, capsys):
+def test_git_timeout_is_a_structured_refusal_at_review_entries(tmp_path, monkeypatch, capsys):
     run = subprocess.run
     repository = tmp_path / "private-repository"
     before, after = "1" * 40, "2" * 40
@@ -128,11 +128,12 @@ def test_git_timeout_is_a_structured_refusal_at_both_entries(tmp_path, monkeypat
         "change_review", "--state", str(state), "submit", "--repository", str(repository),
         "--before-commit", before, "--after-commit", after, "--path", "calc.py", "--key", "test",
     ])
-    assert change_review.main() == 1
-    submit_result = capsys.readouterr()
-    assert submit_result.out == ""
-    assert json.loads(submit_result.err) == {"error": "review_git_timeout: cat-file timed out"}
-    assert not state.exists()
+    for cli in (change_review, change_review_batch):
+        assert cli.main() == 1
+        submit_result = capsys.readouterr()
+        assert submit_result.out == ""
+        assert json.loads(submit_result.err) == {"error": "review_git_timeout: cat-file timed out"}
+        assert not state.exists()
 
 
 def test_a_valid_wide_summary_is_an_opaque_instruction_bound_refusal(

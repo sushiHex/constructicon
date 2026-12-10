@@ -158,9 +158,11 @@ def test_inventory_uses_literal_committed_paths_and_distinguishes_directory(tmp_
     assert text.returncode == 0, text.stderr
     assert b"rename_detection: false\nreview_submitted: false\n" in text.stdout
     assert (
-        b'deleted: "deleted.py"\n  two-sided batch input excluded: after: absent\n' in text.stdout
+        b'deleted: "deleted.py"\n  two-sided batch input excluded: after: absent\n'
+        b'  --format text inventory --local-diff <path>' in text.stdout
     )
     assert b'added: "empty.py"\n  two-sided batch input excluded: before: absent\n' in text.stdout
+    assert b"--allow-local-patch" not in text.stdout
     assert (b'two_sided: "module.py"\n  two-sided batch input excluded: before: unsupported_mode\n'
             in text.stdout)
     assert (b'two_sided: "nested/[first].py"\n'
@@ -470,7 +472,7 @@ def test_oversized_git_blob_identifies_the_file_and_revision_without_creating_st
             in text.stdout)
     assert (
         f'two_sided: "{path}"\n  two-sided batch input excluded: {side}: source_bytes_exceeded\n'
-        .encode() in text.stdout
+        '  submit --allow-local-patch: partial review if'.encode() in text.stdout
     )
 
     state = tmp_path / "state"
