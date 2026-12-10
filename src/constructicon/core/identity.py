@@ -78,7 +78,7 @@ def parse_json_value(payload: str) -> JsonValue:
         parse_float=finite_number, parse_constant=finite_number,
     )
     if "\\ud" in payload or "\\uD" in payload:
-        return json_value(decoded)
+        _unicode_scalar(json.dumps(decoded, ensure_ascii=False))
     return decoded
 
 

@@ -41,6 +41,8 @@ def test_canonical_encoder_preserves_nested_wire_and_domain_rules() -> None:
 def test_deep_retained_arrays_still_round_trip() -> None:
     encoded = "[" * 400 + "0" + "]" * 400
     assert canonical_json(parse_json_value(encoded)) == encoded
+    escaped = "[" * 600 + '"\\uD83D\\uDE00"' + "]" * 600
+    assert canonical_json(parse_json_value(escaped)) == "[" * 600 + '"😀"' + "]" * 600
 
 
 def test_nested_wire_values_preserve_enum_conversion_and_detach_containers() -> None:
