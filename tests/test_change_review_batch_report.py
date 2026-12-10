@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 
 import pytest
 from scripts.ops import change_review_batch_report as report
@@ -74,8 +75,13 @@ def test_real_producer_and_collector_count_separate_windows_with_the_same_run_id
         entries.append((platform.custody, outcome.record, packet))
     originals = [reply.collect(*entry) for entry in entries]
     assert originals[0]["run_id"] == originals[1]["run_id"]
-    result = report.collect([*entries, entries[0]])
-    assert result["window_count"] == 2 and result["duplicate_input_count"] == 1
+    work, record, packet = entries[0]
+    copied_work = tmp_path / "copied-custody"
+    shutil.copytree(work, copied_work)
+    copied = (copied_work, copied_work / record.name, packet)
+    assert reply.collect(*copied) == originals[0]
+    result = report.collect([*entries, entries[0], copied])
+    assert result["window_count"] == 2 and result["duplicate_input_count"] == 2
     assert result["recorded_attempt_count"] == 2
     assert result["coverage_counts"] == {"supported_observations": 2, "unmeasured": 0,
                                          "legacy_unmeasured": 0, "unavailable": 0}
@@ -167,12 +173,28 @@ def test_canonical_window_dedup_and_conflicting_packet_or_reply_refusal(tmp_path
         report.collect([entries[0], (work, record, work / "changed-packet")])
 
 
-def test_same_nonce_in_different_custodies_does_not_deduplicate(tmp_path, monkeypatch):
-    entries = fake_entries(tmp_path, monkeypatch, [delivered("a" * 32)] * 2)
+def test_accepted_copies_must_agree_and_unavailable_windows_stay_path_scoped(
+    tmp_path, monkeypatch,
+):
+    item = delivered("a" * 32)
+    unavailable = {"status": "not-delivered", "window": "b" * 32, "result": {}}
+    entries = fake_entries(tmp_path, monkeypatch, [item, item, unavailable, unavailable])
     result = report.collect(entries)
-    assert result["window_count"] == result["recorded_attempt_count"] == 2
-    assert result["groups"][0]["known_input_tokens"] == 8
-    assert [row["first_input_index"] for row in result["windows"]] == [1, 2]
+    assert result["window_count"] == 3 and result["duplicate_input_count"] == 1
+    assert result["recorded_attempt_count"] == 1
+    assert result["groups"][0]["known_input_tokens"] == 4
+    assert [row["first_input_index"] for row in result["windows"]] == [1, 3, 4]
+
+    changed = {**item, "accepted_read_sha256": "c" * 64}
+    copies = iter([item, item, changed])
+    with monkeypatch.context() as patch:
+        patch.setattr(reply, "collect", lambda *args: next(copies))
+        with pytest.raises(reply.ReplyRefused, match=report.CONFLICT):
+            report.collect([*entries[:2], entries[1]])
+
+    monkeypatch.setattr(reply, "_read", lambda path, limit, code: path.parent.name.encode())
+    with pytest.raises(reply.ReplyRefused, match=report.CONFLICT):
+        report.collect(entries[:2])
 
 
 @pytest.mark.parametrize("change", [
@@ -193,7 +215,9 @@ def test_unsupported_or_incoherent_metering_is_refused_not_relabelled(
 
 
 def test_input_and_output_bounds_and_named_cli_refusal(tmp_path, monkeypatch, capsys):
-    entries = fake_entries(tmp_path, monkeypatch, [delivered("a" * 32)] * report.MAX_WINDOWS)
+    entries = fake_entries(tmp_path, monkeypatch, [
+        delivered(f"{index:032x}") for index in range(report.MAX_WINDOWS)
+    ])
     assert report.collect(entries)["window_count"] == report.MAX_WINDOWS
     collector = reply.collect
     monkeypatch.setattr(reply, "collect", lambda *args: pytest.fail("bound must precede reads"))

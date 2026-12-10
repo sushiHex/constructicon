@@ -214,6 +214,9 @@ class ChangeSummaryV2(BaseModel):
 
     @model_validator(mode="after")
     def _aligned(self) -> ChangeSummaryV2:
+        # Producer: examples/change_review.py:151-152 derives availability from diagnostics.
+        if self.comparison_available != (not self.syntax_errors):
+            raise ValueError("comparison_available must agree with the absence of syntax_errors")
         if not self.comparison_available:
             consistent = (self.kinds is None and self.changed_parts is None
                           and self.module_ast_changed is None)

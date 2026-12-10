@@ -30,6 +30,7 @@ from examples.change_review import (
     inspection,
     review_graph,
 )
+from pydantic import ValidationError
 
 from constructicon.api import _metered_native
 from constructicon.api import change_review_advice as route
@@ -146,11 +147,19 @@ def failure(journal_path: str, run_id) -> dict:
 # --- the accepting path ----------------------------------------------------------
 
 
+@pytest.mark.parametrize(("before", "after", "diagnostics"), [
+    (DEMO_BEFORE, DEMO_AFTER, {}),
+    ("def broken(:\n", DEMO_AFTER, {"before": "line 1: SyntaxError"}),
+    (DEMO_BEFORE, "def broken(:\n", {"after": "line 1: SyntaxError"}),
+], ids=["parsed", "before-parse-failure", "after-parse-failure"])
 async def test_the_permitted_graph_runs_one_turn_and_every_reason_stays_published(
-    tmp_path, portable_binding, substituted_guard,
+    tmp_path, portable_binding, substituted_guard, before, after, diagnostics,
 ):
+    summary = summary_of(before, after)
+    assert summary.syntax_errors == diagnostics
+    assert summary.comparison_available is (not diagnostics)
     native = adapter.clean_native(records=[completed(answer="Add empty-input tests.")])
-    executor = provider(tmp_path, portable_binding, native)
+    executor = provider(tmp_path, portable_binding, native, summary=summary)
     during = []
     original = native.write
 
@@ -161,7 +170,7 @@ async def test_the_permitted_graph_runs_one_turn_and_every_reason_stays_publishe
 
     native.write = write
     before = (executor.unavailable_reasons, published(executor))
-    outcome = await route.advise(provider=executor, summary=DEMO)
+    outcome = await route.advise(provider=executor, summary=summary)
     after = (executor.unavailable_reasons, published(executor))
     expected = (UNQUALIFIED_PREREQUISITES, (False, UNQUALIFIED_PREREQUISITES))
     assert before == after == expected and during == [expected]
@@ -177,7 +186,10 @@ async def test_the_permitted_graph_runs_one_turn_and_every_reason_stays_publishe
     assert advice["requested_model"] == READ_GRANTS.model_selection.model
     assert advice["served_model"] is None
     assert advice["reply_bytes"] == len("Add empty-input tests.")
-    bound = route.bound_values(DEMO)
+    bound = route.bound_values(summary)
+    (turn,) = turns(native)
+    (item,) = turn["params"]["input"]
+    assert item["text"] == bound.instruction
     assert advice["instruction_digest"] == str(bound.instruction_digest)
     record = json.loads(Path(executor.qualification.attempt_record).read_text("utf-8"))
     assert (record["phase"], record["dispatch"]) == ("outcome", "completed")
@@ -432,6 +444,23 @@ async def test_a_field_outside_the_closed_summary_refuses_at_the_node(change):
     payload = {**DEMO.model_dump(mode="json"), **change}
     with pytest.raises(ContractViolation) as refused:
         await route.advise_node(Namespace(run_id="unused"), {"summary": payload})
+    assert refused.value.refusal == (RefusalCode.ADVICE_SUMMARY,)
+
+
+@pytest.mark.parametrize(("summary", "diagnostics"), [
+    (DEMO, {"before": "line 1: SyntaxError"}),
+    (summary_of("def broken(:\n", DEMO_AFTER), {}),
+], ids=["available-with-diagnostics", "unavailable-without-diagnostics"])
+async def test_contradictory_syntax_status_refuses_before_capability_lookup(summary, diagnostics):
+    contradictory = summary.model_copy(update={"syntax_errors": diagnostics})
+    payload = contradictory.model_dump(mode="json")
+    with pytest.raises(ValidationError, match=r"comparison_available.*syntax_errors"):
+        route.ChangeSummaryV2.model_validate(payload)
+
+    # Bind the run to the contradictory packet so the run guard cannot mask acceptance.
+    ctx = Namespace(run_id=route.bound_values(contradictory).run_id)
+    with pytest.raises(ContractViolation) as refused:
+        await route.advise_node(ctx, {"summary": payload})
     assert refused.value.refusal == (RefusalCode.ADVICE_SUMMARY,)
 
 
@@ -722,7 +751,10 @@ def _variant(tmp_path: Path, name: str, old: str, new: str):
     ('return KEY_PREFIX + str(', 'return KEY_PREFIX + "x" + str('),
     ("command_id_for(ACTOR_ID, OPERATION, idempotency_key_for(instruction))",
      "command_id_for(OPERATION, ACTOR_ID, idempotency_key_for(instruction))"),
-], ids=["framing", "prefix", "actor", "operation", "canonical", "builder", "key", "run-id"])
+    ("if self.comparison_available != (not self.syntax_errors):",
+     "if False:"),
+], ids=["framing", "prefix", "actor", "operation", "canonical", "builder", "key", "run-id",
+        "syntax-status"])
 def test_the_component_version_moves_with_every_helper_and_literal(tmp_path, old, new):
     """``source_digest_for`` alone hashes only ``advise_node``; the guard revision
     covers what it calls. An unchanged copy keeps the version, so the moves are
