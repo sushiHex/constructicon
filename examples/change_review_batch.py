@@ -39,7 +39,7 @@ from constructicon.core.errors import ContractViolation
 from constructicon.core.graph import Graph, GraphNode
 from constructicon.core.identity import Digest, canonical_json, digest
 from constructicon.core.manifest import ExecutionManifest
-from constructicon.core.run import RunStatus
+from constructicon.core.run import TERMINAL_STATUS_EVENTS, RunStatus
 from examples.change_review import (
     ADVICE_REPLY,
     ADVISOR_COMPONENT,
@@ -408,6 +408,22 @@ def bounded_response(response: dict[str, Any]) -> dict[str, Any]:
     return response
 
 
+def elapsed_seconds(events: Sequence[EventSummary], result: RunResultPreviewV3) -> float | None:
+    """Journal wall time including waits, only for a matching final event cut."""
+    if not events or result.status not in {RunStatus.SUCCEEDED, RunStatus.CANCELLED}:
+        return None
+    first, last = events[0], events[-1]
+    if (
+        first.kind != "RunStarted" or first.path is not None
+        or last.kind != TERMINAL_STATUS_EVENTS[result.status] or last.path is not None
+        or first.run_id != result.run_id or last.run_id != result.run_id
+        or last.seq != result.metering.through_event_seq
+        or last.created_at < first.created_at
+    ):
+        return None
+    return (last.created_at - first.created_at).total_seconds()
+
+
 def observe(system: Constructicon, control: ControlPlane, run_id: RunId) -> dict[str, Any]:
     files, manifest = retained_batch(system, control, run_id)
     events, through, events_partial = events_for(control, run_id)
@@ -421,6 +437,10 @@ def observe(system: Constructicon, control: ControlPlane, run_id: RunId) -> dict
         "partial": events_partial or inbox_partial,
         "limitations": [],
         "through_event_seq": through,
+        "elapsed_seconds": None if events_partial else elapsed_seconds(events, result),
+        "resume_count": None if events_partial else sum(
+            event.kind == "RunResumed" and event.path is None for event in events
+        ),
         "files": [],
         "result": result.model_dump(mode="json"),
     }

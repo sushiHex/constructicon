@@ -196,6 +196,14 @@ not establish runtime behavior, useful coverage, or correctness of an advice
 claim. A successful workflow means the advice was recorded, not that the code
 is correct or approved for merge.
 
+The summary counts completed and patch-only files among the selected paths.
+Those counts can overlap. `resume_count` counts recorded root resumes,
+including ordinary replies, through the displayed event sequence. It is
+unknown if the event list was truncated. `elapsed_seconds` measures journal
+wall time from start through success or cancellation, including parked time.
+It stays null until the event history and final result agree. Use the
+separate metering section for usage and charges.
+
 Read root and file `status` for progress. A parked batch can have a complete
 observation (`partial: false`). A successful batch can have incomplete evidence
 (`partial: true`). Check `limitations` and retained detail references in that

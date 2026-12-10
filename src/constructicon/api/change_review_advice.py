@@ -218,6 +218,10 @@ class ChangeSummaryV2(BaseModel):
         if self.comparison_available != (not self.syntax_errors):
             raise ValueError("comparison_available must agree with the absence of syntax_errors")
         if not self.comparison_available:
+            # compare_sources emits empty mappings and no truncation when a parse fails.
+            if self.symbols or self.counts or self.symbols_partial:
+                raise ValueError("an unavailable comparison must have empty symbols and counts "
+                                 "and symbols_partial must be false")
             consistent = (self.kinds is None and self.changed_parts is None
                           and self.module_ast_changed is None)
         elif self.symbols_partial:
