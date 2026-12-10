@@ -146,17 +146,51 @@ def collect(entries: list[tuple[Path, Path, Path]]) -> dict[str, Any]:
     return result
 
 
+def _text(report: dict[str, Any]) -> str:
+    coverage = report["coverage_counts"]
+    lines = [
+        f"Unique windows: {report['window_count']} of {report['input_count']} inputs "
+        f"(duplicate inputs: {report['duplicate_input_count']})",
+        f"Window coverage: {coverage['supported_observations']} supported observations, "
+        f"{coverage['unmeasured']} unmeasured, {coverage['legacy_unmeasured']} legacy unmeasured, "
+        f"{coverage['unavailable']} unavailable",
+        f"Recorded native attempts: {report['recorded_attempt_count']}",
+    ]
+    for group in report["groups"]:
+        input_tokens, output_tokens = (
+            "unknown" if group[key] is None else str(group[key]) for key in _TOKENS
+        )
+        lines.extend((
+            f"  {group['source']}",
+            f"    Attempts: {group['observed']} observed, {group['partial']} partial, "
+            f"{group['unavailable']} unavailable, {group['intent_only']} intent only",
+            f"    Known token subtotals: {input_tokens} input, {output_tokens} output",
+        ))
+    lines.extend((
+        f"Estimated cost: {report['estimate_coverage']}",
+        f"Confirmed charge: {report['confirmed_charge_coverage']}",
+        f"Backend request count: {report['backend_request_count_coverage']}",
+        f"Elapsed time: {report['timing_coverage']}",
+    ))
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--window", nargs=3, action="append", type=Path, required=True,
                         metavar=("WORK", "RECORD", "PACKET"))
+    parser.add_argument("--format", choices=("json", "text"), default="json",
+                        help="output format (default: json)")
     options = parser.parse_args(argv)
     try:
         report = collect(options.window)
     except reply.ReplyRefused as error:
         print(json.dumps({"status": "refused", "reason": error.code}))
         return 1
-    sys.stdout.buffer.write(reply._wire(report))
+    if options.format == "text":
+        print(_text(report))
+    else:
+        sys.stdout.buffer.write(reply._wire(report))
     return 0
 
 

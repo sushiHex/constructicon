@@ -59,7 +59,7 @@ def fake_entries(tmp_path, monkeypatch, outcomes):
 
 
 def test_real_producer_and_collector_count_separate_windows_with_the_same_run_id(
-    tmp_path, monkeypatch, substituted_guard, produced, checked, capsys,
+    tmp_path, monkeypatch, substituted_guard, produced, checked, capsysbinary,
 ):
     packet, _, _ = produced
     entries = []
@@ -102,11 +102,15 @@ def test_real_producer_and_collector_count_separate_windows_with_the_same_run_id
     assert b"private answer" not in wire and str(tmp_path).encode() not in wire
     assert b'"advice"' not in wire
     args = [value for entry in entries for value in ("--window", *(str(path) for path in entry))]
-    assert report.main(args) == 0
-    assert json.loads(capsys.readouterr().out) == report.collect(entries)
+    expected = reply._wire(report.collect(entries))
+    for format_args in ([], ["--format", "json"]):
+        assert report.main([*args, *format_args]) == 0
+        assert capsysbinary.readouterr().out == expected
 
 
-def test_mixed_coverage_preserves_partial_axes_zero_and_each_source(tmp_path, monkeypatch):
+def test_mixed_coverage_preserves_partial_axes_zero_and_each_source(
+    tmp_path, monkeypatch, capsys,
+):
     outcomes = [
         delivered("a" * 32, metering(inp=0, out=None, kind="partial")),
         delivered("b" * 32, metering(inp=None, out=None, kind="intent_only")),
@@ -116,7 +120,8 @@ def test_mixed_coverage_preserves_partial_axes_zero_and_each_source(tmp_path, mo
         {"status": "not-delivered", "window": "f" * 32,
          "result": {"reason": "private error must never enter the report"}},
     ]
-    result = report.collect(fake_entries(tmp_path, monkeypatch, outcomes))
+    entries = fake_entries(tmp_path, monkeypatch, outcomes)
+    result = report.collect(entries)
     assert result["recorded_attempt_count"] == 3
     assert result["coverage_counts"] == {"supported_observations": 3, "unmeasured": 1,
                                          "legacy_unmeasured": 1, "unavailable": 1}
@@ -132,6 +137,26 @@ def test_mixed_coverage_preserves_partial_axes_zero_and_each_source(tmp_path, mo
     assert result["timing_coverage"] == "unavailable"
     assert result["backend_request_count"] is None
     assert b"private" not in reply._wire(result)
+
+    args = [value for entry in [*entries, entries[0]]
+            for value in ("--window", *(str(path) for path in entry))]
+    assert report.main(["--format", "text", *args]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Unique windows: 6 of 7 inputs (duplicate inputs: 1)",
+        "Window coverage: 3 supported observations, 1 unmeasured, "
+        "1 legacy unmeasured, 1 unavailable",
+        "Recorded native attempts: 3",
+        f"  {CLAUDE}",
+        "    Attempts: 0 observed, 1 partial, 0 unavailable, 0 intent only",
+        "    Known token subtotals: unknown input, 7 output",
+        f"  {CODEX}",
+        "    Attempts: 0 observed, 1 partial, 0 unavailable, 1 intent only",
+        "    Known token subtotals: 0 input, unknown output",
+        "Estimated cost: unknown",
+        "Confirmed charge: unknown",
+        "Backend request count: unknown",
+        "Elapsed time: unavailable",
+    ]
 
 
 def test_unknown_usage_is_not_invented_as_zero(tmp_path, monkeypatch):
@@ -230,8 +255,9 @@ def test_input_and_output_bounds_and_named_cli_refusal(tmp_path, monkeypatch, ca
         report.collect(entries)
     monkeypatch.setattr(reply, "collect", lambda *args: (_ for _ in ()).throw(
         reply.ReplyRefused(reply.PACKET)))
-    assert report.main(["--window", *(str(path) for path in entries[0])]) == 1
-    assert json.loads(capsys.readouterr().out) == {"status": "refused", "reason": reply.PACKET}
+    for format_args in ([], ["--format", "text"]):
+        assert report.main(["--window", *(str(path) for path in entries[0]), *format_args]) == 1
+        assert json.loads(capsys.readouterr().out) == {"status": "refused", "reason": reply.PACKET}
 
 
 def test_absent_identity_is_a_named_refusal(tmp_path):

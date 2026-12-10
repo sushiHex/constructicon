@@ -661,7 +661,9 @@ the VM. A local preparation refusal does not grant a retry of a stopped window.
 `--window WORK RECORD PACKET` triplets, with the same private paths as the
 single-window collector above. Each input passes that collector again; the
 report reads no journal directly and stores no second accounting ledger.
-It emits bounded JSON without advice text, private paths or detail URIs.
+The default JSON includes each window's accounting cut. Add `--format text`
+for a summary of duplicates, coverage, recorded attempts and known tokens
+by source. Both formats omit advice, private paths and detail URIs.
 
 A repeated canonical custody/record pair counts once. Across directories,
 the same window nonce and accepted-read digest identify a copied delivery.
