@@ -29,12 +29,9 @@ from constructicon.core.identity import Digest, canonical_json, digest
 from constructicon.core.manifest import ExecutionManifest, parse_manifest_json
 from constructicon.core.run import TERMINAL_EVENT_STATUSES, TERMINAL_STATUS_EVENTS, RunStatus
 from constructicon.substrate.journal._sqlite_attestations import (
-    ATTESTATION_FACT_FAMILY,
-    LEGACY_ATTESTATION_FACT_FAMILY,
     RUN_V1_ATTESTATION_WITNESS_FAMILY,
     attestation_creator_anomaly,
     attestation_creator_joins,
-    attestation_from_json,
     attestation_seal_anomaly,
     attestation_seal_joins,
     register_attestation_seal_guard,
@@ -559,26 +556,15 @@ RUN_CHILD_ORPHAN_ANOMALY = (
     f" WHERE witness.family = '{RUN_V1_ATTESTATION_WITNESS_FAMILY}'"
     " AND (witnessed.attestation_id IS NULL OR witness.selector != witness.fact_key))"
     " OR EXISTS (SELECT 1 FROM attestations AS child"
-    " LEFT JOIN runs AS parent"
-    " ON parent.run_id = constructicon_attestation_created_by_run("
-    "child.attestation_json)"
-    " LEFT JOIN durable_fact_seals AS legacy_attestation"
-    f" ON legacy_attestation.family = '{LEGACY_ATTESTATION_FACT_FAMILY}'"
-    " AND legacy_attestation.fact_key = child.attestation_id"
-    " AND legacy_attestation.selector = child.attestation_id"
-    " LEFT JOIN durable_fact_seals AS current_attestation"
-    f" ON current_attestation.family = '{ATTESTATION_FACT_FAMILY}'"
-    " AND current_attestation.fact_key = child.attestation_id"
-    " AND current_attestation.selector = child.attestation_id"
+    # The shared seal predicate decodes the attestation and requires its
+    # exact provenance family. The creator predicate requires a matching
+    # parent and manifest for every current run-backed proof, allowing
+    # historical M1/M2 proofs to outlive their creator.
     + attestation_seal_joins("child", "run_attestation")
     + attestation_creator_joins("child", "run_attestation_creator")
     + " WHERE " + attestation_seal_anomaly("child", "run_attestation")
     + " OR " + attestation_creator_anomaly("child", "run_attestation_creator")
-    + " OR constructicon_attestation_is_valid(child.attestation_json) != 1"
-    " OR (constructicon_attestation_created_by_run(child.attestation_json)"
-    " IS NOT NULL AND parent.run_id IS NULL"
-    " AND (legacy_attestation.fact_key IS NULL"
-    " OR current_attestation.fact_key IS NOT NULL)))"
+    + ")"
     " OR EXISTS (SELECT 1 FROM promotions AS child"
     " LEFT JOIN runs AS parent ON parent.run_id = child.source_run"
     " LEFT JOIN durable_fact_seals AS legacy_promotion"
@@ -618,22 +604,6 @@ def _run_origin_matches(
         return 0
 
 
-def _attestation_is_valid(raw: object) -> int:
-    try:
-        attestation_from_json(raw)
-        return 1
-    except JournalDamaged:
-        return 0
-
-
-def _attestation_created_by_run(raw: object) -> str | None:
-    try:
-        creator = attestation_from_json(raw).created_by_run
-        return str(creator) if creator is not None else None
-    except JournalDamaged:
-        return None
-
-
 def _run_id_for_creation_command(raw: object) -> str | None:
     try:
         return str(run_id_for_command(_durable_text(raw, fact="run creation command identity")))
@@ -653,18 +623,6 @@ def register_run_origin_guard(connection: sqlite3.Connection) -> None:
         "constructicon_run_world_seal_hash",
         7,
         _sqlite_run_world_fact_hash,
-        deterministic=True,
-    )
-    connection.create_function(
-        "constructicon_attestation_is_valid",
-        1,
-        _attestation_is_valid,
-        deterministic=True,
-    )
-    connection.create_function(
-        "constructicon_attestation_created_by_run",
-        1,
-        _attestation_created_by_run,
         deterministic=True,
     )
     connection.create_function(
