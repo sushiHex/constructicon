@@ -134,7 +134,10 @@ The command reads the two committed trees from the repository root. It needs
 no state directory or key, opens no journal, and creates no review request.
 
 In text mode, each path shows which revision is absent, unsupported, too
-large or undecodable for a two-sided batch. A syntax error limits comparison
+large or undecodable for a two-sided batch. For ordinary additions and
+deletions it suggests local inspection. For oversized pairs it suggests
+partial review. Both hints are conditional. Only the requested operation
+checks whether the patch fits. A syntax error limits comparison
 but still permits a reply. Submission checks the path and batch separately.
 To measure coverage, match the inventory to the status paths for the same
 commit pair. Count completed files, pending files, excluded paths and

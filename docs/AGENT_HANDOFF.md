@@ -16,6 +16,40 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Unguided review and Git timeouts (#565, #567)
+
+Two independent readers each reviewed five parent-to-commit changes without
+defect labels in roughly three minutes per lane. They used Git directly.
+One lead per case, checked separately:
+
+- A real SHA-256 repository accepted a 40-character prefix at the blob
+  selector (`b0d2c0b`). The maintenance diagnostic omits the new inventory
+  check from its recognized names (`9dea4da`).
+- Nested Git selection (`5b64ca7`) and Windows preflight newline translation
+  (`15de98e`) were historical defects already corrected at `94b5d69`.
+- Framing reduced accepted input coverage at `6f4a062` and `6470076`.
+  Producer fixtures grew from 7,947 to 8,193 and 8,058 to 8,196 bytes.
+  Both refusals respect the 8,192-byte cap. Counting them as broken
+  enforcement would be a false positive.
+- Identical-summary sibling handback (`6cc1c6b`) remains unproven.
+  Readers abstained on `aac86c8`, `5e5fde3` and `3482a34`. No exhaustive
+  answer key exists to count misses or infer recall.
+
+Across 49 changed Python paths, 18 were additions and 12 oversized pairs.
+Ten of those pairs fit a retained patch. Measurement used a larger offline
+inventory limit for the 17-path case. The public limit remains 16. Text
+inventory now points to conditional inspection routes. Rechecking `6470076`
+found two usable patches. Holdout `1763ca7` needed no hints and `223e392`
+had two oversized pairs, only one of which fit.
+
+At `0079167` an operator submitted both changed files, relayed independent
+review advice and verified partial progress and completion in fresh processes.
+Two resumes spanned 115.11 journal seconds including review waits. Replaying
+submit and the final reply preserved result and timing. Zero native attempts
+were recorded. External reviewer usage and charges were unmeasured.
+The ordinary Git timeout now follows the structured refusal path. The
+bounded reader still combines timeout and other Git failures.
+
 ## Historical review and batch outcomes (#563, #564)
 
 Two independent readers inspected opposite revisions of six targeted cases.

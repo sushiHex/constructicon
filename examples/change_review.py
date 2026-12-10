@@ -393,8 +393,11 @@ def git(
                 timer.join()
                 if process.poll() is None:
                     process.kill()
-    result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                            timeout=15, check=False)
+    try:
+        result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                                timeout=15, check=False)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"review_git_timeout: {arguments[0]} timed out") from None
     if result.returncode:
         raise ValueError(f"review_git_failed: {arguments[0]} exited {result.returncode}")
     return result.stdout

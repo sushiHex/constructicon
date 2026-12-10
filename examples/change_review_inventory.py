@@ -190,6 +190,16 @@ def render_inventory_text(report: dict[str, Any]) -> str:
         coverage = ", ".join(exclusions)
         if coverage:
             lines.append(f"  two-sided batch input excluded: {coverage}")
+            reasons = {item[side]["reason"] for side in ("before", "after")}
+            if "unsupported_mode" not in reasons and item["change"] != "two_sided":
+                lines.append(
+                    "  --format text inventory --local-diff <path>: inspect locally "
+                    "if a UTF-8 text patch fits 4 KiB"
+                )
+            elif "source_bytes_exceeded" in reasons and "unsupported_mode" not in reasons:
+                lines.append(
+                    "  submit --allow-local-patch: partial review if a UTF-8 text patch fits 4 KiB"
+                )
         else:
             lines.append("  two-sided batch input: no source-side exclusion found")
         lines.extend(f"  {side}: {data(item[side])}" for side in ("before", "after"))
