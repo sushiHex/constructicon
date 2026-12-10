@@ -177,7 +177,7 @@ async def handback(
         raise HandbackRefused(outcome)
     reply = outcome
     try:
-        settled = await batch.wait_for_settlement(system, control, run_id, file_id=file_id)
+        settled = await batch.wait_for_settlement(system, control, run_id, file_ids=(file_id,))
         result = source.checked(control.runs_result(source.OPERATOR, run_id))
         _require(isinstance(result, RunResultPreviewV3), "batch_root_result_invalid")
         response = {

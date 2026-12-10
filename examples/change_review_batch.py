@@ -34,10 +34,11 @@ from constructicon.core.control import (
     EventSummary,
     RunResultPreviewV3,
     RunSubmission,
+    validate_idempotency_key,
 )
 from constructicon.core.errors import ContractViolation
 from constructicon.core.graph import Graph, GraphNode
-from constructicon.core.identity import Digest, canonical_json, digest
+from constructicon.core.identity import Digest, canonical_json, digest, parse_json_value
 from constructicon.core.manifest import ExecutionManifest
 from constructicon.core.run import TERMINAL_STATUS_EVENTS, RunStatus
 from examples.change_review import (
@@ -583,7 +584,7 @@ async def wait_for_settlement(
     control: ControlPlane,
     run_id: RunId,
     *,
-    file_id: str | None = None,
+    file_ids: Sequence[str] = (),
 ) -> bool:
     """Observe bounded settlement without repeatedly rendering manifest details.
 
@@ -592,7 +593,7 @@ async def wait_for_settlement(
     coarse polling gives the existing worker time between observations.
     """
     deadline = asyncio.get_running_loop().time() + WAIT_SECONDS
-    path = f"{ROOT_NAME}/{file_id}/review" if file_id is not None else None
+    targets = {f"{ROOT_NAME}/{identity}/review" for identity in file_ids}
     while True:
         state = system.run_state(run_id)
         if state is None:
@@ -600,23 +601,17 @@ async def wait_for_settlement(
         if state.status in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
             return True
         if state.status is RunStatus.PARKED:
-            if path is None:
+            if not targets:
                 return True
             # Read target evidence only after parking. A reply may initially
             # observe the old PARKED state before its worker starts; it must
             # not return until the target completed and the root settled.
             events, _through, partial = events_for(control, run_id)
-            settled = any(
-                event.path == path
-                and event.kind
-                in {
-                    "NodeCompleted",
-                    "NodeRestored",
-                    "NodeFailed",
-                }
-                for event in events
-            )
-            if settled:
+            completed = {
+                event.path for event in events
+                if event.kind in {"NodeCompleted", "NodeRestored", "NodeFailed"}
+            }
+            if targets <= completed:
                 # Join the current root transition after the event read, as a
                 # node checkpoint itself precedes terminal/parking closure.
                 current = system.run_state(run_id)
@@ -635,14 +630,47 @@ async def wait_for_settlement(
         await asyncio.sleep(min(POLL_SECONDS, remaining))
 
 
+def read_replies(path: Path) -> list[dict[str, str]]:
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise ValueError("batch_replies_too_large: maximum 256 KiB")
+    try:
+        rows = parse_json_value(raw.decode("utf-8"))
+    except RecursionError as exc:
+        raise ValueError("batch_replies_invalid: excessive nesting") from exc
+    if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_FILES:
+        raise ValueError("batch_replies_invalid: expected 1 to 16 replies")
+    files: set[str] = set()
+    keys: set[str] = set()
+    for row in rows:
+        if (
+            not isinstance(row, dict) or set(row) != {"file_id", "advice", "key"}
+            or not all(isinstance(value, str) for value in row.values())
+        ):
+            raise ValueError("batch_replies_invalid: expected file_id, advice and key strings")
+        validate_idempotency_key(row["key"])
+        row["key"].encode("utf-8")
+        if row["file_id"] in files or row["key"] in keys:
+            raise ValueError("batch_replies_duplicate: file IDs and keys must each be unique")
+        files.add(row["file_id"])
+        keys.add(row["key"])
+    return rows
+
+
 async def execute(args: argparse.Namespace) -> dict[str, Any]:
     files = None
+    rows = []
     if args.command == "submit":
         files = prepare_batch(
             args.repository, args.before_commit, args.after_commit, args.path,
             allow_local_patch=getattr(args, "allow_local_patch", False),
         )
-    elif args.command == "reply" and len(args.advice.encode("utf-8")) > MAX_ADVICE_BYTES:
+    elif args.command == "reply":
+        rows = [dict(file_id=args.file_id, advice=args.advice, key=args.key)]
+    elif args.command == "reply-many":
+        rows = read_replies(args.replies)
+    if any(len(row["advice"].encode("utf-8")) > MAX_ADVICE_BYTES for row in rows):
         raise ValueError("batch_advice_bytes_exceeded: advice exceeds 4096 UTF-8 bytes")
     report_path = getattr(args, "handback", None)
     report_pin = getattr(args, "handback_sha256", None)
@@ -655,7 +683,7 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
         args.state.mkdir(parents=True, exist_ok=True)
     system, control = assemble(db)
     submission = None
-    reply = None
+    replies = []
     settled = None
     try:
         if files is not None:
@@ -685,28 +713,31 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
             settled = await wait_for_settlement(system, control, run_id)
         else:
             run_id = RunId(args.run_id)
-        if args.command == "reply":
+        if rows:
             retained, manifest = retained_batch(system, control, run_id)
-            if args.file_id not in retained:
+            identities = [row["file_id"] for row in rows]
+            if not retained.keys() >= set(identities):
                 raise ValueError("batch_file_unknown: select a file_id returned by this batch")
             requests, partial = requests_for(
-                control, run_id, {args.file_id: retained[args.file_id]}, manifest,
+                control, run_id, {identity: retained[identity] for identity in identities}, manifest,
             )
-            request = requests.get(args.file_id)
-            if request is None:
+            if len(requests) != len(rows):
                 code = "batch_inbox_partial" if partial else "batch_request_missing"
                 raise ValueError(f"{code}: no retained request was observed for this file")
-            # Keep answered requests actionable here: ControlPlane must decide
-            # same-key replay versus changed-key/already-replied conflict.
-            reply = checked(
-                await control.channels_reply(
-                    OPERATOR,
-                    message_id=request[0].message_id,
-                    payload=args.advice,
-                    idempotency_key=args.key,
+            # Each command commits independently. Let ControlPlane decide replay
+            # and conflicts, then wait once for the whole selected set.
+            for row in rows:
+                identity = row["file_id"]
+                reply = checked(
+                    await control.channels_reply(
+                        OPERATOR,
+                        message_id=requests[identity][0].message_id,
+                        payload=row["advice"],
+                        idempotency_key=row["key"],
+                    )
                 )
-            )
-            settled = await wait_for_settlement(system, control, run_id, file_id=args.file_id)
+                replies.append(reply.model_dump(mode="json"))
+            settled = await wait_for_settlement(system, control, run_id, file_ids=identities)
         response = observe(system, control, run_id)
         if args.command == "status":
             response["native_handback"] = (
@@ -715,8 +746,13 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
             )
         if submission is not None:
             response["submission"] = submission.model_dump(mode="json")
-        if reply is not None:
-            response["reply"] = reply.model_dump(mode="json")
+        if args.command == "reply":
+            response["reply"] = replies[0]
+        elif args.command == "reply-many":
+            response["replies"] = [
+                {"file_id": identity, **result}
+                for identity, result in zip(identities, replies, strict=True)
+            ]
         if settled is not None:
             response["wait_status"] = "settled" if settled else "timed_out"
             if not settled:
@@ -747,7 +783,7 @@ async def retained_local_diff(state: Path, run_id: RunId, file_id: str) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state", type=Path, help="required for submit, status and reply")
+    parser.add_argument("--state", type=Path, help="required for submit, status, reply and reply-many")
     parser.add_argument("--format", choices=("json", "text"), default="json")
     commands = parser.add_subparsers(dest="command", required=True)
     submit = commands.add_parser(
@@ -772,6 +808,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     reply.add_argument("--file-id", required=True)
     reply.add_argument("--advice", required=True)
     reply.add_argument("--key", required=True)
+    many = commands.add_parser("reply-many", help="deliver independently keyed replies in order")
+    many.add_argument("--run-id", required=True)
+    many.add_argument("--replies", type=Path, required=True, help="JSON array of file_id, advice, key")
     inspect = commands.add_parser("inventory", help="list changed committed Python paths locally")
     inspect.add_argument("--local-diff", metavar="PATH", help="show one local patch in text mode")
     inspect.add_argument("--repository", type=Path, required=True)
@@ -796,7 +835,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stdout.buffer.write(output)
             return 0
         if args.state is None:
-            parser.error("--state is required for submit, status and reply")
+            parser.error("--state is required for submit, status, reply and reply-many")
         if args.command == "status" and args.local_diff is not None:
             if (
                 args.format != "text"
