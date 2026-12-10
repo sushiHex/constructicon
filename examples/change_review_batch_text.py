@@ -67,6 +67,8 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
         if name in response:
             lines.append(f"{name}_command_id: {data(response[name]['command']['command_id'])}")
             lines.append(f"{name}_replayed: {data(response[name]['command']['replayed'])}")
+    for receipt in response.get("replies", []):
+        lines.append(f"reply_command: {data(receipt['file_id'])} {data(receipt['command'])}")
     if response["partial"] or result["failures"] or result["failures_partial"]:
         lines.append(f"result_detail: {data(result['detail'])}")
     if response["partial"]:

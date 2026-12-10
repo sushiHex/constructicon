@@ -28,7 +28,7 @@ from examples.change_review_inventory import bounded_patch
 from scripts.ops.change_review_batch_prepare import prepare_batch_input
 
 from constructicon.core.address import RunId
-from constructicon.core.control import DetailChunk, DetailRef, command_id_for
+from constructicon.core.control import ChannelReplyResult, DetailChunk, DetailRef, command_id_for
 from constructicon.core.graph import Graph
 from constructicon.core.identity import canonical_json, digest
 from constructicon.core.run import RunStatus
@@ -439,6 +439,112 @@ def test_reply_process_death_has_durable_evidence_and_status_never_recovers(
         journal.channel_reply_for(channel_id=CHANNEL_ID, request_id=file["request"]["message_id"])
         for file in submitted["files"]
     ] if row is not None}) == 2
+
+
+@pytest.fixture
+def batch_reply_input(tmp_path: Path) -> tuple[Path, dict, list[dict[str, str]], Path]:
+    repository, before, after = source_commits(
+        tmp_path, {"a.py": b"", "b.py": b""},
+        {"a.py": b"def a(): pass\n", "b.py": b"def b(): pass\n"},
+    )
+    state = tmp_path / "state"
+    submitted = output(entry(state, *submit_arguments(repository, before, after, ("a.py", "b.py"))))
+    files = by_path(submitted)
+    replies = [
+        {"file_id": files["b.py"]["file_id"], "advice": "Review b first.", "key": "reply-b"},
+        {"file_id": files["a.py"]["file_id"], "advice": "Review a next.", "key": "reply-a"},
+    ]
+    path = tmp_path / "replies.json"
+    path.write_text(json.dumps(replies), encoding="utf-8")
+    return state, submitted, replies, path
+
+
+def test_reply_many_replays_committed_item_after_process_death(batch_reply_input) -> None:
+    state, submitted, replies, path = batch_reply_input
+    run_id = submitted["run_id"]
+    arguments = ("reply-many", "--run-id", run_id, "--replies", str(path))
+    died = entry(state, *arguments, crash_at="channels_reply.after_command_completion")
+    assert died.returncode == 19, (died.returncode, died.stdout, died.stderr)
+    assert died.stdout == ""
+
+    system, _ = assemble(state / "review.db")
+    journal = system._journal
+    files = {file["file_id"]: file for file in submitted["files"]}
+    first, second = replies
+    first_command = command_id_for(OPERATOR.actor_id, "channels_reply", first["key"])
+    second_command = command_id_for(OPERATOR.actor_id, "channels_reply", second["key"])
+    committed = journal.command(first_command)
+    assert committed is not None and committed.state == "committed"
+    assert journal.command(second_command) is None
+    stored = journal.channel_reply_for(
+        channel_id=CHANNEL_ID, request_id=files[first["file_id"]]["request"]["message_id"],
+    )
+    assert stored is not None
+    assert stored.envelope.payload["advice"] == first["advice"]
+    assert journal.channel_reply_for(
+        channel_id=CHANNEL_ID, request_id=files[second["file_id"]]["request"]["message_id"],
+    ) is None
+
+    resumed = output(entry(state, *arguments))
+    assert resumed["result"]["status"] == "succeeded"
+    assert resumed["wait_status"] == "settled"
+    returned_ids = [reply["file_id"] for reply in resumed["replies"]]
+    assert returned_ids == [item["file_id"] for item in replies]
+    assert resumed["replies"][0]["message_id"] == str(stored.message_id)
+    observed = {file["file_id"]: file for file in resumed["files"]}
+    for item, reply, replayed in zip(replies, resumed["replies"], (True, False), strict=True):
+        file_id = item["file_id"]
+        result = ChannelReplyResult.model_validate(
+            {name: value for name, value in reply.items() if name != "file_id"},
+        )
+        command_id = command_id_for(OPERATOR.actor_id, "channels_reply", item["key"])
+        assert result.command.command_id == command_id
+        assert result.command.replayed is replayed
+        assert str(result.request_id) == files[file_id]["request"]["message_id"]
+        assert str(result.message_id) == observed[file_id]["reply"]["message_id"]
+        assert observed[file_id]["advice"]["advice"] == item["advice"]
+        assert observed[file_id]["advice"]["actor_id"] == OPERATOR.actor_id
+        writer = journal.channel_message_writer(message_id=result.message_id)
+        assert writer is not None and writer.command_id == result.command.command_id
+
+    events = journal.events(RunId(run_id))
+    replay = output(entry(state, *arguments))
+    assert replay["result"] == resumed["result"]
+    for previous, again in zip(resumed["replies"], replay["replies"], strict=True):
+        assert again == {**previous, "command": {**previous["command"], "replayed": True}}
+    assert journal.events(RunId(run_id)) == events
+    assert_public_result(state, resumed)
+
+
+def test_reply_many_preflights_every_item_before_writing(batch_reply_input) -> None:
+    state, submitted, replies, path = batch_reply_input
+    run_id = submitted["run_id"]
+    arguments = ("reply-many", "--run-id", run_id, "--replies", str(path))
+    system, _ = assemble(state / "review.db")
+    journal = system._journal
+    before = journal.events(RunId(run_id))
+    first, second = replies
+    for invalid, error in (
+        ({**second, "advice": 123}, "batch_replies_invalid"),
+        ({**second, "unexpected": "field"}, "batch_replies_invalid"),
+        ({**second, "file_id": first["file_id"]}, "batch_replies_duplicate"),
+        ({**second, "file_id": "file_" + "0" * 64}, "batch_file_unknown"),
+        ({**second, "key": first["key"]}, "batch_replies_duplicate"),
+        ({**second, "advice": "é" * (batch.MAX_ADVICE_BYTES // 2 + 1)},
+         "batch_advice_bytes_exceeded"),
+    ):
+        path.write_text(json.dumps([first, invalid], ensure_ascii=False), encoding="utf-8")
+        refused = entry(state, *arguments)
+        assert refused.returncode == 1 and refused.stdout == "", (invalid, refused.stderr)
+        assert json.loads(refused.stderr)["error"].startswith(error + ":")
+        assert journal.events(RunId(run_id)) == before
+        for item in replies:
+            command_id = command_id_for(OPERATOR.actor_id, "channels_reply", item["key"])
+            assert journal.command(command_id) is None
+        for file in submitted["files"]:
+            assert journal.channel_reply_for(
+                channel_id=CHANNEL_ID, request_id=file["request"]["message_id"],
+            ) is None
 
 
 def test_final_file_preflight_failure_creates_no_state(tmp_path: Path) -> None:

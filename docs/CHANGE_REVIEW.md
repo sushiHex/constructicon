@@ -263,7 +263,26 @@ For an existing repository, use the same module with these argument shapes:
 --state <state-directory> submit --repository <repository> --before-commit <sha> --after-commit <sha> --path package/a.py --path package/b.py --key batch-1
 --state <state-directory> status --run-id <returned-run-id>
 --state <state-directory> reply --run-id <returned-run-id> --file-id <returned-file-id> --advice "Add a boundary test." --key answer-1
+--state <state-directory> reply-many --run-id <returned-run-id> --replies answers.json
 ```
+
+Use `reply-many` when several answers are ready. Supply a UTF-8 JSON array
+(1–16 entries, 256 KiB total) with distinct file IDs and distinct command
+keys. Each advice string may contain up to 4,096 UTF-8 bytes.
+
+```json
+[
+  {"file_id":"<first-file-id>","advice":"Check empty input.","key":"batch-1-a"},
+  {"file_id":"<second-file-id>","advice":"Test the upper bound.","key":"batch-1-b"}
+]
+```
+
+The command checks the entire input and retained requests first, delivers in
+order, then waits once for the selected files. Each reply commits independently.
+A conflict stops delivery and leaves earlier commits intact. Inspect `status`
+after a conflict. After interruption, rerun the identical file and run ID.
+The JSON `replies` array pairs each file ID with its receipt in input order.
+`command.replayed` identifies previously completed commands.
 
 Paths must be distinct and satisfy the single-file source contract above. Their
 order is canonicalized: reordered identical submissions with the same key replay
