@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from enum import IntEnum, StrEnum
 from typing import cast
 
 import pytest
 
-from constructicon.core.identity import Digest, canonical_json, digest, parse_json_value
+from constructicon.core.identity import Digest, canonical_json, digest, json_value, parse_json_value
 
 
 def test_digest_is_deterministic() -> None:
@@ -23,6 +24,23 @@ def test_domain_separation() -> None:
 
 def test_canonical_json_is_sorted_and_compact() -> None:
     assert canonical_json({"b": 1, "a": [None, True]}) == '{"a":[null,true],"b":1}'
+
+
+def test_nested_wire_values_preserve_enum_conversion_and_detach_containers() -> None:
+    class State(StrEnum):
+        DONE = "done"
+
+    class Count(IntEnum):
+        ONE = 1
+
+    source = {"items": [State.DONE, Count.ONE, True, None]}
+    result = json_value(source)
+    source["items"].clear()
+    assert isinstance(result, dict)
+    assert [type(item) for item in result["items"]] == [str, int, bool, type(None)]
+    assert canonical_json(result) == '{"items":["done",1,true,null]}'
+    with pytest.raises(ValueError, match="keys must be strings"):
+        json_value([{1: "invalid"}])
 
 
 def test_canonical_json_rejects_non_finite() -> None:

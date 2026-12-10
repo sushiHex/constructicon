@@ -130,31 +130,46 @@ def json_value(payload: Any) -> JsonValue:
     and a consumer reconstructs them explicitly with ``model_validate``.
     """
 
+    # Decoded wire trees overwhelmingly contain exact builtins. Keep subclasses
+    # on the conversion path below (notably str and int enums).
+    kind = type(payload)
+    if kind is str:
+        return _unicode_scalar(payload)
+    if payload is None:
+        return None
+    if kind is list:
+        return [json_value(item) for item in payload]
+    if kind is dict:
+        return _json_object(payload)
     if isinstance(payload, BaseModel):
         return json_value(payload.model_dump(mode="json"))
     if isinstance(payload, Enum):
         return json_value(payload.value)
     if isinstance(payload, str):
         return _unicode_scalar(payload)
-    if payload is None or isinstance(payload, (int, bool)):
+    if isinstance(payload, int):
         return payload
     if isinstance(payload, float):
         if not math.isfinite(payload):
             raise ValueError("canonical JSON forbids NaN and Infinity")
         return payload
     if isinstance(payload, dict):
-        normalized: dict[str, JsonValue] = {}
-        for key, item in payload.items():
-            if not isinstance(key, str):
-                raise ValueError("canonical JSON object keys must be strings")
-            normalized[_unicode_scalar(key)] = json_value(item)
-        return normalized
+        return _json_object(payload)
     if isinstance(payload, (list, tuple)):
         return [json_value(item) for item in payload]
     raise ValueError(
         f"value of type {type(payload).__name__} is not a JSON wire value; "
         "return a Pydantic model or JSON-compatible value"
     )
+
+
+def _json_object(payload: dict[Any, Any]) -> dict[str, JsonValue]:
+    normalized: dict[str, JsonValue] = {}
+    for key, item in payload.items():
+        if not isinstance(key, str):
+            raise ValueError("canonical JSON object keys must be strings")
+        normalized[_unicode_scalar(key)] = json_value(item)
+    return normalized
 
 
 def canonical_json(payload: Any) -> str:

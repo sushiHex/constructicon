@@ -16,6 +16,25 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Durable review latency (#573)
+
+On Windows at `653d78d`, first replies for 1, 4 and 9 files took 4.61,
+16.00 and 49.94 seconds. The nine-file command spent 32.38 seconds waiting
+for settlement and 8.33 rendering the result. A separate four-file reply
+profile attributed 34.8 of 44.8 profiled seconds to 340 run-world checks,
+including 161 full proofs. Nested profiler times overlap.
+
+The normalizer now handles common exact JSON types before model and enum
+dispatch. Creation checks avoid redundant normalization. Attestation readers
+consume scalar identities from the same complete proof. Full-world callers
+still receive isolated copies in owned snapshots. No proof crosses snapshots.
+
+Fresh processes reading identical journal copies produced equal status JSON
+at all three sizes. The next reply took 23.41 versus 18.13 seconds at four
+files and 73.99 versus 44.23 at nine. These are single paired samples under
+concurrent load, below the 2× target. Isolate timing runs from other local
+tests before drawing conclusions about smaller differences.
+
 ## Review identity and inventory diagnostics (#568, #569, #571)
 
 Real SHA-1 and SHA-256 repositories accepted full commit IDs and refused

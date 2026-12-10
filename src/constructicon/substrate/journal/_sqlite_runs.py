@@ -25,7 +25,7 @@ from constructicon.core.control import (
     validated_run_creation_command,
 )
 from constructicon.core.errors import JournalDamaged
-from constructicon.core.identity import Digest, canonical_json, digest, json_value
+from constructicon.core.identity import Digest, canonical_json, digest
 from constructicon.core.manifest import ExecutionManifest, parse_manifest_json
 from constructicon.core.run import TERMINAL_EVENT_STATUSES, TERMINAL_STATUS_EVENTS, RunStatus
 from constructicon.substrate.journal._sqlite_attestations import (
@@ -397,8 +397,8 @@ def _validate_clone_source_world(
         or source_lock.input_hash != source_input_hash
         or source_lock.source_graph_hash != expected_graph_hash
         or canonical_json(plan.inputs) != canonical_json(source_inputs)
-        or canonical_json(json_value(plan.manifest.source_graph.model_dump(mode="json")))
-        != canonical_json(json_value(source_manifest.source_graph.model_dump(mode="json")))
+        or canonical_json(plan.manifest.source_graph)
+        != canonical_json(source_manifest.source_graph)
     ):
         raise ValueError("clone plan contradicts its immutable source world")
     expected_pins = tuple(
@@ -424,8 +424,7 @@ def _validate_clone_source_world(
         if (
             plan.origin.overrides
             or source_lock.resolution_lock is not None
-            or canonical_json(json_value(plan.manifest.model_dump(mode="json")))
-            != canonical_json(json_value(source_manifest.model_dump(mode="json")))
+            or canonical_json(plan.manifest) != canonical_json(source_manifest)
         ):
             raise ValueError("reproduce plan changed its immutable source world")
         return
@@ -1034,6 +1033,21 @@ def validated_run_world(
 ) -> ValidatedRunWorld:
     """Reuse a successful world proof only inside its owning read snapshot."""
 
+    world = _prove_run_world(connection, row)
+    # Only a memoized world needs isolation from the caller's mutable mappings.
+    return deepcopy(world) if _read_snapshot_proofs(connection) is not None else world
+
+
+def validated_creator_identity(
+    connection: sqlite3.Connection, row: sqlite3.Row,
+) -> tuple[RunId, str]:
+    """Attestation checks need only scalar identities from the complete proof."""
+    world = _prove_run_world(connection, row)
+    return world.run_id, str(world.manifest.manifest_hash)
+
+
+def _prove_run_world(connection: sqlite3.Connection, row: sqlite3.Row) -> ValidatedRunWorld:
+    """Private snapshot value. Never expose its mutable mappings to consumers."""
     proofs = _read_snapshot_proofs(connection)
     if proofs is None:
         return _validated_run_world_uncached(connection, row)
@@ -1045,13 +1059,11 @@ def validated_run_world(
     ))
     cached = proofs.worlds.get(key)
     if cached is not None:
-        return deepcopy(cached)
+        return cached
     world = _validated_run_world_uncached(connection, row)
-    # Frozen models contain mutable dictionaries. Keep the memo's copy private
-    # so a consumer cannot change the next projection's retained world. Retain
-    # only the most-recent success, bounding memory even during a full audit.
+    # Retain only the most-recent success, bounding memory during a full audit.
     proofs.worlds.clear()
-    proofs.worlds[key] = deepcopy(world)
+    proofs.worlds[key] = world
     return world
 
 
@@ -1116,11 +1128,9 @@ def _validated_run_world_uncached(
             plan.run_id != run_id
             or plan.manifest.manifest_hash != manifest_hash
             or plan.manifest.input_hash != input_hash
-            or canonical_json(json_value(plan.manifest.model_dump(mode="json")))
-            != canonical_json(json_value(manifest.model_dump(mode="json")))
+            or canonical_json(plan.manifest) != canonical_json(manifest)
             or canonical_json(plan.inputs) != canonical_json(inputs)
-            or canonical_json(json_value(plan.origin.model_dump(mode="json")))
-            != canonical_json(json_value(origin.model_dump(mode="json")))
+            or canonical_json(plan.origin) != canonical_json(origin)
         ):
             raise ValueError("run world contradicts its creation command plan")
         return ValidatedRunWorld(

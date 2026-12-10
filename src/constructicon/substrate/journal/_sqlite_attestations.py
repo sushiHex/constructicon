@@ -168,7 +168,7 @@ def _require_current_creator(
         return
     # Local import keeps the dependency graph acyclic while making the
     # canonical attestation boundary reuse the canonical retained-world law.
-    from constructicon.substrate.journal._sqlite_runs import validated_run_world
+    from constructicon.substrate.journal._sqlite_runs import validated_creator_identity
 
     row = connection.execute(
         "SELECT r.*, o.origin_json FROM runs AS r"
@@ -176,11 +176,8 @@ def _require_current_creator(
         " WHERE r.run_id = ?",
         (str(attestation.created_by_run),),
     ).fetchone()
-    creator = validated_run_world(connection, row) if row is not None else None
-    if (
-        creator is None
-        or creator.run_id != attestation.created_by_run
-        or creator.manifest.manifest_hash != attestation.manifest_hash
+    if row is None or validated_creator_identity(connection, row) != (
+        attestation.created_by_run, str(attestation.manifest_hash),
     ):
         raise JournalDamaged(
             f"attestation {attestation.attestation_id!r} contradicts its creator run world"
@@ -325,7 +322,7 @@ def _validate_attestation_creator_worlds(connection: sqlite3.Connection) -> None
     caller owns the same snapshot through the subsequent bounded selection.
     """
 
-    from constructicon.substrate.journal._sqlite_runs import validated_run_world
+    from constructicon.substrate.journal._sqlite_runs import validated_creator_identity
 
     if not connection.in_transaction:
         raise JournalDamaged("attestation creator prefilter requires an owned read transaction")
@@ -340,8 +337,8 @@ def _validate_attestation_creator_worlds(connection: sqlite3.Connection) -> None
     # Nested canonical projectors register SQL functions; no outer cursor may
     # remain active while they do so. No proof cache outlives this snapshot.
     for row in rows:
-        world = validated_run_world(connection, row)
-        if str(world.run_id) != row["creator_id"]:
+        creator_id, _ = validated_creator_identity(connection, row)
+        if creator_id != row["creator_id"]:
             raise JournalDamaged("attestation creator prefilter contradicts its retained run")
 
 
