@@ -197,7 +197,11 @@ def _wire_tree(value: Any) -> bool:
                 return False
         return True
     if kind is list:
-        return all(_wire_tree(item) for item in value)
+        # A generator adds two stack frames per level on Python 3.11.
+        for item in value:  # noqa: SIM110
+            if not _wire_tree(item):
+                return False
+        return True
     if kind is float:
         return math.isfinite(value)
     return value is None or kind is str or kind is bool or kind is int
