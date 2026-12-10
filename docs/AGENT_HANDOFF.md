@@ -16,6 +16,18 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Review evidence and usage (#554, #557)
+
+V2 advice rejects either mismatch between syntax diagnostics and comparison
+availability before executor lookup. The advice guard revision changes.
+The offline batch report counts a copied delivery once across custody paths,
+while preserving independent windows with the same RunId.
+
+At `56f6f34`, an offline replay of #468 completed both eligible Python paths
+out of five in 32.93 seconds with two scripted replies. Fresh processes
+recovered partial progress and replayed submission and reply with the same
+result and metering. This measured recovery. Native usage and cost were unknown.
+
 ## Blind review and local coverage (#553)
 
 For the 20 first-parent changes ending at `0e85af7`, inventory found 48

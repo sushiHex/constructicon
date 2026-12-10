@@ -78,15 +78,18 @@ def _groups(windows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def collect(entries: list[tuple[Path, Path, Path]]) -> dict[str, Any]:
-    """Collect 1..32 windows; canonical custody/record identity deduplicates inputs.
+    """Collect 1..32 windows and count each accepted observation once.
 
     RunId alone is not an observation identity: separate native windows can run
     the same deterministic request in fresh journals. Count both windows.
-    Repeated inputs must still pass the real collector and agree on the whole
-    reply and exact prepared packet bytes; a stale duplicate cannot hide damage.
+    The collector verifies the accepted window nonce and read digest. Copies
+    retain both values; unavailable windows have only their custody identity.
+    Repeated inputs must still pass the collector and agree on the whole reply
+    and exact prepared packet bytes; a stale duplicate cannot hide damage.
     """
     reply._need(1 <= len(entries) <= MAX_WINDOWS, BOUND)
-    seen: dict[tuple[Path, Path], bytes] = {}
+    seen_paths: dict[tuple[Path, Path], bytes] = {}
+    seen_accepted: dict[tuple[str, str], bytes] = {}
     windows: list[dict[str, Any]] = []
     for index, (work, record, packet) in enumerate(entries, 1):
         try:
@@ -99,11 +102,17 @@ def collect(entries: list[tuple[Path, Path, Path]]) -> dict[str, Any]:
                                              ("summary.json", reply.SUMMARY_LIMIT),
                                              ("instruction.txt", reply.SUMMARY_LIMIT))]
         fingerprint = hashlib.sha256(reply._wire([collected, packet_hashes])).digest()
-        if identity in seen:
-            reply._need(seen[identity] == fingerprint, CONFLICT)
+        if identity in seen_paths:
+            reply._need(seen_paths[identity] == fingerprint, CONFLICT)
             continue
-        seen[identity] = fingerprint
+        seen_paths[identity] = fingerprint
         delivered = collected["status"] == "delivered"
+        if delivered:
+            accepted = (collected["window"], collected["accepted_read_sha256"])
+            if accepted in seen_accepted:
+                reply._need(seen_accepted[accepted] == fingerprint, CONFLICT)
+                continue
+            seen_accepted[accepted] = fingerprint
         windows.append({
             "first_input_index": index, "window": collected["window"],
             "status": collected["status"],

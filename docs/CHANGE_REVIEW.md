@@ -485,3 +485,6 @@ window. There is no per-file allocation or combined total. Null charge and
 backend request count mean unknown. Either the original or the exact-key
 replay handback can be selected. Status reads one report and never replays
 the command or starts a worker. A mismatched report refuses with a named error.
+
+For usage across finished native windows, see the
+[batch usage report](../scripts/ops/README.md#report-a-batchs-recorded-usage).

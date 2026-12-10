@@ -663,11 +663,11 @@ single-window collector above. Each input passes that collector again; the
 report reads no journal directly and stores no second accounting ledger.
 It emits bounded JSON without advice text, private paths or detail URIs.
 
-A repeated canonical custody/record pair contributes once and must still
-reproduce identical reply and packet bytes. Distinct windows count separately,
-even when they share a deterministic RunId: their native journals and attempts
-are separate observations. A conflicting duplicate refuses rather than
-silently choosing an accounting cut.
+A repeated canonical custody/record pair counts once. Across directories,
+the same window nonce and accepted-read digest identify a copied delivery.
+Both kinds of duplicate must reproduce identical reply and packet bytes or
+the report refuses. Undelivered windows use only the canonical path pair.
+Independent windows count separately even when they share a RunId.
 
 `recorded_attempt_count` counts retained native attempts, not backend requests.
 Token values are known subtotals grouped by their original measurement source;
