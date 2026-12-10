@@ -96,6 +96,45 @@ def test_real_isolated_entry_prepares_and_refuses_reuse(source_world, tmp_path):
     }
 
 
+def test_git_timeout_is_a_structured_refusal_at_both_entries(tmp_path, monkeypatch, capsys):
+    run = subprocess.run
+    repository = tmp_path / "private-repository"
+    before, after = "1" * 40, "2" * 40
+    out = tmp_path / "packet"
+    state = tmp_path / "state"
+
+    def slow_git(command, *, timeout, **kwargs):
+        assert timeout == 15
+        assert command[0] == "git"
+        assert str(repository) in command
+        assert command[-3:] == ["cat-file", "-t", before]
+        return run(
+            [sys.executable, "-c", "import time; time.sleep(30)", *command],
+            timeout=0.1, **kwargs,
+        )
+
+    monkeypatch.setattr(subprocess, "run", slow_git)
+    assert main(["--repository", str(repository), "--controller", before,
+                 "--before", before, "--after", after, "--path", "calc.py",
+                 "--out", str(out)]) == 1
+    packet_result = capsys.readouterr()
+    assert packet_result.err == ""
+    assert json.loads(packet_result.out) == {
+        "status": "refused", "reason": "consumer-input-unproved",
+    }
+    assert not out.exists()
+
+    monkeypatch.setattr(sys, "argv", [
+        "change_review", "--state", str(state), "submit", "--repository", str(repository),
+        "--before-commit", before, "--after-commit", after, "--path", "calc.py", "--key", "test",
+    ])
+    assert change_review.main() == 1
+    submit_result = capsys.readouterr()
+    assert submit_result.out == ""
+    assert json.loads(submit_result.err) == {"error": "review_git_timeout: cat-file timed out"}
+    assert not state.exists()
+
+
 def test_a_valid_wide_summary_is_an_opaque_instruction_bound_refusal(
     source_world, tmp_path, capsys,
 ):
