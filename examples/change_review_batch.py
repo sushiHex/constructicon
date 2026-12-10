@@ -47,14 +47,15 @@ from examples.change_review import (
     OPERATOR,
     SOURCE_BYTES,
     ReviewInput,
+    _committed_blob_size,
     _read_committed_blob,
     assemble,
     checked,
-    committed_blob_size,
     compare_sources,
     oversized_blob_detail,
     register,
     review_graph,
+    validate_review_commits,
 )
 from examples.change_review_batch_text import render_batch_text
 from examples.change_review_handback_status import read_handback
@@ -109,13 +110,14 @@ def prepare_batch(
         raise ValueError("batch_path_duplicate: select each path once")
     if len(str(repository.resolve()).encode("utf-8")) > 4_096:
         raise ValueError("batch_repository_unbounded: repository locator exceeds 4096 bytes")
+    validate_review_commits(repository, before_commit, after_commit)
     ordered_paths = sorted(paths)
     exclusions = []
     patch_paths = set()
     refusal_code = "source_bytes_exceeded"
     for path in ordered_paths:
         for side, commit in (("before", before_commit), ("after", after_commit)):
-            size = committed_blob_size(repository, commit, path)
+            size = _committed_blob_size(repository, commit, path)
             if size is None:
                 refusal_code = "review_source_invalid"
                 exclusions.append(f"{json.dumps(path)} at {side} revision {commit} is absent")

@@ -76,10 +76,19 @@ chain when present and preserves the legacy uncoded cause map. The earlier
 schema-9, schema-10, channel, content-digest and instruction-binding source pins
 remain records of their own bytes; none is a digest of the current helper.
 The evidence helper is unchanged and still matches `CURRENT_EVIDENCE_SHA256`.
-The current diagnostic's LF bytes are:
+The refusal-code diagnostic's LF bytes were:
 
 ```text
 REFUSAL_CODES_DIAGNOSTIC_SHA256=a1a408ce26f14403881f82d938936e35f8cb1bf03a9344169d2b5bd0fcc5304f
+```
+
+## Inventory check name (#569)
+
+The schema-2 diagnostic now identifies the fixed `maintenance-tree-inventory`
+check. Other unrecognized names still appear as `unknown`.
+
+```text
+INVENTORY_CHECK_DIAGNOSTIC_SHA256=a7bbc6eebf863229579f5229a9f8abddee95882623734568f0a543f1adb8dabe
 ```
 
 `tests/test_m8_maintenance_diagnosis.py` preserves every earlier era pin and

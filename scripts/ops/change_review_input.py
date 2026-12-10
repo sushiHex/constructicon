@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -35,10 +34,7 @@ def _wire(value: object) -> bytes:
 def prepare(repository: Path, controller: str, before: str, after: str,
             path: str, out: Path, *, controller_repository: Path | None = None) -> dict:
     controller_repository = repository if controller_repository is None else controller_repository
-    if (re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", controller) is None
-            or change_review.git(controller_repository, "cat-file", "-t", controller)
-            != b"commit\n"):
-        raise ValueError("consumer input controller is not an exact commit")
+    change_review.validate_review_commits(controller_repository, controller)
     sources = {}
     for name, module in (
         ("examples/change_review.py", change_review),

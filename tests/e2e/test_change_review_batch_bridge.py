@@ -71,14 +71,20 @@ def native_world(tmp_path, monkeypatch, portable_binding, substituted_guard, sou
     monkeypatch.setattr(batch, "POLL_SECONDS", 0.01)
     worlds = []
 
-    def create(answer="Opaque advice: test the empty input.", *, emits_usage=True):
+    def create(
+        answer="Opaque advice: test the empty input.", *, emits_usage=True,
+        identical_summaries=False,
+    ):
         root = tmp_path / f"world-{len(worlds)}"
         root.mkdir()
+        before_calc = b"def calc(values): return 1\n"
+        after_calc = b"def calc(values): return 2\n"
         repository, before, after = source_commits(
             root,
-            {"calc.py": b"def calc(values): return 1\n", "sibling.py": b"def sibling(): pass\n"},
-            {"calc.py": b"def calc(values): return 2\n",
-             "sibling.py": b"def sibling(): return 3\n"},
+            {"calc.py": before_calc,
+             "sibling.py": before_calc if identical_summaries else b"def sibling(): pass\n"},
+            {"calc.py": after_calc,
+             "sibling.py": after_calc if identical_summaries else b"def sibling(): return 3\n"},
         )
         state = root / "state"
         submitted = output(entry(state, *submit_arguments(
@@ -441,7 +447,7 @@ def test_accepted_native_advice_over_batch_utf8_bound_refuses_without_truncation
     assert world.collected["advice"]["advice"] == world.answer
 
 
-def refuse_before_command(world, monkeypatch, operation):
+def refuse_before_command(world, monkeypatch, operation, *, match=None):
     """Static refusal: no command claim, channel mutation, or worker recovery."""
     system, _, before = retained(world)
     events = system._journal.events(RunId(before["run_id"]))
@@ -453,7 +459,7 @@ def refuse_before_command(world, monkeypatch, operation):
 
     with monkeypatch.context() as patch:
         patch.setattr(ControlPlane, "channels_reply", forbidden)
-        with pytest.raises((ValueError, RuntimeError)):
+        with pytest.raises((ValueError, RuntimeError), match=match):
             operation()
     assert calls == []
     after_system, _, after = retained(world)
@@ -462,6 +468,68 @@ def refuse_before_command(world, monkeypatch, operation):
     command_id = command_id_for(source.OPERATOR.actor_id, "channels_reply", "native-handback")
     assert after_system._journal.command(command_id) is None
     assert world.platform.counts == world.counts and world.platform.turns() <= 1
+
+
+def test_identical_summary_sibling_requires_human_reply(native_world, source_world, monkeypatch):
+    # Produce the exact legacy packets and run the real window with only the
+    # new ambiguity check disabled.
+    with monkeypatch.context() as legacy:
+        legacy.setattr(preparation, "_require_unique_source", lambda *_: None)
+        world = native_world(identical_summaries=True)
+    assert world.collected["status"] == "delivered"
+    controller_repository, controller, _, _ = source_world
+    sibling = by_path(world.submitted)["sibling.py"]
+    packet = world.root / "sibling-packet"
+
+    async def prepare(system, control):
+        return preparation.prepare_batch_input(
+            system, control, run_id=RunId(world.submitted["run_id"]),
+            file_id=sibling["file_id"], controller=controller,
+            controller_repository=controller_repository, out=packet,
+        )
+
+    reason = "batch_native_ambiguous_source"
+    with pytest.raises(ValueError, match=reason):
+        local(world.state, prepare)
+    assert not packet.exists()
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(preparation, "_require_unique_source", lambda *_: None)
+        binding = local(world.state, prepare)
+    assert binding["request_id"] != world.binding["request_id"]
+    assert (packet / "packet.json").read_bytes() != (world.packet / "packet.json").read_bytes()
+    for name in ("summary.json", "instruction.txt"):
+        assert (packet / name).read_bytes() == (world.packet / name).read_bytes()
+
+    sibling_binding = {
+        "binding_file": packet / "binding.json",
+        "binding_sha256": hashlib.sha256((packet / "binding.json").read_bytes()).hexdigest(),
+    }
+    refuse_before_command(
+        world, monkeypatch, lambda: handback(world, **sibling_binding), match=reason,
+    )
+    refuse_before_command(world, monkeypatch, lambda: handback(world), match=reason)
+
+    # Simulate one already-committed legacy command for the original member.
+    with monkeypatch.context() as legacy:
+        legacy.setattr(preparation, "_require_unique_source", lambda *_: None)
+        first = handback(world)
+    replay = handback(world)
+    assert replay["reply_command"]["command"]["replayed"] is True
+    assert replay["reply_command"]["message_id"] == first["reply_command"]["message_id"]
+    with pytest.raises(ValueError, match=reason):
+        handback(world, key="sibling-native-answer", **sibling_binding)
+
+    output(entry(
+        world.state, "reply", "--run-id", world.submitted["run_id"],
+        "--file-id", sibling["file_id"], "--advice", "Per-file human reply.",
+        "--key", "sibling-human-answer",
+    ))
+    _, _, observed = retained(world)
+    files = by_path(observed)
+    assert files["calc.py"]["advice"]["advice"] == world.answer
+    assert files["sibling.py"]["advice"]["advice"] == "Per-file human reply."
+    assert world.platform.counts == world.counts and world.platform.turns() == 1
 
 
 def test_real_not_delivered_window_refuses_before_batch_mutation(native_world, monkeypatch):

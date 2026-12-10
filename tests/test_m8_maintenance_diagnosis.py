@@ -209,12 +209,19 @@ def test_historical_helper_pins_and_successor_source_are_distinct():
             assert bound.group(1) == (
                 "6e34e61291431447a2164c4a0043f65cff88baef89f2a10ba34244b5215e2697"
             )
-            # Schema 2 projects the sealed refusal chain. Its successor pin
-            # names current bytes without rewriting any earlier era's digest.
+            # Schema 2 first projected the sealed refusal chain. Preserve
+            # the source digest from that delivery alongside the earlier pins.
             coded = re.search(r"^REFUSAL_CODES_DIAGNOSTIC_SHA256=([0-9a-f]{64})$",
                               successor, re.M)
             assert coded is not None and coded.group(1) != bound.group(1)
-            current = coded
+            assert coded.group(1) == (
+                "a1a408ce26f14403881f82d938936e35f8cb1bf03a9344169d2b5bd0fcc5304f"
+            )
+            # The inventory check joins the closed schema-2 projection (#569).
+            inventory = re.search(r"^INVENTORY_CHECK_DIAGNOSTIC_SHA256=([0-9a-f]{64})$",
+                                  successor, re.M)
+            assert inventory is not None and inventory.group(1) != coded.group(1)
+            current = inventory
         assert hashlib.sha256(raw).hexdigest() == current.group(1)
 
 

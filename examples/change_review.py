@@ -403,15 +403,34 @@ def git(
     return result.stdout
 
 
+def validate_review_commits(
+    repository: Path, *commits: str, max_stdout: int | None = None,
+) -> int:
+    """Check exact commit IDs and return the repository's object ID width."""
+    object_format = git(repository, "rev-parse", "--show-object-format=storage",
+                        max_stdout=max_stdout)
+    oid_width = {b"sha1\n": 40, b"sha256\n": 64}.get(object_format)
+    if oid_width is None:
+        raise ValueError("review_commit_invalid: unsupported Git object format")
+    for commit in commits:
+        if len(commit) != oid_width or re.fullmatch(r"[0-9a-f]+", commit) is None:
+            raise ValueError("review_commit_invalid: supply a full lowercase commit SHA")
+        if git(repository, "cat-file", "-t", commit, max_stdout=max_stdout) != b"commit\n":
+            raise ValueError("review_commit_invalid: object is not a commit")
+    return oid_width
+
+
 def committed_blob_size(repository: Path, commit: str, path: str) -> int | None:
     """Return None only when the verified commit has no entry at this path."""
-    if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) is None:
-        raise ValueError("review_commit_invalid: supply a full lowercase commit SHA")
+    validate_review_commits(repository, commit)
+    return _committed_blob_size(repository, commit, path)
+
+
+def _committed_blob_size(repository: Path, commit: str, path: str) -> int | None:
+    """Measure one path at an already validated commit."""
     if (not path or len(path) > 200 or path.startswith("/") or ":" in path
             or "\\" in path or any(part in {"", ".", ".."} for part in path.split("/"))):
         raise ValueError("review_path_invalid: supply a repository-relative POSIX file path")
-    if git(repository, "cat-file", "-t", commit).strip() != b"commit":
-        raise ValueError("review_commit_invalid: object is not a commit")
     entry = git(repository, "ls-tree", "--full-tree", "-z", commit, "--", path)
     if not entry:
         return None

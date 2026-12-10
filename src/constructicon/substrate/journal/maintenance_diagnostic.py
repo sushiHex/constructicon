@@ -377,10 +377,10 @@ def _journal(path: Path, run_id: RunId, purposes: list[str]) -> dict[str, object
                          and subject.expected_base == request.base_commit
                          and attestation.manifest_hash == world.manifest.manifest_hash
                          and attestation.check_set_hash == request.check_set_hash)
+                known_checks = {check_name, "maintenance-tree-inventory", "snapshot-integrity"}
                 for check in attestation.checks:
                     _require(len(checks) < 8)
-                    checks.append({"name": check.name if check.name in {
-                        check_name, "snapshot-integrity"} else "unknown",
+                    checks.append({"name": check.name if check.name in known_checks else "unknown",
                                    "status": check.status})
             return {"observation": "selected-facts-validated", "status": status,
                     "command_origin": ("validated" if world.creation_plan is not None
