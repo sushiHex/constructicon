@@ -124,6 +124,29 @@ def inventory(
     }
 
 
+def local_diff(repository: Path, report: dict[str, Any], path: str) -> str:
+    """Show one inventory member locally, outside the durable review protocol."""
+    item = next((row for row in report["files"] if row["path"] == path), None)
+    if item is None:
+        raise ValueError("inventory_diff_path: select an exact changed Python path")
+    if any(item[side]["reason"] == "unsupported_mode" for side in ("before", "after")):
+        raise ValueError("inventory_diff_mode: expected ordinary files or absence")
+    patch = git(
+        repository, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+        "--no-relative", "--no-color", "--unified=0", report["before_commit"],
+        report["after_commit"], "--", ":(top,literal)" + path,
+        literal_paths=False, max_stdout=4096,
+    )
+    # Git v2.53.0 xdiff/xutils.c:391-398 starts two-way hunks with "@@ -".
+    # diff.c:1701,1885,2414 handles that header. Color is disabled above.
+    if b"\n@@ " not in patch:
+        raise ValueError("inventory_diff_unavailable: no text hunks")
+    lines = patch.decode("utf-8").split("\n")
+    return "Local Git diff (untrusted, zero context)\n" + "".join(
+        ascii(line) + "\n" for line in lines if line
+    )
+
+
 def render_inventory_text(report: dict[str, Any]) -> str:
     def data(value: Any) -> str:
         return json.dumps(value, ensure_ascii=True, sort_keys=True)
