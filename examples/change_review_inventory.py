@@ -9,7 +9,13 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-from examples.change_review import SOURCE_BYTES, SYMBOL_LIMIT, _public_definitions, git
+from examples.change_review import (
+    SOURCE_BYTES,
+    SYMBOL_LIMIT,
+    _public_definitions,
+    git,
+    validate_review_commits,
+)
 
 MAX_LISTING_BYTES = 64 * 1024
 MAX_PATH_LENGTH = 200
@@ -19,7 +25,7 @@ SCOPE = "top-level public function and class names; AST inspection only"
 # Git producer references below use v2.53.0 (67ad42147a7acc2af6074753ebd03d904476118f).
 
 
-def _side(repository: Path, commit: str, path: str) -> dict[str, Any]:
+def _side(repository: Path, commit: str, path: str, oid_width: int) -> dict[str, Any]:
     # builtin/ls-tree.c:205-234 emits mode, type, OID and padded size, then a tab.
     # The -z branch at :162-181 writes the raw path followed by NUL.
     entry = git(repository, "ls-tree", "--full-tree", "--long", "-z", commit, "--", path,
@@ -40,7 +46,7 @@ def _side(repository: Path, commit: str, path: str) -> dict[str, Any]:
         return {**result, "status": "skipped", "reason": "unsupported_mode"}
     size = result["size_bytes"]
     if (kind != "blob" or size is None
-            or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid) is None):
+            or len(oid) != oid_width or re.fullmatch(r"[0-9a-f]+", oid) is None):
         raise ValueError("inventory_tree_invalid: expected ordinary blob metadata")
     if size > SOURCE_BYTES:
         return {**result, "status": "skipped", "reason": "source_bytes_exceeded"}
@@ -75,12 +81,7 @@ def _side(repository: Path, commit: str, path: str) -> dict[str, Any]:
 def inventory(
     repository: Path, before_commit: str, after_commit: str, *, max_paths: int,
 ) -> dict[str, Any]:
-    for commit in (before_commit, after_commit):
-        if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) is None:
-            raise ValueError("review_commit_invalid: supply a full lowercase commit SHA")
-        # builtin/cat-file.c:133-139 prints the object type followed by LF.
-        if git(repository, "cat-file", "-t", commit, max_stdout=128) != b"commit\n":
-            raise ValueError("review_commit_invalid: object is not a commit")
+    oid_width = validate_review_commits(repository, before_commit, after_commit, max_stdout=128)
     # builtin/diff-tree.c:200-202 compares the two trees. diff.c:5809-5811
     # sets the -z terminator and :6427-6434 passes each --name-only path to
     # quote.c:345-353, whose NUL branch emits the raw path followed by NUL.
@@ -103,8 +104,8 @@ def inventory(
             raise ValueError("inventory_path_invalid: expected a bounded relative Python path")
     files = []
     for path in paths:
-        before = _side(repository, before_commit, path)
-        after = _side(repository, after_commit, path)
+        before = _side(repository, before_commit, path, oid_width)
+        after = _side(repository, after_commit, path, oid_width)
         if before["status"] == after["status"] == "absent":
             raise ValueError("inventory_tree_invalid: changed path absent at both commits")
         change = "two_sided"

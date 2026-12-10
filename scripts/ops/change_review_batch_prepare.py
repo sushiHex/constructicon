@@ -37,6 +37,17 @@ BINDING_LIMIT = 65_536
 PACKET_FILES = ("packet.json", "summary.json", "instruction.txt")
 
 
+def _require_unique_source(files: dict[str, batch.BatchInput], file_id: str) -> None:
+    # Native evidence binds the two decoded source hashes, but carries no path.
+    # Even an answered sibling could have produced the supplied window.
+    change = files[file_id]
+    for other_id, other in files.items():
+        if other_id == file_id or isinstance(other, PatchReviewInput):
+            continue
+        if (change.before_hash, change.after_hash) == (other.before_hash, other.after_hash):
+            raise ValueError("batch_native_ambiguous_source: use a per-file operator reply")
+
+
 def select_binding(
     system: Constructicon, control: ControlPlane, run_id: RunId, file_id: str,
     *, require_unanswered: bool = True,
@@ -62,8 +73,10 @@ def select_binding(
         status = source.checked(control.runs_status(source.OPERATOR, run_id))
         if status.status in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
             raise ValueError("batch_run_terminal: preparation requires a live request")
-        if batch._reply_for(control, request) is not None:
-            raise ValueError("batch_request_answered: select an unanswered request")
+    if batch._reply_for(control, request) is None:
+        _require_unique_source(files, file_id)
+    elif require_unanswered:
+        raise ValueError("batch_request_answered: select an unanswered request")
     return {
         "schema_version": 1,
         "root_run_id": str(run_id),

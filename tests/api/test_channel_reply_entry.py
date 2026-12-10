@@ -162,7 +162,7 @@ async def test_hand_written_candidate_is_accepted_published_and_replayed(
 
 
 @CHANNEL
-@pytest.mark.parametrize("candidate", ["accepted", "noop", "extra-edit"])
+@pytest.mark.parametrize("candidate", ["accepted", "noop", "extra-edit", "extra-file"])
 async def test_the_shipped_packet_reads_a_real_channel_run_from_a_private_copy(
     concrete_application, layout, capsys, monkeypatch, candidate,
 ):
@@ -174,9 +174,12 @@ async def test_the_shipped_packet_reads_a_real_channel_run_from_a_private_copy(
 
     resources, executor, _system, control, _launch = concrete_application
     await control.shutdown()
-    if candidate != "accepted":
-        executor.executor.candidate = (BASE if candidate == "noop" else CANDIDATE.replace(
-            b"if max_batch <= 0:", b"if max_batch < 0:"))
+    if candidate == "noop":
+        executor.executor.candidate = BASE
+    elif candidate == "extra-edit":
+        executor.executor.candidate = CANDIDATE.replace(
+            b"if max_batch <= 0:", b"if max_batch < 0:")
+    executor.executor.extra = candidate == "extra-file"
     auth = authorize(resources, executor, CHANNEL_STORED_REPLY)
     result = await entry.run_maintenance(resources=resources, executor=executor,
         executor_descriptor=executor.descriptor("executor"), authorization=auth)
@@ -215,6 +218,12 @@ async def test_the_shipped_packet_reads_a_real_channel_run_from_a_private_copy(
     assert tree(root) == before
     for marker in (str(root), str(Path(resources.authority.repository_id))):
         assert marker not in text
+    checks = packet["diagnostic"]["journal"]["checks"]
+    assert checks == ([] if candidate == "noop" else [
+        {"name": "maintenance-tree-inventory",
+         "status": "failed" if candidate == "extra-file" else "passed"},
+        {"name": CHANNEL_CHECK, "status": "failed" if candidate == "extra-edit" else "passed"},
+    ])
     if candidate == "accepted":
         assert packet["status"] == "succeeded"
         assert packet["outcome"] == "succeeded-with-acceptance-record"

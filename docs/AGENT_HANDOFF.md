@@ -16,6 +16,22 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Review identity and inventory diagnostics (#568, #569, #571)
+
+Real SHA-1 and SHA-256 repositories accepted full commit IDs and refused
+resolvable prefixes before review state creation. The controller and target
+can use different repositories. The diagnostic now names the inventory
+failure when a valid intended edit also adds an unrelated file. The
+schema-2 helper has a new source pin in the living diagnostics record.
+
+In the offline bridge fixture, two distinct requests produced identical
+instructions. The original collector accepted the first window with the
+second intact packet. New native preparation and unanswered handback now
+require a unique decoded source pair among the batch's full-source members.
+The regression exercises refusal before mutation, legacy command replay and
+a per-file operator reply. This is a within-batch check. Native capture
+alone cannot establish path provenance across independent batches.
+
 ## Unguided review and Git timeouts (#565, #567)
 
 Two independent readers each reviewed five parent-to-commit changes without

@@ -18,10 +18,21 @@ from constructicon.core import control, identity
 
 
 @pytest.fixture
-def source_world(tmp_path):
-    repository, before, after = change_review.demo_commits(tmp_path / "sample")
+def source_world(tmp_path, request):
+    object_format = getattr(request, "param", "sha1")
+    repository = tmp_path / "sample"
+    repository.mkdir()
+    change_review.git(repository, "init", "--quiet", f"--object-format={object_format}")
     change_review.git(repository, "config", "user.name", "Packet fixture")
     change_review.git(repository, "config", "user.email", "fixture@example.invalid")
+    commits = []
+    for label, body in (("before", change_review.DEMO_BEFORE),
+                        ("after", change_review.DEMO_AFTER)):
+        (repository / "calc.py").write_bytes(body.encode("utf-8"))
+        change_review.git(repository, "add", "--", "calc.py")
+        change_review.git(repository, "commit", "-qm", label)
+        commits.append(change_review.git(repository, "rev-parse", "HEAD").decode().strip())
+    before, after = commits
     for name, module in (
         ("examples/change_review.py", change_review),
         ("src/constructicon/api/change_review_advice.py", advice),
@@ -96,6 +107,59 @@ def test_real_isolated_entry_prepares_and_refuses_reuse(source_world, tmp_path):
     }
 
 
+@pytest.mark.parametrize("source_world, width", [("sha1", 40), ("sha256", 64)],
+                         indirect=["source_world"])
+def test_review_entries_require_repository_width_before_creating_state(
+    source_world, width, tmp_path, monkeypatch, capsys,
+):
+    repository, controller, before, after = source_world
+    assert len(controller) == len(before) == len(after) == width
+    prefix_width = 40 if width == 64 else 12
+    prefix = before[:prefix_width]
+    # Git itself accepts this prefix. The review entries must refuse it.
+    assert change_review.git(repository, "rev-parse", "--verify", prefix).strip() == before.encode()
+    assert change_review.committed_blob_size(repository, before, "calc.py") == len(
+        change_review.DEMO_BEFORE.encode()
+    )
+    with pytest.raises(ValueError, match="supply a full lowercase commit SHA"):
+        change_review.committed_blob_size(repository, prefix, "calc.py")
+
+    packet = tmp_path / "packet"
+    for pins in ((controller[:prefix_width], before, after), (controller, prefix, after),
+                 (controller, before, after[:prefix_width])):
+        with pytest.raises(ValueError, match="supply a full lowercase commit SHA"):
+            prepare(repository, *pins, "calc.py", packet)
+        assert not packet.exists()
+    assert prepare(repository, controller, before, after, "calc.py", packet)["change"] == {
+        "before": before, "after": after, "path": "calc.py",
+    }
+
+    inventory_options = ["--repository", str(repository), "--after-commit", after]
+    assert change_review_batch.main(
+        ["inventory", *inventory_options, "--before-commit", before],
+    ) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["before_commit"] == before and report["after_commit"] == after
+    assert [file["path"] for file in report["files"]] == ["calc.py"]
+    assert report["files"][0]["before"]["symbols"] == ["total"]
+    assert report["files"][0]["after"]["symbols"] == ["count", "total"]
+
+    state = tmp_path / "state"
+    selection = [*inventory_options, "--before-commit", prefix]
+    assert change_review_batch.main(
+        ["--state", str(state), "inventory", *selection],
+    ) == 1
+    assert json.loads(capsys.readouterr().err)["error"].startswith("review_commit_invalid:")
+    submit = ["--state", str(state), "submit", *selection, "--path", "calc.py", "--key", "test"]
+    monkeypatch.setattr(sys, "argv", ["change_review", *submit])
+    for cli in (change_review, change_review_batch):
+        assert cli.main() == 1
+        result = capsys.readouterr()
+        assert result.out == ""
+        assert json.loads(result.err)["error"].startswith("review_commit_invalid:")
+        assert not state.exists()
+
+
 def test_git_timeout_is_a_structured_refusal_at_review_entries(tmp_path, monkeypatch, capsys):
     run = subprocess.run
     repository = tmp_path / "private-repository"
@@ -107,6 +171,8 @@ def test_git_timeout_is_a_structured_refusal_at_review_entries(tmp_path, monkeyp
         assert timeout == 15
         assert command[0] == "git"
         assert str(repository) in command
+        if command[-2:] == ["rev-parse", "--show-object-format=storage"]:
+            return subprocess.CompletedProcess(command, 0, stdout=b"sha1\n", stderr=b"")
         assert command[-3:] == ["cat-file", "-t", before]
         return run(
             [sys.executable, "-c", "import time; time.sleep(30)", *command],

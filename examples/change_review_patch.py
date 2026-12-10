@@ -18,7 +18,7 @@ from constructicon.runtime.context import NodeContext
 from constructicon.runtime.registry import source_digest_for
 from constructicon.sdk.std import ADVICE_REQUEST
 from constructicon.sdk.types import DefinitionBundle
-from examples.change_review import SOURCE_BYTES, committed_blob_size, git
+from examples.change_review import SOURCE_BYTES, _committed_blob_size, git, validate_review_commits
 from examples.change_review_inventory import MAX_PATCH_BYTES, bounded_patch, render_local_patch
 
 PATCH_COMPONENT = "example/prepare-local-patch-review"
@@ -54,8 +54,9 @@ def read_patch(
     repository: Path, before_commit: str, after_commit: str, path: str,
 ) -> tuple[PatchReviewInput, bytes]:
     """Validate both regular committed blobs and measure the same local patch for either read."""
-    before_bytes = committed_blob_size(repository, before_commit, path)
-    after_bytes = committed_blob_size(repository, after_commit, path)
+    validate_review_commits(repository, before_commit, after_commit)
+    before_bytes = _committed_blob_size(repository, before_commit, path)
+    after_bytes = _committed_blob_size(repository, after_commit, path)
     if (
         not path.endswith(".py") or before_bytes is None or after_bytes is None
         or max(before_bytes, after_bytes) <= SOURCE_BYTES

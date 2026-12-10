@@ -426,6 +426,10 @@ existing bytes. An additional `binding.json` selects the immutable batch world,
 file, exact request and packet digests. The preparer prints its raw
 `binding_sha256`; retain that pin with the packet. Preparation refuses unknown,
 answered or terminal requests, changed/unreadable sources and occupied output.
+When two full-source members share both decoded source hashes, use a separate
+operator reply for each. Native evidence identifies the source pair but
+carries no path. Preparation and new native replies refuse ambiguous pairs
+even after one sibling finishes. Previously recorded replies can still replay.
 Sibling progress does not invalidate the immutable selection. This binding is
 prepared data, not a permit, approval or new source of authority.
 The computed consumer packet must pass the existing collector's validator
