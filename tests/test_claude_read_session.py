@@ -609,24 +609,28 @@ def test_declared_outputs_are_disjoint_for_the_fixture_binding():
 
 
 def test_nested_declared_outputs_refuse():
-    record = binding_record()
-    record["controller_workspace"] = record["values"]["R"] + "/inventory.json"
-    with pytest.raises(commands.PhaseOutputOverlapRefused) as caught:
-        commands.values_checked(_checked_values(record), "d2-preserve")
+    # An installed workspace below R now refuses first as its cause, so no
+    # accepted binding nests outputs; a declaration below another one does.
+    values = _checked_values(binding_record())
+    phases = dict(commands.PHASES)
+    phases["launch-verify"] = commands._phase(
+        outputs={"verification": ("R", "inventory.json/nested.json", 8192)}
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(commands, "PHASES", phases)
+        with pytest.raises(commands.PhaseOutputOverlapRefused) as caught:
+            commands.values_checked(values, "d2-preserve")
     assert type(caught.value) is commands.PhaseOutputOverlapRefused
     assert caught.value.reason == "phase-output-overlap"
 
 
 def test_equal_declared_outputs_refuse():
-    record = binding_record()
-    # The launch workspace's verification leaf is the R-declared inventory's own path.
-    record["namespace"] = "x"
-    record["launch_workspace"] = record["values"]["R"]
-    values = _checked_values(record)
-    commands.outputs_disjoint(values)  # x-launch-verify.json is no declared R leaf
+    # No accepted binding gives two outputs one path (installed workspaces stay
+    # outside R); a second declaration of the inventory's own path does.
+    values = _checked_values(binding_record())
     phases = dict(commands.PHASES)
     phases["launch-verify"] = commands._phase(
-        outputs={"verification": ("CLAUDE_W", "inventory.json", 8192)}
+        outputs={"verification": ("R", "inventory.json", 8192)}
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(commands, "PHASES", phases)
@@ -646,6 +650,59 @@ def test_duplicated_evidence_slot_refuses():
             commands.values_checked(values, "d2-preserve")
     assert type(caught.value) is commands.PhaseOutputOverlapRefused
     assert caught.value.reason == "phase-output-overlap"
+
+
+def _placed(field, value):
+    """A fixture binding with one installed path moved; `{R}`-style roots expand."""
+    record = binding_record()
+    value = value.format(**record["values"])
+    if field in ("controller_workspace", "launch_workspace"):
+        record[field] = value
+    else:
+        record["pins"][field] = value
+    return record
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("controller_workspace", "{RUN}/fixture"),
+        ("controller_workspace", "{ACQ}"),
+        ("launch_workspace", "{R}/launch"),
+        ("launch_workspace", "{AUTH}/launch"),
+        ("d2_workspace", "{RUN}/d2"),
+        ("d2_workspace", "{R}"),
+        ("checker_path", "{ACQ}/unlisted-child/check_claude_phase.py"),
+        ("checker_path", "{AUTH}/check_claude_phase.py"),
+        # `//` is its own anchor to PurePosixPath, yet one root to Linux.
+        ("controller_workspace", "/{RUN}/fixture"),
+        # Also an output overlap; the cause is named first.
+        ("controller_workspace", "{R}/inventory.json"),
+    ],
+)
+def test_installed_path_inside_a_fresh_root_refuses(field, value):
+    with pytest.raises(commands.InstalledPathRefused) as caught:
+        commands.values_checked(_checked_values(_placed(field, value)), "d2-preserve")
+    assert type(caught.value) is commands.InstalledPathRefused
+    assert caught.value.reason == "installed-path-inside-fresh-root"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("controller_workspace", "/home/fixture/controller"),
+        ("launch_workspace", "/home/fixture/controller"),
+        ("controller_workspace", "/home/fixture"),
+        ("d2_workspace", "/home"),
+        ("controller_workspace", "{RUN}-tools"),
+        ("checker_path", "{ACQ}-tools/check_claude_phase.py"),
+    ],
+)
+def test_installed_path_outside_fresh_roots_is_accepted(field, value):
+    try:
+        commands.values_checked(_checked_values(_placed(field, value)), "d2-preserve")
+    except commands.Refused as error:
+        pytest.fail(f"accepted placement refused: {type(error).__name__}")
 
 
 def test_isolated_real_entry_compiles_exclusive_package(tmp_path):

@@ -121,6 +121,12 @@ class PhaseOutputOverlapRefused(Refused):
     reason = "phase-output-overlap"
 
 
+class InstalledPathRefused(Refused):
+    """An installed path lies at or below a root the sequence must find absent and create."""
+
+    reason = "installed-path-inside-fresh-root"
+
+
 @dataclass(frozen=True)
 class Phase:
     stdout: bytes
@@ -931,6 +937,7 @@ def values_checked(values, phase):
             )
         )
     )
+    installed_outside_fresh_roots(values)
     outputs_disjoint(values)
     require(values["QUAL"] == values["RUN"] + "/qualify.json")
     require(re.fullmatch("/home/[A-Za-z0-9_-]+/m8-claude-first-read-[A-Za-z0-9_-]+", values["R"]))
@@ -1899,6 +1906,27 @@ def _declared_output(values, phase, part):
         else phase + "." + part + ".json",
     )
     return path, limit, service, slot
+
+
+INSTALLED = ("__controller_workspace", "__launch_workspace", "__d2_workspace", "__checker_path")
+
+
+def installed_outside_fresh_roots(values):
+    """Installed paths exist before `parents`, which needs R, RUN, AUTH and ACQ absent.
+
+    Directional: an installed path may be an ancestor of a fresh root, or share
+    a path with another installed one, but never equal or lie below a fresh root.
+    """
+    roots = [PurePosixPath(values[key]) for key in ("R", "RUN", "AUTH", "ACQ")]
+    for key in INSTALLED:
+        # PurePosixPath keeps `//` as a distinct anchor; Linux resolves it to `/`.
+        if values[key].startswith("//"):
+            raise InstalledPathRefused()
+        path = PurePosixPath(values[key])
+        if any(path == root for root in roots):
+            raise InstalledPathRefused()
+        if any(root in path.parents for root in roots):
+            raise InstalledPathRefused()
 
 
 def outputs_disjoint(values):

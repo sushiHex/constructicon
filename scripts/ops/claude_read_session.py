@@ -525,7 +525,8 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (
-        commands.SourceOriginRefused, commands.PhaseOutputOverlapRefused,
+        commands.SourceOriginRefused, commands.InstalledPathRefused,
+        commands.PhaseOutputOverlapRefused,
         StagingPreflightRefused, RefusalEvidenceRefused,
     ) as error:
         print(error.reason, file=sys.stderr)
