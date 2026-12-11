@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from constructicon.substrate._lifetime import finish_owned
+from constructicon.substrate._lifetime import deadline, finish_owned
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -104,3 +104,76 @@ async def test_completed_failure_does_not_skip_pending_caller_cancellation():
         caught = exc
     assert isinstance(caught, BaseExceptionGroup)
     assert caught.exceptions[0].args == ("owner",) and caught.exceptions[1] is error
+
+
+async def test_deadline_expiry_over_a_pending_await_says_its_message():
+    with pytest.raises(TimeoutError) as raised:
+        async with deadline(0.05, "named deadline expired"):
+            await asyncio.Event().wait()
+    assert str(raised.value) == "named deadline expired"
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+
+
+async def test_deadline_passes_the_body_timeout_through_as_the_same_object():
+    inner = TimeoutError("inner")
+    with pytest.raises(TimeoutError) as raised:
+        async with deadline(30, "named deadline expired"):
+            raise inner
+    assert raised.value is inner
+
+
+async def _raise_inner_on_cancel():
+    try:
+        await asyncio.Event().wait()
+    except asyncio.CancelledError:
+        raise TimeoutError("inner") from None
+
+
+async def _expire_nested_on_cancel():
+    try:
+        await asyncio.Event().wait()
+    except asyncio.CancelledError:
+        async with asyncio.timeout(0):
+            await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize("unwind", [_raise_inner_on_cancel, _expire_nested_on_cancel],
+                         ids=["raise", "nested-timeout"])
+async def test_deadline_never_relabels_a_body_timeout_raised_while_it_unwinds(unwind):
+    # The scope has expired, so only the foreign mark keeps the body's own.
+    caught = []
+    with pytest.raises(TimeoutError) as raised:
+        async with deadline(0.05, "named deadline expired"):
+            try:
+                await unwind()
+            except TimeoutError as exc:
+                caught.append(exc)
+                raise
+    assert raised.value is caught[0]
+    assert str(raised.value) != "named deadline expired"
+
+
+async def test_external_cancellation_through_a_deadline_stays_cancellation():
+    entered, observed = asyncio.Event(), []
+
+    async def owner():
+        try:
+            async with deadline(30, "named deadline expired"):
+                entered.set()
+                await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            observed.append(asyncio.current_task().cancelling())
+            raise
+
+    task = asyncio.create_task(owner())
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert observed == [1]
+
+
+async def test_deadline_lets_a_finished_body_complete():
+    async with deadline(30, "named deadline expired"):
+        value = await asyncio.sleep(0, "done")
+    assert value == "done"

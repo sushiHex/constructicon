@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from constructicon.core.errors import ContractViolation
-from constructicon.substrate._lifetime import finish_owned
+from constructicon.substrate._lifetime import deadline, finish_owned
 from constructicon.substrate.executors.linux import ProcessLimits, require_fixed_artifact
 from constructicon.substrate.git.authority import _PINNED_ENV
 
@@ -30,6 +30,10 @@ for kind, bound in ((resource.RLIMIT_AS, 512 * 1024 * 1024),
     resource.setrlimit(kind, (bound, bound))
 os.execv(sys.argv[1], sys.argv[1:])
 """
+
+
+# Wall-clock bound on one trusted Git invocation; its expiry names itself (#281).
+_DEADLINE_S = 30
 
 
 def git_interpreter() -> Path | None:
@@ -121,7 +125,7 @@ class GitProcess:
                 await process.wait()
 
         try:
-            async with asyncio.timeout(30):
+            async with deadline(_DEADLINE_S, "trusted Git deadline expired"):
                 process = await asyncio.shield(spawn)
                 assert process.stdout is not None and process.stderr is not None
                 tasks = [
