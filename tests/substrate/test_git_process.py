@@ -116,26 +116,56 @@ async def test_trusted_git_pump_rejects_input_and_output_bounds(tmp_path):
         await git.run("--version", cwd=tmp_path)
 
 
-# A trusted alias that outlives a tiny deadline; Git stays pending on its shell child.
-STALL = ("-c", "alias.stall=!sleep 2", "stall")
+class _PendingChild:
+    """No shell, no real child: a spawned process that never exits until killed."""
+
+    def __init__(self):
+        self.stdin = SimpleNamespace(close=lambda: None)
+        self.stdout = SimpleNamespace(read=self._empty)
+        self.stderr = SimpleNamespace(read=self._empty)
+        self.returncode = None
+        self._exited = asyncio.Event()
+
+    @staticmethod
+    async def _empty(size):
+        return b""
+
+    def kill(self):
+        self.returncode = -9
+        self._exited.set()
+
+    async def wait(self):
+        await self._exited.wait()
+        return self.returncode
+
+
+def _pending_git(monkeypatch):
+    spawned = asyncio.Event()
+
+    async def spawn(*args, **kwargs):
+        spawned.set()
+        return _PendingChild()
+
+    monkeypatch.setattr(process_module, "git_interpreter", lambda: None)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    return spawned
 
 
 async def test_trusted_git_deadline_expiry_names_the_git_deadline(tmp_path, monkeypatch):
-    monkeypatch.setattr(process_module, "_DEADLINE_S", 0.2)
+    _pending_git(monkeypatch)
+    monkeypatch.setattr(process_module, "_DEADLINE_S", 0.05)
     with pytest.raises(TimeoutError) as raised:
-        await GitProcess(shutil.which("git"), ProcessLimits()).run(*STALL, cwd=tmp_path)
+        await GitProcess("git", ProcessLimits()).run("--version", cwd=tmp_path)
     assert str(raised.value) == "trusted Git deadline expired"
 
 
-async def test_external_cancellation_of_trusted_git_is_not_a_deadline(tmp_path):
-    task = asyncio.create_task(
-        GitProcess(shutil.which("git"), ProcessLimits()).run(*STALL, cwd=tmp_path),
-    )
-    await asyncio.sleep(0.5)
+async def test_external_cancellation_of_trusted_git_is_not_a_deadline(tmp_path, monkeypatch):
+    spawned = _pending_git(monkeypatch)
+    task = asyncio.create_task(GitProcess("git", ProcessLimits()).run("--version", cwd=tmp_path))
+    await spawned.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-
 
 
 @LINUX

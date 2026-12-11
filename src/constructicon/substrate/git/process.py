@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from constructicon.core.errors import ContractViolation
-from constructicon.substrate._lifetime import finish_owned
+from constructicon.substrate._lifetime import deadline, finish_owned
 from constructicon.substrate.executors.linux import ProcessLimits, require_fixed_artifact
 from constructicon.substrate.git.authority import _PINNED_ENV
 
@@ -30,6 +30,7 @@ for kind, bound in ((resource.RLIMIT_AS, 512 * 1024 * 1024),
     resource.setrlimit(kind, (bound, bound))
 os.execv(sys.argv[1], sys.argv[1:])
 """
+
 
 # Wall-clock bound on one trusted Git invocation; its expiry names itself (#281).
 _DEADLINE_S = 30
@@ -124,29 +125,23 @@ class GitProcess:
                 await process.wait()
 
         try:
-            try:
-                async with asyncio.timeout(_DEADLINE_S) as deadline:
-                    process = await asyncio.shield(spawn)
-                    assert process.stdout is not None and process.stderr is not None
-                    limits = self.limits
-                    tasks = [
-                        asyncio.create_task(feed()),
-                        asyncio.create_task(drain(process.stdout, output, limits.artifact_bytes)),
-                        asyncio.create_task(drain(process.stderr, errors, limits.stderr_bytes)),
-                    ]
-                    await process.wait()
-                    await asyncio.shield(asyncio.gather(*tasks))
-                    if overflow:
-                        raise ContractViolation(
-                            "trusted Git output exceeds artifact materialization bound",
-                        )
-                    if process.returncode:
-                        detail = errors.decode("utf-8", errors="replace")[:500]
-                        raise ContractViolation(f"trusted Git {args[0]} failed: {detail}")
-            except TimeoutError:
-                if not deadline.expired():
-                    raise
-                raise TimeoutError("trusted Git deadline expired") from None
+            async with deadline(_DEADLINE_S, "trusted Git deadline expired"):
+                process = await asyncio.shield(spawn)
+                assert process.stdout is not None and process.stderr is not None
+                tasks = [
+                    asyncio.create_task(feed()),
+                    asyncio.create_task(drain(process.stdout, output, self.limits.artifact_bytes)),
+                    asyncio.create_task(drain(process.stderr, errors, self.limits.stderr_bytes)),
+                ]
+                await process.wait()
+                await asyncio.shield(asyncio.gather(*tasks))
+                if overflow:
+                    raise ContractViolation(
+                        "trusted Git output exceeds artifact materialization bound",
+                    )
+                if process.returncode:
+                    detail = errors.decode("utf-8", errors="replace")[:500]
+                    raise ContractViolation(f"trusted Git {args[0]} failed: {detail}")
         finally:
             await finish_owned(asyncio.create_task(cleanup()))
         return bytes(output)

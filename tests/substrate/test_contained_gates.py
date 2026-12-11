@@ -1275,37 +1275,26 @@ def _deadline_gate(work, timeout_s):
     )
 
 
-async def _pending(handle):
-    await asyncio.Event().wait()
-
-
 async def test_gate_deadline_expiry_names_the_gate_deadline():
+    async def pending(handle):
+        await asyncio.Event().wait()
+
     with pytest.raises(TimeoutError) as raised:
-        await _deadline_gate(_pending, 0.2).verify(GitSha("0" * 40))
+        await _deadline_gate(pending, 0.05).verify(GitSha("0" * 40))
     assert str(raised.value) == "contained gate deadline expired"
 
 
-async def test_the_trusted_git_deadline_stays_distinguishable_through_the_gate():
-    async def git_expired(handle):
-        raise TimeoutError("trusted Git deadline expired")
-
-    with pytest.raises(TimeoutError) as raised:
-        await _deadline_gate(git_expired, 30).verify(GitSha("0" * 40))
-    assert str(raised.value) == "trusted Git deadline expired"
-
-
 async def test_external_cancellation_of_the_gate_is_not_a_deadline():
-    task = asyncio.create_task(_deadline_gate(_pending, 30).verify(GitSha("0" * 40)))
-    await asyncio.sleep(0.1)
+    entered = asyncio.Event()
+
+    async def pending(handle):
+        entered.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(_deadline_gate(pending, 30).verify(GitSha("0" * 40)))
+    await entered.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
 
 
-async def test_a_timeout_raised_by_the_gate_work_passes_through_unrenamed():
-    async def inner(handle):
-        raise TimeoutError("inner")
-
-    with pytest.raises(TimeoutError) as raised:
-        await _deadline_gate(inner, 30).verify(GitSha("0" * 40))
-    assert str(raised.value) == "inner"

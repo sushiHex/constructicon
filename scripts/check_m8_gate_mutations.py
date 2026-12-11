@@ -180,6 +180,19 @@ MUTANTS = (
         "self._subject(request)",
         "tests/e2e/test_merge_effect.py::test_walker_refuses_unproved_reconciliation_of_an_installed_merge",
     ),
+    (
+        "an expired gate or trusted-Git deadline stays anonymous",
+        "constructicon.substrate._lifetime:deadline.__wrapped__",
+        "raise TimeoutError(message) from None", "raise",
+        "tests/substrate/test_lifetime.py::test_deadline_expiry_over_a_pending_await_says_its_message",
+    ),
+    (
+        "a body timeout raised while the deadline unwinds is relabelled",
+        "constructicon.substrate._lifetime:deadline.__wrapped__",
+        "if foreign or not scope.expired():", "if not scope.expired():",
+        "tests/substrate/test_lifetime.py::"
+        "test_deadline_never_relabels_a_body_timeout_raised_while_it_unwinds[raise]",
+    ),
 
 )
 
