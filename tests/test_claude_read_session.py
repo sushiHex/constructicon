@@ -676,6 +676,8 @@ def _placed(field, value):
         ("checker_path", "{AUTH}/check_claude_phase.py"),
         # `//` is its own anchor to PurePosixPath, yet one root to Linux.
         ("controller_workspace", "/{RUN}/fixture"),
+        # The spelling refuses wherever it points: collapsing it would hide the guard.
+        ("d2_workspace", "//home/fixture/m8-host"),
         # Also an output overlap; the cause is named first.
         ("controller_workspace", "{R}/inventory.json"),
     ],
@@ -703,6 +705,16 @@ def test_installed_path_outside_fresh_roots_is_accepted(field, value):
         commands.values_checked(_checked_values(_placed(field, value)), "d2-preserve")
     except commands.Refused as error:
         pytest.fail(f"accepted placement refused: {type(error).__name__}")
+
+
+def test_a_malformed_fresh_root_is_not_named_as_a_placement():
+    """Containment is named only for roots the binding could use."""
+    record = binding_record()
+    record["values"]["R"] = "/tmp/not-an-r-root"
+    record["controller_workspace"] = "/tmp/not-an-r-root/tools"
+    with pytest.raises(commands.Refused) as caught:
+        commands.values_checked(_checked_values(record), "d2-preserve")
+    assert type(caught.value) is commands.Refused
 
 
 def test_isolated_real_entry_compiles_exclusive_package(tmp_path):

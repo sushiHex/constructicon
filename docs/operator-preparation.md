@@ -51,29 +51,33 @@ already exist, so such a binding could never run. The refusal is directional: an
 installed path may be an ancestor of a root, and installed paths may share.
 
 The declared table is deliberately not a census of every guest write, and it
-will not become one. A reviewed design rejected a second per-phase table of tool
-file names: it would copy each tool's naming, miss the binding error above, and
-break on intended reuse, since later phases write inside the fixture tree an
-earlier phase created. Writes that stay undeclared, by where they land:
+will not become one. A second per-phase table of tool file names was considered
+and not built: it would copy each tool's naming and would not catch the binding
+error above. Later phases also write inside the fixture tree an earlier phase
+created, so those writes are shared rather than owned by one phase. Writes that
+stay undeclared, by where they land:
 
 - Phase directory, exclusive by staging: drift captures, the D2 preservation
-  archive, the D2 records and their drift captures.
-- Run root: the reload and qualification lane directories, a pending file beside
-  each evidence file while it is written, the fixture tree, the READ journal with
-  its SQLite sidecars, and the attempt record with its replacement sibling.
+  archive, and the D2 drift captures beside the declared D2 record.
+- Run root: the reload and qualification lane directories, a randomly named
+  pending file beside each evidence file while it is written, the fixture tree,
+  the READ journal with its SQLite sidecars, and the attempt record with its
+  replacement sibling.
 - Authorization root: the sealed descriptor and the authorization.
-- Acquisition root: per-acquisition payload and guard directories.
+- Acquisition root: a payload directory and a guard file per acquisition.
 - Launch workspace: the profile listing beside the launch record.
 - D2 workspace: three files that D2 verification refreshes without an
   occupied-destination guard.
-- The fixed store root, shared by design: inventory, publish and activate
-  replace its active selection and descriptors.
+- The fixed store root, shared by design: inventory runs maintenance, which
+  replaces the active selection with a withdrawal; publish creates the next
+  generation's descriptor; activate replaces the active selection.
 - Whatever a privately selected M9 phase script writes.
 
-Inside the four fresh roots these names are fixed by the tools and are siblings
-of the declared outputs, never ancestors of them. The overlap refusal proves that
-readbacks cannot collide; the installed-path refusal proves that no installed
-tree shares a fresh root. Neither proves what a private script writes.
+None of the writes listed under the four fresh roots is an ancestor of a
+declared output. The overlap refusal compares fixed guest paths and local
+evidence slots, so those readbacks cannot collide. The installed-path refusal
+proves that no installed path sits at or below a fresh root. Neither proves what
+a private script writes.
 
 For these historical sources, `scripts/m8_procedure_package.py check` / `build`
 assemble pinned fences into exclusive local package files; `check-contract`

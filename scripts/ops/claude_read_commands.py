@@ -937,8 +937,6 @@ def values_checked(values, phase):
             )
         )
     )
-    installed_outside_fresh_roots(values)
-    outputs_disjoint(values)
     require(values["QUAL"] == values["RUN"] + "/qualify.json")
     require(re.fullmatch("/home/[A-Za-z0-9_-]+/m8-claude-first-read-[A-Za-z0-9_-]+", values["R"]))
     require(
@@ -946,6 +944,9 @@ def values_checked(values, phase):
             re.fullmatch("/var/lib/m8-cr-[A-Za-z0-9_-]+", values[k]) for k in ("RUN", "AUTH", "ACQ")
         )
     )
+    # Named only for roots this binding could use: a malformed root refuses above.
+    installed_outside_fresh_roots(values)
+    outputs_disjoint(values)
     require(len((values["ACQ"] + "/payloads/acq-" + "0" * 32 + "/egress.sock").encode()) <= 107)
     for key in ("ACTOR", "READ_KEY", "AUTHORIZATION_ID"):
         require(re.fullmatch("[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}", values[key]) is not None)
