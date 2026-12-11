@@ -115,6 +115,12 @@ class SourceOriginRefused(Refused):
     reason = "qualification-source-origin-mismatch"
 
 
+class PhaseOutputOverlapRefused(Refused):
+    """Two declared phase outputs would share a guest path or a local evidence slot."""
+
+    reason = "phase-output-overlap"
+
+
 @dataclass(frozen=True)
 class Phase:
     stdout: bytes
@@ -438,8 +444,14 @@ def staged_read_command(name, capture, part):
         and part in REFUSAL_OUTPUTS
     )
     leaf, limit = REFUSAL_OUTPUTS[part]
+    return _staged_command(name, capture + "/" + leaf, limit)
+
+
+def _staged_command(name, relative, limit):
+    """Read a fixed leaf below the exclusive directory staging made in the guest's `$HOME`."""
+    require(type(name) is str and re.fullmatch(r"[a-z][a-z0-9-]{0,127}", name))
     reader = shlex.join(["/usr/bin/python3", "-I", "-S", "-B", "-c", _READ_CODE])
-    return f'cd "$HOME/{name}" && {reader} "$PWD/{capture}/{leaf}" operator {limit}'
+    return f'cd "$HOME/{name}" && {reader} "$PWD/{relative}" operator {limit}'
 
 
 INSTALLATION_FIELDS = (
@@ -919,6 +931,7 @@ def values_checked(values, phase):
             )
         )
     )
+    outputs_disjoint(values)
     require(values["QUAL"] == values["RUN"] + "/qualify.json")
     require(re.fullmatch("/home/[A-Za-z0-9_-]+/m8-claude-first-read-[A-Za-z0-9_-]+", values["R"]))
     require(
@@ -1610,7 +1623,6 @@ with inherit_maintenance(
         )
     if phase in ("controller-verify", "launch-verify"):
         body = _verification_body(values, phase)
-        body = body.replace("canonical-policy-diagnostic-", "first-read-")
         body = body.replace(
             "EXPECTED_BOOT=UNREVIEWED", "readonly EXPECTED_BOOT=" + values["EXPECTED_BOOT"]
         )
@@ -1845,20 +1857,8 @@ def remote_name(bindings, phase, manifest):
     return bindings.namespace + "-" + phase + "-" + manifest[:16]
 
 
-def readback_spec(bindings, phase, part, manifest):
-    require(phase in PHASES and type(part) is str and part in PHASES[phase].outputs)
-    variable, suffix, limit = PHASES[phase].outputs[part]
-    base = {
-        "CONTROLLER_W": bindings.controller_workspace,
-        "CLAUDE_W": bindings.launch_workspace,
-        "PHASE_DIRECTORY": str(
-            PurePosixPath(bindings.values["R"]).parent / remote_name(bindings, phase, manifest)
-        ),
-    }.get(variable, bindings.values.get(variable))
-    require(type(base) is str)
-    path = base + ("/" + suffix.format(namespace=bindings.namespace) if suffix else "")
-    service = variable in ("QUAL", "RUN")
-    slots = {
+OUTPUT_SLOTS = MappingProxyType(
+    {
         ("qualify", "evidence"): "qualification.json",
         ("qualify-check", "digest"): "checker.stdout",
         ("reload", "evidence"): "reload.json",
@@ -1872,13 +1872,66 @@ def readback_spec(bindings, phase, part, manifest):
         ("d2-verify", "record"): "d2-lr2.out",
         ("read", "result"): "read-status.json",
     }
-    slot = slots.get(
+)
+
+
+def _declared_output(values, phase, part):
+    """Resolve one declared output for expanded binding values.
+
+    The guest path is None where the output lives in the phase's staged
+    directory: only staging knows that directory, never a guess from `R`.
+    """
+    require(phase in PHASES and type(part) is str and part in PHASES[phase].outputs)
+    variable, suffix, limit = PHASES[phase].outputs[part]
+    path = None
+    if variable != "PHASE_DIRECTORY":
+        base = {
+            "CONTROLLER_W": values["__controller_workspace"],
+            "CLAUDE_W": values["__launch_workspace"],
+        }.get(variable, values.get(variable))
+        require(type(base) is str)
+        path = base + ("/" + suffix.format(namespace=values["__namespace"]) if suffix else "")
+    service = variable in ("QUAL", "RUN")
+    slot = OUTPUT_SLOTS.get(
         (phase, part),
         phase + ".command." + part
         if part in ("stdout", "stderr")
         else phase + "." + part + ".json",
     )
     return path, limit, service, slot
+
+
+def outputs_disjoint(values):
+    """Every declared output owns its guest path and its evidence slot, for these values."""
+    declared = [
+        _declared_output(values, phase, part) for phase in PHASES for part in PHASES[phase].outputs
+    ]
+    paths = [PurePosixPath(path) for path, _, _, _ in declared if path is not None]
+    pairs = [(a, b) for i, a in enumerate(paths) for b in paths[i + 1 :]]
+    if any(a == b for a, b in pairs):
+        raise PhaseOutputOverlapRefused()
+    if any(a in b.parents or b in a.parents for a, b in pairs):
+        raise PhaseOutputOverlapRefused()
+    slots = [slot for _, _, _, slot in declared]
+    if len(set(slots)) != len(slots):
+        raise PhaseOutputOverlapRefused()
+
+
+def readback_spec(bindings, phase, part, manifest):
+    """The declared output's guest path (None when staged), limit, service and slot."""
+    require(SHA.fullmatch(manifest))
+    return _declared_output(bindings.expanded(), phase, part)
+
+
+def output_read_command(phase, part, name, bindings=None):
+    """Read one declared output: below staging's `$HOME/<name>` when the phase directory owns it."""
+    require(phase in PHASES and type(part) is str and part in PHASES[phase].outputs)
+    variable, suffix, limit = PHASES[phase].outputs[part]
+    if variable == "PHASE_DIRECTORY":
+        return _staged_command(name, suffix, limit)
+    require(isinstance(bindings, Bindings))
+    path, limit, service, _ = _declared_output(bindings.expanded(), phase, part)
+    return protected_read_command(path, limit, service)
 
 
 def protected_read_command(path, limit, service):

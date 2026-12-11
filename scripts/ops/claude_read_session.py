@@ -300,8 +300,9 @@ def readback_argv(bindings, phase, part, manifest, target, alias):
             commands.remote_name(bindings, phase, manifest), commands.refusal_capture(phase), part
         )
     else:
-        path, limit, service, _ = commands.readback_spec(bindings, phase, part, manifest)
-        read = commands.protected_read_command(path, limit, service)
+        read = commands.output_read_command(
+            phase, part, commands.remote_name(bindings, phase, manifest), bindings
+        )
     guard = (
         'test "$(/usr/bin/cat /proc/sys/kernel/random/boot_id)" = '
         + shlex.quote(bindings.values["EXPECTED_BOOT"])
@@ -524,7 +525,8 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (
-        commands.SourceOriginRefused, StagingPreflightRefused, RefusalEvidenceRefused,
+        commands.SourceOriginRefused, commands.PhaseOutputOverlapRefused,
+        StagingPreflightRefused, RefusalEvidenceRefused,
     ) as error:
         print(error.reason, file=sys.stderr)
         raise SystemExit(1) from None

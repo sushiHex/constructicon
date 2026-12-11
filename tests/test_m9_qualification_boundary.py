@@ -3,6 +3,7 @@
 import io
 import json
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from scripts.ops import m9_qualification_boundary as boundary
-from scripts.ops.claude_read_commands import sha
+from scripts.ops.claude_read_commands import _READ_CODE, sha
 from scripts.ops.claude_read_session import StagingPreflightRefused, json_bytes
 from scripts.ops.m9_native_read import run_native_read
 from scripts.ops.m9_read_window import WindowLimits
@@ -219,7 +220,12 @@ class NativeTwin:
                 raw = b"fixture exact phase output\n"
         elif "/d2-records/lr2.out" in command:
             remote = next(name for name, phase in self.staged.items() if phase == "d2-verify")
-            assert f"/home/fixture/{remote}/d2-records/lr2.out operator 65536" in command
+            reader = shlex.join(["/usr/bin/python3", "-I", "-S", "-B", "-c", _READ_CODE])
+            # #308: read where staging put it, below the guest's own $HOME.
+            assert command.endswith(
+                f' && cd "$HOME/{remote}" && {reader} "$PWD/d2-records/lr2.out" operator 65536'
+            )
+            assert "/home/fixture/" + remote not in command
             raw = (
                 (self.d2_boot + "\nverify exit 0\n").encode()
                 + json_bytes(

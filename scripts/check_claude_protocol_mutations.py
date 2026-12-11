@@ -2679,5 +2679,38 @@ MUTANTS += (
      + "test_refused_collection_drift_capture_is_read_back_status_first[guard-refused]"),
 )
 
+OUTPUTS = "scripts.ops.claude_read_commands:"
+MUTANTS += (
+    ("no declared output nests under another", OUTPUTS + "outputs_disjoint",
+     "if any(a in b.parents or b in a.parents for a, b in pairs):", "if False:",
+     STAGING_TEST + "test_nested_declared_outputs_refuse"),
+    ("no two declared outputs share a guest path", OUTPUTS + "outputs_disjoint",
+     "if any(a == b for a, b in pairs):", "if False:",
+     STAGING_TEST + "test_equal_declared_outputs_refuse"),
+    ("no two declared outputs share an evidence slot", OUTPUTS + "outputs_disjoint",
+     "if len(set(slots)) != len(slots):", "if False:",
+     STAGING_TEST + "test_duplicated_evidence_slot_refuses"),
+    ("every accepted binding has disjoint declared outputs", OUTPUTS + "values_checked",
+     "outputs_disjoint(values)", "pass",
+     STAGING_TEST + "test_nested_declared_outputs_refuse"),
+    ("the D2 record is read where staging put it", OUTPUTS + "output_read_command",
+     "return _staged_command(name, suffix, limit)",
+     'return protected_read_command("/home/fixture/" + name + "/" + suffix, limit, False)',
+     STAGING_TEST + "test_d2_record_is_read_where_staging_put_it"),
+    ("controller verification writes the path its readback reads",
+     OUTPUTS + "_verification_body",
+     """f'< /dev/null > "$W/{name}"\\n'""", "'< /dev/null > /dev/null\\n'",
+     STAGING_TEST + "test_verification_writes_the_name_its_readback_asks_for[namespace]"),
+    ("launch verification writes the path its readback reads",
+     OUTPUTS + "_verification_body",
+     """'--launch-config-sha256 "$L" < "$P" > "$R"\\n'""",
+     """'--launch-config-sha256 "$L" < "$P" > /dev/null\\n'""",
+     STAGING_TEST + "test_verification_writes_the_name_its_readback_asks_for[namespace]"),
+    ("an inventory writes its declared R output", OUTPUTS + "_scripts",
+     """f' < /dev/null > "$R/{phase}.json" 2> "$R/{phase}.stderr"\\n'""",
+     """f' < /dev/null > "/tmp/{phase}.json" 2> "$R/{phase}.stderr"\\n'""",
+     STAGING_TEST + "test_every_compiled_phase_writes_its_declared_outputs"),
+)
+
 if __name__ == "__main__":
     raise SystemExit(run(MUTANTS))
