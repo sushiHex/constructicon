@@ -23,8 +23,8 @@ from scripts.ops.claude_read_commands import (
     _d2_script,
     bounded,
     d2_record,
+    output_read_command,
     parsed,
-    protected_read_command,
     sha,
 )
 from scripts.ops.m9_read_closure import AdviceClosurePins, ClosurePins, CompletionPins
@@ -645,7 +645,7 @@ class QualificationBoundary:
                 f" = {d2['helper_sha256']} && "
             )
             if phase == "d2-verify":
-                self._d2_readback = self._remote_home + "/" + remote + "/d2-records/lr2.out"
+                self._d2_readback = output_read_command("d2-verify", "record", remote)
         return [*ops[3][:-1], guard + ops[3][-1]]
 
     def _observe_live(self, name, cutoff):
@@ -757,7 +757,7 @@ class QualificationBoundary:
                 self._need(sha(out) in self._receipts[phase], "PHASE_RECEIPT")
             if phase == "d2-verify":
                 self._need(self._d2_readback is not None, "D2_READBACK")
-                readback = protected_read_command(self._d2_readback, 65536, False)
+                readback = self._d2_readback
                 record = self._call(
                     "d2-readback", [*self._ssh, self._guard() + " && " + readback], cutoff, 65536
                 )

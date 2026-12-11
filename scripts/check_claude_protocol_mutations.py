@@ -2679,5 +2679,25 @@ MUTANTS += (
      + "test_refused_collection_drift_capture_is_read_back_status_first[guard-refused]"),
 )
 
+OUTPUTS = "scripts.ops.claude_read_commands:"
+MUTANTS += (
+    ("no declared output nests under another", OUTPUTS + "outputs_disjoint",
+     "if any(a in b.parents or b in a.parents for a, b in pairs):", "if False:",
+     STAGING_TEST + "test_nested_declared_outputs_refuse"),
+    ("no two declared outputs share a guest path", OUTPUTS + "outputs_disjoint",
+     "if any(a == b for a, b in pairs):", "if False:",
+     STAGING_TEST + "test_equal_declared_outputs_refuse"),
+    ("no two declared outputs share an evidence slot", OUTPUTS + "outputs_disjoint",
+     "if len(set(slots)) != len(slots):", "if False:",
+     STAGING_TEST + "test_duplicated_evidence_slot_refuses"),
+    ("every accepted binding has disjoint declared outputs", OUTPUTS + "values_checked",
+     "outputs_disjoint(values)", "pass",
+     STAGING_TEST + "test_nested_declared_outputs_refuse"),
+    ("the D2 record is read where staging put it", OUTPUTS + "output_read_command",
+     "return _staged_command(name, suffix, limit)",
+     'return protected_read_command("/home/fixture/" + name + "/" + suffix, limit, False)',
+     STAGING_TEST + "test_d2_record_is_read_where_staging_put_it"),
+)
+
 if __name__ == "__main__":
     raise SystemExit(run(MUTANTS))

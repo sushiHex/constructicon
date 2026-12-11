@@ -445,7 +445,8 @@ class Platform:
             "ssh-boot": text.startswith("/usr/bin/cat "),
             "ssh-preflight": "staging-preflight-refused" in text,
             "ssh-mkdir": "umask 077;test ! -e" in text,
-            "ssh-cleanup-hash": 'cd "$HOME/m9-qual-' in text and "/bin/bash phase.sh" not in text,
+            "ssh-cleanup-hash": 'cd "$HOME/m9-qual-' in text and "/bin/bash phase.sh" not in text
+                                and "/d2-records/lr2.out" not in text,
             "ssh-qualification-phase":
                 'cd "$HOME/m9-qual-' in text and "/bin/bash phase.sh" in text,
             "ssh-guest-read": 'cd "$HOME/m9-read-' in text and "/bin/bash phase.sh " in text,

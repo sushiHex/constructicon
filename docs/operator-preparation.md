@@ -31,6 +31,23 @@ roots. `readback_spec` and the producer's declared output table are the source
 of those locations. The session `check` validates an already captured phase receipt;
 `readback` is a separate transport operation and retains exclusive captures.
 
+Three ownership properties now hold for every accepted Claude READ binding
+rather than by test convention. Binding validation refuses with
+`phase-output-overlap` unless every declared output has its own guest path,
+none nested in another, and its own local evidence slot. Controller and launch
+verification write exactly the namespace-tagged name their readback requests,
+for every accepted namespace. An output declared in the phase directory (the D2
+record) is read below the directory staging itself claimed, in both the Claude
+and the M9 qualification routes; no reader reconstructs a home directory.
+
+The declared table is not yet a census of every guest write. Still undeclared:
+the D2 refresh of the installed qualification workspace, the launch profile
+listing beside the launch record, the reload and qualification lane directories,
+the fixture, journal and attempt record under the run root, the protected files
+under the authorization root, and whatever a privately selected M9 phase script
+writes. The overlap refusal therefore proves that readbacks cannot collide; it
+does not prove that no undeclared write lands on a declared output.
+
 For these historical sources, `scripts/m8_procedure_package.py check` / `build`
 assemble pinned fences into exclusive local package files; `check-contract`
 checks selected literal caller/helper bindings. These are source/package checks,

@@ -485,6 +485,116 @@ def test_refusal_readbacks_follow_the_guard_placement(consumer_world):
             commands.staged_read_command(name, capture, part)
 
 
+@pytest.mark.parametrize("namespace", ["fixture-read-session", "canonical-policy-diagnostic-x"])
+def test_verification_writes_the_name_its_readback_asks_for(tmp_path, namespace):
+    """#308: the producer writes the leaf `readback_spec` reads, whatever the namespace."""
+    record = binding_record()
+    record["namespace"] = namespace
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    synthetic_d2_predecessors(tmp_path, record, evidence)
+    bindings = commands.Bindings.from_dict(record)
+    for phase in ("controller-verify", "launch-verify"):
+        script = commands.compile_phase(bindings, phase, evidence)
+        path, _, _, _ = commands.readback_spec(bindings, phase, "verification", "a" * 64)
+        leaf = path.rsplit("/", 1)[1]
+        assert leaf == f"{namespace}-{phase}.json"
+        assert leaf.encode() in script, (phase, leaf)
+        assert b"first-read-" + phase.encode() + b".json" not in script
+
+
+def test_every_compiled_phase_writes_its_declared_outputs(consumer_world):
+    """#308: each declared output's final path component appears in its compiled script."""
+    record, evidence = consumer_world
+    bindings = commands.Bindings.from_dict(record)
+    compiled = set()
+    for phase in commands.PHASES:
+        try:
+            script = commands.compile_phase(bindings, phase, evidence)
+        except (commands.Refused, OSError):
+            continue
+        compiled.add(phase)
+        for part, (_, suffix, _) in commands.PHASES[phase].outputs.items():
+            if suffix:
+                leaf = suffix.format(namespace=bindings.namespace).rsplit("/", 1)[-1]
+                assert leaf.encode() in script, (phase, part, leaf)
+    assert compiled >= {"d2-verify", "controller-verify", "launch-verify", "pre-reload-inventory"}
+
+
+def test_d2_record_is_read_where_staging_put_it(consumer_world):
+    """#308: the D2 record is read below `$HOME/<staged name>`, not a path guessed from R."""
+    record, _ = consumer_world
+    bindings = commands.Bindings.from_dict(record)
+    name = commands.remote_name(bindings, "d2-verify", "a" * 64)
+    argv = session.readback_argv(bindings, "d2-verify", "record", "a" * 64,
+                                 "fixture@127.0.0.1", "offline-fixture")
+    reader = shlex.join(["/usr/bin/python3", "-I", "-S", "-B", "-c", commands._READ_CODE])
+    assert argv[-1].endswith(
+        f' && cd "$HOME/{name}" && {reader} "$PWD/d2-records/lr2.out" operator 65536'
+    )
+    assert "/home/fixture/" + name not in argv[-1]
+    path, limit, service, slot = commands.readback_spec(bindings, "d2-verify", "record", "a" * 64)
+    assert (path, limit, service, slot) == (None, 65536, False, "d2-lr2.out")
+    with pytest.raises(commands.Refused):
+        commands.protected_read_command(path, limit, service)
+    with pytest.raises(commands.Refused):
+        commands.output_read_command("d2-verify", "record", "Bad")
+    with pytest.raises(commands.Refused):
+        commands.output_read_command("reload", "stdout", name)
+    expected = commands.protected_read_command(*commands.readback_spec(
+        bindings, "reload", "stdout", "a" * 64)[:3])
+    assert commands.output_read_command("reload", "stdout", name, bindings) == expected
+
+
+def _checked_values(record):
+    bindings = commands.Bindings.from_dict(record)
+    return bindings.expanded()
+
+
+def test_declared_outputs_are_disjoint_for_the_fixture_binding():
+    commands.values_checked(_checked_values(binding_record()), "d2-preserve")
+
+
+def test_nested_declared_outputs_refuse():
+    record = binding_record()
+    record["controller_workspace"] = record["values"]["R"] + "/inventory.json"
+    with pytest.raises(commands.PhaseOutputOverlapRefused) as caught:
+        commands.values_checked(_checked_values(record), "d2-preserve")
+    assert type(caught.value) is commands.PhaseOutputOverlapRefused
+    assert caught.value.reason == "phase-output-overlap"
+
+
+def test_equal_declared_outputs_refuse():
+    record = binding_record()
+    # The launch workspace's verification leaf is the R-declared inventory's own path.
+    record["namespace"] = "x"
+    record["launch_workspace"] = record["values"]["R"]
+    values = _checked_values(record)
+    commands.outputs_disjoint(values)  # x-launch-verify.json is no declared R leaf
+    phases = dict(commands.PHASES)
+    phases["launch-verify"] = commands._phase(
+        outputs={"verification": ("CLAUDE_W", "inventory.json", 8192)}
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(commands, "PHASES", phases)
+        with pytest.raises(commands.PhaseOutputOverlapRefused) as caught:
+            commands.values_checked(values, "d2-preserve")
+    assert type(caught.value) is commands.PhaseOutputOverlapRefused
+    assert caught.value.reason == "phase-output-overlap"
+
+
+def test_duplicated_evidence_slot_refuses():
+    values = _checked_values(binding_record())
+    slots = dict(commands.OUTPUT_SLOTS)
+    slots[("inventory", "inventory")] = "pre-reload-inventory.json"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(commands, "OUTPUT_SLOTS", slots)
+        with pytest.raises(commands.PhaseOutputOverlapRefused) as caught:
+            commands.values_checked(values, "d2-preserve")
+    assert type(caught.value) is commands.PhaseOutputOverlapRefused
+    assert caught.value.reason == "phase-output-overlap"
+
+
 def test_isolated_real_entry_compiles_exclusive_package(tmp_path):
     record = binding_record()
     binding_file = tmp_path / "bindings.json"
