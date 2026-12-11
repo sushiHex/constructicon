@@ -116,6 +116,28 @@ async def test_trusted_git_pump_rejects_input_and_output_bounds(tmp_path):
         await git.run("--version", cwd=tmp_path)
 
 
+# A trusted alias that outlives a tiny deadline; Git stays pending on its shell child.
+STALL = ("-c", "alias.stall=!sleep 2", "stall")
+
+
+async def test_trusted_git_deadline_expiry_names_the_git_deadline(tmp_path, monkeypatch):
+    monkeypatch.setattr(process_module, "_DEADLINE_S", 0.2)
+    with pytest.raises(TimeoutError) as raised:
+        await GitProcess(shutil.which("git"), ProcessLimits()).run(*STALL, cwd=tmp_path)
+    assert str(raised.value) == "trusted Git deadline expired"
+
+
+async def test_external_cancellation_of_trusted_git_is_not_a_deadline(tmp_path):
+    task = asyncio.create_task(
+        GitProcess(shutil.which("git"), ProcessLimits()).run(*STALL, cwd=tmp_path),
+    )
+    await asyncio.sleep(0.5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+
 @LINUX
 async def test_trusted_git_never_bootstraps_through_a_replaceable_app_interpreter(
     tmp_path, monkeypatch

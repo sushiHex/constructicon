@@ -106,11 +106,18 @@ class BoundContainedGate:
                 await work
 
         try:
-            async with asyncio.timeout(self.context.binding.effective_grants.timeout_s):
-                while not work.done():
-                    await asyncio.wait({work}, timeout=0.05)
-                    self.provider._control(self)
-                return work.result()
+            try:
+                async with asyncio.timeout(
+                    self.context.binding.effective_grants.timeout_s,
+                ) as deadline:
+                    while not work.done():
+                        await asyncio.wait({work}, timeout=0.05)
+                        self.provider._control(self)
+                    return work.result()
+            except TimeoutError:
+                if not deadline.expired():
+                    raise
+                raise TimeoutError("contained gate deadline expired") from None
         finally:
             await finish_owned(asyncio.create_task(stop()))
 

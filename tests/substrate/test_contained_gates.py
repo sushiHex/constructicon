@@ -1251,3 +1251,61 @@ async def test_snapshot_uses_the_shared_exact_extraction_with_real_git(
     finally:
         os.close(read_fd)
         os.close(write_fd)
+
+
+class _ScriptedProvider:
+    """Smallest seam: the gate's own deadline over provider work the test scripts."""
+
+    def __init__(self, work):
+        self._work = work
+
+    async def _verify(self, handle, candidate):
+        return await self._work(handle)
+
+    def _control(self, handle):
+        pass
+
+
+def _deadline_gate(work, timeout_s):
+    from constructicon.substrate.gates.contained import BoundContainedGate
+
+    binding = SimpleNamespace(effective_grants=SimpleNamespace(timeout_s=timeout_s))
+    return BoundContainedGate(
+        provider=_ScriptedProvider(work), context=SimpleNamespace(binding=binding), paths=None,
+    )
+
+
+async def _pending(handle):
+    await asyncio.Event().wait()
+
+
+async def test_gate_deadline_expiry_names_the_gate_deadline():
+    with pytest.raises(TimeoutError) as raised:
+        await _deadline_gate(_pending, 0.2).verify(GitSha("0" * 40))
+    assert str(raised.value) == "contained gate deadline expired"
+
+
+async def test_the_trusted_git_deadline_stays_distinguishable_through_the_gate():
+    async def git_expired(handle):
+        raise TimeoutError("trusted Git deadline expired")
+
+    with pytest.raises(TimeoutError) as raised:
+        await _deadline_gate(git_expired, 30).verify(GitSha("0" * 40))
+    assert str(raised.value) == "trusted Git deadline expired"
+
+
+async def test_external_cancellation_of_the_gate_is_not_a_deadline():
+    task = asyncio.create_task(_deadline_gate(_pending, 30).verify(GitSha("0" * 40)))
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_a_timeout_raised_by_the_gate_work_passes_through_unrenamed():
+    async def inner(handle):
+        raise TimeoutError("inner")
+
+    with pytest.raises(TimeoutError) as raised:
+        await _deadline_gate(inner, 30).verify(GitSha("0" * 40))
+    assert str(raised.value) == "inner"
