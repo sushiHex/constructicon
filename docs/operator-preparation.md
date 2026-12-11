@@ -33,15 +33,19 @@ of those locations. The session `check` validates an already captured phase rece
 
 Three ownership properties now hold for every accepted Claude READ binding
 rather than by test convention. Binding validation refuses with
-`phase-output-overlap` unless every declared output has its own guest path,
-none nested in another, and its own local evidence slot. Controller and launch
+`phase-output-overlap` unless every declared output bound to a fixed guest root
+has its own path, none nested in another, and every declared output has its own
+local evidence slot. An output declared in the phase directory is outside that
+check: its location is known only to staging, whose exclusive claim and the
+producers' own occupied-destination guards keep it apart. Controller and launch
 verification write exactly the namespace-tagged name their readback requests,
 for every accepted namespace. An output declared in the phase directory (the D2
 record) is read below the directory staging itself claimed, in both the Claude
 and the M9 qualification routes; no reader reconstructs a home directory.
 
 The declared table is not yet a census of every guest write. Still undeclared:
-the D2 refresh of the installed qualification workspace, the launch profile
+the D2 preservation archive in its phase directory, the D2 refresh of the
+installed qualification workspace, the launch profile
 listing beside the launch record, the reload and qualification lane directories,
 the fixture, journal and attempt record under the run root, the protected files
 under the authorization root, and whatever a privately selected M9 phase script

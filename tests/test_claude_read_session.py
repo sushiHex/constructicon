@@ -485,40 +485,93 @@ def test_refusal_readbacks_follow_the_guard_placement(consumer_world):
             commands.staged_read_command(name, capture, part)
 
 
-@pytest.mark.parametrize("namespace", ["fixture-read-session", "canonical-policy-diagnostic-x"])
-def test_verification_writes_the_name_its_readback_asks_for(tmp_path, namespace):
-    """#308: the producer writes the leaf `readback_spec` reads, whatever the namespace."""
+@pytest.mark.parametrize("case", ["namespace", "diagnostic-namespace", "diagnostic-workspace"])
+def test_verification_writes_the_name_its_readback_asks_for(tmp_path, case):
+    """#308: the producer writes exactly the path `readback_spec` reads."""
     record = binding_record()
-    record["namespace"] = namespace
+    if case == "diagnostic-namespace":
+        record["namespace"] = "canonical-policy-diagnostic-x"
+    elif case == "diagnostic-workspace":
+        record["controller_workspace"] = "/home/fixture/canonical-policy-diagnostic-controller"
+        record["launch_workspace"] = "/home/fixture/canonical-policy-diagnostic-launch"
+    namespace = record["namespace"]
     evidence = tmp_path / "evidence"
     evidence.mkdir()
     synthetic_d2_predecessors(tmp_path, record, evidence)
     bindings = commands.Bindings.from_dict(record)
-    for phase in ("controller-verify", "launch-verify"):
-        script = commands.compile_phase(bindings, phase, evidence)
-        path, _, _, _ = commands.readback_spec(bindings, phase, "verification", "a" * 64)
-        leaf = path.rsplit("/", 1)[1]
-        assert leaf == f"{namespace}-{phase}.json"
-        assert leaf.encode() in script, (phase, leaf)
-        assert b"first-read-" + phase.encode() + b".json" not in script
+    spec = {
+        phase: commands.readback_spec(bindings, phase, "verification", "a" * 64)[0]
+        for phase in ("controller-verify", "launch-verify")
+    }
+    script = commands.compile_phase(bindings, "controller-verify", evidence).decode()
+    name = f"{namespace}-controller-verify.json"
+    lines = script.splitlines()
+    assert lines.count("W=" + shlex.quote(record["controller_workspace"])) == 1
+    assert script.count(f'> "$W/{name}"') == 1
+    (verify,) = [line for line in lines if " verify-controller " in line]
+    assert verify.endswith(f' < /dev/null > "$W/{name}"')
+    assert record["controller_workspace"] + "/" + name == spec["controller-verify"]
+    script = commands.compile_phase(bindings, "launch-verify", evidence).decode()
+    name = f"{namespace}-launch-verify.json"
+    lines = script.splitlines()
+    assert lines.count("AW=" + shlex.quote(record["launch_workspace"])) == 1
+    assert lines.count(f'R="$AW/{name}"') == 1
+    (verify,) = [line for line in lines if "claude_host_artifacts.py\" verify " in line]
+    assert verify.endswith(' > "$R"')
+    assert record["launch_workspace"] + "/" + name == spec["launch-verify"]
+
+
+# The exact destination token each declared variable's producer writes to.
+DESTINATION = {
+    "R": '"$R/{leaf}"',
+    "RUN": '"$RUN/{leaf}"',
+    "AUTH": '"$AUTH/{leaf}"',
+    "ACQ": '"$ACQ/{leaf}"',
+    "QUAL": '"$QUAL"',
+    "CONTROLLER_W": '> "$W/{leaf}"',
+    "CLAUDE_W": 'R="$AW/{leaf}"',
+    "PHASE_DIRECTORY": '"$RECORDS/lr2.out"',
+}
+COMPILED_IN_FIXTURE = {
+    "d2-preserve", "d2-verify", "controller-verify", "launch-verify", "checker-verify",
+    "parents", "pre-reload-inventory", "reload", "reload-check", "qualify-check", "inventory",
+    "fixture",
+}
+REFUSED_IN_FIXTURE = {
+    "qualify", "withdraw-before", "publish", "sealed-install", "activate", "mint",
+    "candidate-pins", "authority-install", "read", "withdraw-after",
+}
+# Outputs not pinned here: their phase refuses to compile without later receipts.
+UNPINNED = {
+    (phase, part): "phase needs predecessor receipts the fixture world does not hold"
+    for phase in REFUSED_IN_FIXTURE
+    for part in commands.PHASES[phase].outputs
+}
 
 
 def test_every_compiled_phase_writes_its_declared_outputs(consumer_world):
-    """#308: each declared output's final path component appears in its compiled script."""
+    """#308: each declared output's exact destination token is in its compiled script."""
     record, evidence = consumer_world
     bindings = commands.Bindings.from_dict(record)
-    compiled = set()
+    compiled, refused = set(), set()
     for phase in commands.PHASES:
         try:
             script = commands.compile_phase(bindings, phase, evidence)
         except (commands.Refused, OSError):
+            refused.add(phase)
             continue
         compiled.add(phase)
-        for part, (_, suffix, _) in commands.PHASES[phase].outputs.items():
-            if suffix:
-                leaf = suffix.format(namespace=bindings.namespace).rsplit("/", 1)[-1]
-                assert leaf.encode() in script, (phase, part, leaf)
-    assert compiled >= {"d2-verify", "controller-verify", "launch-verify", "pre-reload-inventory"}
+        for part, (variable, suffix, _) in commands.PHASES[phase].outputs.items():
+            if (phase, part) in UNPINNED:
+                continue
+            leaf = suffix.format(namespace=bindings.namespace)
+            token = DESTINATION[variable].format(leaf=leaf)
+            assert token.encode() in script, (phase, part, token)
+            if variable == "PHASE_DIRECTORY":
+                assert suffix == "d2-records/lr2.out"
+                assert b'RECORDS="$D2_PHASE_ROOT/d2-records"\n' in script
+    assert compiled == COMPILED_IN_FIXTURE
+    assert refused == REFUSED_IN_FIXTURE
 
 
 def test_d2_record_is_read_where_staging_put_it(consumer_world):
