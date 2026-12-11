@@ -314,7 +314,8 @@ def main(argv=None, *, external=None):
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (commands.SourceOriginRefused, commands.PhaseOutputOverlapRefused,
+    except (commands.SourceOriginRefused, commands.InstalledPathRefused,
+            commands.PhaseOutputOverlapRefused,
             session.StagingPreflightRefused) as error:
         print(error.reason + "; retain claims and discharge any cleanup duty", file=sys.stderr)
         raise SystemExit(1) from None

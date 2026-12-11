@@ -43,14 +43,41 @@ for every accepted namespace. An output declared in the phase directory (the D2
 record) is read below the directory staging itself claimed, in both the Claude
 and the M9 qualification routes; no reader reconstructs a home directory.
 
-The declared table is not yet a census of every guest write. Still undeclared:
-the D2 preservation archive in its phase directory, the D2 refresh of the
-installed qualification workspace, the launch profile
-listing beside the launch record, the reload and qualification lane directories,
-the fixture, journal and attempt record under the run root, the protected files
-under the authorization root, and whatever a privately selected M9 phase script
-writes. The overlap refusal therefore proves that readbacks cannot collide; it
-does not prove that no undeclared write lands on a declared output.
+Binding validation also refuses with `installed-path-inside-fresh-root` when the
+controller workspace, launch workspace, D2 workspace or checker path is equal to
+or below the READ, run, authorization or acquisition root. Those four roots must
+be absent until the parent phase creates them, while the installed paths must
+already exist, so such a binding could never run. The refusal is directional: an
+installed path may be an ancestor of a root, and installed paths may share.
+
+The declared table is deliberately not a census of every guest write, and it
+will not become one. A second per-phase table of tool file names was considered
+and not built: it would copy each tool's naming and would not catch the binding
+error above. Later phases also write inside the fixture tree an earlier phase
+created, so those writes are shared rather than owned by one phase. Writes that
+stay undeclared, by where they land:
+
+- Phase directory, exclusive by staging: drift captures, the D2 preservation
+  archive, and the D2 drift captures beside the declared D2 record.
+- Run root: the reload and qualification lane directories, a randomly named
+  pending file beside each evidence file while it is written, the fixture tree,
+  the READ journal with its SQLite sidecars, and the attempt record with its
+  replacement sibling.
+- Authorization root: the sealed descriptor and the authorization.
+- Acquisition root: a payload directory and a guard file per acquisition.
+- Launch workspace: the profile listing beside the launch record.
+- D2 workspace: three files that D2 verification refreshes without an
+  occupied-destination guard.
+- The fixed store root, shared by design: inventory runs maintenance, which
+  replaces the active selection with a withdrawal; publish creates the next
+  generation's descriptor; activate replaces the active selection.
+- Whatever a privately selected M9 phase script writes.
+
+None of the writes listed under the four fresh roots is an ancestor of a
+declared output. The overlap refusal compares fixed guest paths and local
+evidence slots, so those readbacks cannot collide. The installed-path refusal
+proves that no installed path sits at or below a fresh root. Neither proves what
+a private script writes.
 
 For these historical sources, `scripts/m8_procedure_package.py check` / `build`
 assemble pinned fences into exclusive local package files; `check-contract`
