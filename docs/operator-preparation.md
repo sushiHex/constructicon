@@ -94,8 +94,8 @@ only where that concrete caller and producer establish compatible ownership;
 exercise the complete sequence with a closed fake platform, including permitting
 paths, occupied-output refusal, changed-cwd execution/readback agreement and
 repeatable read-only checks that perform no acquisition. This census adds no
-executor, adapter or approval. Until those consumers have that evidence, the
-universal phase-output ownership outcome in #308 remains open.
+executor, adapter or approval. #308 delivered ownership for the Claude READ
+route; the outcome for these remaining consumers stays open in #582.
 
 ## Standalone replacement used in #489
 
