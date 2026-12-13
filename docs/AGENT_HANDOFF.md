@@ -82,8 +82,9 @@ review advice and verified partial progress and completion in fresh processes.
 Two resumes spanned 115.11 journal seconds including review waits. Replaying
 submit and the final reply preserved result and timing. Zero native attempts
 were recorded. External reviewer usage and charges were unmeasured.
-The ordinary Git timeout now follows the structured refusal path. The
-bounded reader still combines timeout and other Git failures.
+The ordinary Git timeout now follows the structured refusal path. Since
+#584 the bounded reader does too: a deadline kill reports
+`review_git_timeout`, and any other non-zero exit reports its code.
 
 ## Historical review and batch outcomes (#563, #564)
 

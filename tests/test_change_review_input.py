@@ -202,6 +202,89 @@ def test_git_timeout_is_a_structured_refusal_at_review_entries(tmp_path, monkeyp
         assert not state.exists()
 
 
+class _FakeStdout:
+    def __init__(self, data):
+        self.data = data
+
+    def read(self, size):
+        return self.data[:size]
+
+
+class _FakeProcess:
+    def __init__(self, data, code):
+        self.stdout = _FakeStdout(data)
+        self.code = code
+        self.killed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self):
+        # None means "non-zero only because the deadline killed it".
+        if self.code is None:
+            return -9 if self.killed else 0
+        return self.code
+
+    def poll(self):
+        return 0
+
+
+def _bounded_git(tmp_path, monkeypatch, *, data, code, fires):
+    process = _FakeProcess(data, code)
+
+    class FakeTimer:
+        def __init__(self, seconds, callback):
+            assert seconds == 15
+            self.callback = callback
+
+        def start(self):
+            if fires:
+                self.callback()
+
+        def cancel(self):
+            pass
+
+        def join(self):
+            pass
+
+    monkeypatch.setattr(change_review.subprocess, "Popen", lambda *a, **k: process)
+    monkeypatch.setattr(change_review, "Timer", FakeTimer)
+    return process, lambda: change_review.git(tmp_path, "cat-file", "-t", "x", max_stdout=64)
+
+
+def test_bounded_git_deadline_kill_is_a_timeout(tmp_path, monkeypatch):
+    process, call = _bounded_git(tmp_path, monkeypatch, data=b"", code=None, fires=True)
+    with pytest.raises(ValueError) as caught:
+        call()
+    assert str(caught.value) == "review_git_timeout: cat-file timed out"
+    assert process.killed
+
+
+def test_bounded_git_nonzero_exit_without_deadline_is_a_failure(tmp_path, monkeypatch):
+    _, call = _bounded_git(tmp_path, monkeypatch, data=b"", code=128, fires=False)
+    with pytest.raises(ValueError) as caught:
+        call()
+    assert str(caught.value) == "review_git_failed: cat-file exited 128"
+
+
+def test_bounded_git_clean_exit_after_deadline_returns_output(tmp_path, monkeypatch):
+    _, call = _bounded_git(tmp_path, monkeypatch, data=b"blob\n", code=0, fires=True)
+    assert call() == b"blob\n"
+
+
+def test_bounded_git_oversize_output_refuses_before_deadline(tmp_path, monkeypatch):
+    _, call = _bounded_git(tmp_path, monkeypatch, data=b"x" * 65, code=None, fires=True)
+    with pytest.raises(ValueError) as caught:
+        call()
+    assert str(caught.value) == "review_git_output_exceeded: bounded Git output exceeded"
+
+
 def test_a_valid_wide_summary_is_an_opaque_instruction_bound_refusal(
     source_world, tmp_path, capsys,
 ):

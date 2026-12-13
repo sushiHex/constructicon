@@ -379,14 +379,23 @@ def git(
         with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
             assert process.stdout is not None
-            timer = Timer(15, process.kill)
+            expired: list[bool] = []
+
+            def deadline() -> None:
+                expired.append(True)
+                process.kill()
+
+            timer = Timer(15, deadline)
             timer.start()
             try:
                 output = process.stdout.read(max_stdout + 1)
                 if len(output) > max_stdout:
                     raise ValueError("review_git_output_exceeded: bounded Git output exceeded")
-                if process.wait():
-                    raise ValueError(f"review_git_failed: {arguments[0]} failed or timed out")
+                code = process.wait()
+                if code and expired:
+                    raise ValueError(f"review_git_timeout: {arguments[0]} timed out")
+                if code:
+                    raise ValueError(f"review_git_failed: {arguments[0]} exited {code}")
                 return output
             finally:
                 timer.cancel()
