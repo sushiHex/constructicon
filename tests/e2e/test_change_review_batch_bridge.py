@@ -532,6 +532,50 @@ def test_identical_summary_sibling_requires_human_reply(native_world, source_wor
     assert world.platform.counts == world.counts and world.platform.turns() == 1
 
 
+def test_differing_siblings_window_is_refused_for_another_member(
+    native_world, source_world, monkeypatch,
+):
+    # Refs #585. The positive control, calc.py's own handback in this default
+    # world, is test_actual_collector_advice_at_batch_bound_replies_once_...
+    world = native_world()
+    assert world.collected["status"] == "delivered"
+    controller_repository, controller, _, _ = source_world
+    sibling = by_path(world.submitted)["sibling.py"]
+    packet = world.root / "sibling-packet"
+
+    async def prepare(system, control):
+        return preparation.prepare_batch_input(
+            system, control, run_id=RunId(world.submitted["run_id"]),
+            file_id=sibling["file_id"], controller=controller,
+            controller_repository=controller_repository, out=packet,
+        )
+
+    binding = local(world.state, prepare)
+    assert binding["request_id"] != world.binding["request_id"]
+    assert (packet / "summary.json").read_bytes() != (world.packet / "summary.json").read_bytes()
+
+    sibling_binding = {
+        "binding_file": packet / "binding.json",
+        "binding_sha256": hashlib.sha256((packet / "binding.json").read_bytes()).hexdigest(),
+    }
+    raised = []
+
+    def attempt():
+        try:
+            handback(world, **sibling_binding)
+        except BaseException as error:
+            raised.append(error)
+            raise
+
+    # The collector, bound to sibling.py's packet, rejects calc.py's printed
+    # run_id and instruction_digest before the bridge reaches any command.
+    refuse_before_command(world, monkeypatch, attempt, match=r"\AREPLY_ADVICE_INVALID\Z")
+    assert [type(error) for error in raised] == [collector.ReplyRefused]
+    assert str(raised[0]) == collector.ADVICE_INVALID
+    _, _, observed = retained(world)
+    assert by_path(observed)["sibling.py"]["reply"] is None
+
+
 def test_real_not_delivered_window_refuses_before_batch_mutation(native_world, monkeypatch):
     world = native_world("")
     assert world.collected["status"] == "not-delivered"
