@@ -61,12 +61,18 @@ A profile of one nine-file second reply at `dcc6e17` attributed 34.7 of 58.8
 profiled seconds to 266 full run-world proofs, for 36 appended events, 488
 read snapshots and 102 write transactions. Canonical JSON took 30.0 seconds.
 Polling sleep was negligible. Read snapshots reused a proof 303 times. Inside
-one proof the creation command serialises the plan twice, and three
-comparisons serialise manifest, inputs and origin again after their hashes
-matched. Removing that repetition would change no reuse rule and is unbuilt.
-Reusing a proof inside a write transaction would change the rule
-`tests/substrate/journal/test_read_snapshot_proofs.py` pins. Which write or
-snapshot ran each proof was inferred from call counts, not recorded.
+one command-backed proof the creation command serialises the plan twice, and
+the row comparison serialises the plan's manifest, inputs and origin again.
+Each of those checks carries a guarantee: the round trip detects typed
+normalization, the manifest comparison covers fields a schema-1 hash
+excludes, and the origin has no hash comparison at all. A later change may
+reuse an encoding already made inside the same proof but must keep every
+equality; nothing is built. Reusing a proof inside a write transaction would
+change the rule `tests/substrate/journal/test_read_snapshot_proofs.py` pins.
+Which write or snapshot ran each proof was inferred from call counts, not
+recorded. Batch size was the only variable: retained journal history and the
+number of attestation creators were not varied, and both feed costs a fresh
+command pays.
 
 ## Offline advice packet for the deadline change (#579)
 
