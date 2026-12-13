@@ -37,8 +37,9 @@ tests before drawing conclusions about smaller differences.
 
 An isolated repeat on 2026-12-12 compared `653d78d` with `dcc6e17` on
 Windows. Each command ran in a fresh process against small distinct Python
-files, and each figure is the median of three runs in seconds. No timing
-harness is committed.
+files, and each figure is the median of three runs in seconds. The
+harness was uncommitted then; `scripts/ops/change_review_latency.py` now
+repeats the method from any checkout.
 
 | Files | Step | `653d78d` | `dcc6e17` | Ratio |
 | --- | --- | --- | --- | --- |
@@ -70,9 +71,35 @@ reuse an encoding already made inside the same proof but must keep every
 equality; nothing is built. Reusing a proof inside a write transaction would
 change the rule `tests/substrate/journal/test_read_snapshot_proofs.py` pins.
 Which write or snapshot ran each proof was inferred from call counts, not
-recorded. Batch size was the only variable: retained journal history and the
-number of attestation creators were not varied, and both feed costs a fresh
-command pays.
+recorded. Batch size was the only variable in that table.
+
+Retained history costs far more than batch size
+([#590](https://github.com/sushiHex/constructicon/issues/590)). At `dd4b3d2`
+the harness first ran one-file batches, each submitted and answered once, in
+the state directory the measured batch then used. Medians of three isolated
+runs, in seconds:
+
+| Files | Prior batches | submit | first reply | status |
+| --- | --- | --- | --- | --- |
+| 4 | 0 | 11.92 | 8.92 | 3.30 |
+| 4 | 2 | 22.59 | 21.97 | 8.30 |
+| 4 | 4 | 36.72 | 37.69 | 14.58 |
+| 4 | 8 | 78.53 | 109.50 | 49.24 |
+| 1 | 16 | 143.24 | 191.29 | 114.32 |
+
+One profiled one-file reply after six prior batches ran 971 full proofs for
+3 appended events. The attestation creator prefilter ran 125 times and proved
+every retained creator each time. Each proof's manifest lookup evaluated the
+content identity of about twelve manifest rows. Both scans are deliberate
+damage checks, so no fix is selected. Until one is, start a new state
+directory per review batch when latency matters.
+
+Reusing an encoding inside one proof is not worth building. In the nine-file
+profile it would remove an estimated one or two of roughly twelve
+manifest-sized encodes per proof, and the history cost above is an order of
+magnitude larger. That estimate comes from profile call counts, not from a
+prototype. Prior batches of more than one file, unanswered prior batches and
+Linux were not measured.
 
 ## Offline advice packet for the deadline change (#579)
 
@@ -86,7 +113,8 @@ carry. No host was contacted and no model was called.
 
 The owner decided on 2026-12-12 that no live advice window is requested until
 a task suits a summary-only route. Giving the route source text is an
-unselected candidate.
+unselected candidate; [#589](https://github.com/sushiHex/constructicon/issues/589)
+records a design and the owner decisions it needs.
 
 ## Review identity and inventory diagnostics (#568, #569, #571)
 
