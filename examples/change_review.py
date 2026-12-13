@@ -382,8 +382,11 @@ def git(
             expired: list[bool] = []
 
             def deadline() -> None:
-                expired.append(True)
-                process.kill()
+                # Only a child still running at expiry timed out. Record it
+                # before the kill: wait() can return as soon as that lands.
+                if process.poll() is None:
+                    expired.append(True)
+                    process.kill()
 
             timer = Timer(15, deadline)
             timer.start()
@@ -392,7 +395,8 @@ def git(
                 if len(output) > max_stdout:
                     raise ValueError("review_git_output_exceeded: bounded Git output exceeded")
                 code = process.wait()
-                if code and expired:
+                if expired:
+                    # Whatever status the kill left, the output may be a prefix.
                     raise ValueError(f"review_git_timeout: {arguments[0]} timed out")
                 if code:
                     raise ValueError(f"review_git_failed: {arguments[0]} exited {code}")

@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -211,10 +212,15 @@ class _FakeStdout:
 
 
 class _FakeProcess:
-    def __init__(self, data, code):
+    """A child stepped by events: running until killed, or already exited."""
+
+    def __init__(self, data, *, exited, killed_code):
         self.stdout = _FakeStdout(data)
-        self.code = code
-        self.killed = False
+        self.exited = exited
+        self.killed_code = killed_code
+        self.killed = threading.Event()
+        self.settled = threading.Event()
+        self.released = threading.Event()
 
     def __enter__(self):
         return self
@@ -222,67 +228,96 @@ class _FakeProcess:
     def __exit__(self, *exc):
         return False
 
+    def poll(self):
+        if self.exited is not None:
+            return self.exited
+        return self.killed_code if self.killed.is_set() else None
+
     def kill(self):
-        self.killed = True
+        # Hold the deadline thread inside kill(), as a real kill can be when
+        # the reader resumes: only what ran before it is visible to the caller.
+        self.killed.set()
+        self.settled.set()
+        assert self.released.wait(10)
 
     def wait(self):
-        # None means "non-zero only because the deadline killed it".
-        if self.code is None:
-            return -9 if self.killed else 0
-        return self.code
-
-    def poll(self):
-        return 0
+        if self.exited is not None:
+            return self.exited
+        assert self.killed.wait(10), "a running child was never killed"
+        return self.killed_code
 
 
-def _bounded_git(tmp_path, monkeypatch, *, data, code, fires):
-    process = _FakeProcess(data, code)
+def _bounded_git(tmp_path, monkeypatch, *, data=b"", exited=None, killed_code=-9, fires):
+    process = _FakeProcess(data, exited=exited, killed_code=killed_code)
 
     class FakeTimer:
         def __init__(self, seconds, callback):
             assert seconds == 15
-            self.callback = callback
+
+            def run():
+                try:
+                    callback()
+                finally:
+                    process.settled.set()
+
+            self.thread = threading.Thread(target=run)
 
         def start(self):
+            # Returns once the deadline has either finished or reached kill().
             if fires:
-                self.callback()
+                self.thread.start()
+                assert process.settled.wait(10)
 
         def cancel(self):
-            pass
+            process.released.set()
 
         def join(self):
-            pass
+            if fires:
+                self.thread.join(10)
+                assert not self.thread.is_alive()
 
     monkeypatch.setattr(change_review.subprocess, "Popen", lambda *a, **k: process)
     monkeypatch.setattr(change_review, "Timer", FakeTimer)
     return process, lambda: change_review.git(tmp_path, "cat-file", "-t", "x", max_stdout=64)
 
 
-def test_bounded_git_deadline_kill_is_a_timeout(tmp_path, monkeypatch):
-    process, call = _bounded_git(tmp_path, monkeypatch, data=b"", code=None, fires=True)
+def _refusal(call):
     with pytest.raises(ValueError) as caught:
         call()
-    assert str(caught.value) == "review_git_timeout: cat-file timed out"
-    assert process.killed
+    return str(caught.value)
+
+
+@pytest.mark.parametrize("killed_code", [-9, 1, 0])
+def test_bounded_git_killed_by_its_deadline_is_a_timeout(tmp_path, monkeypatch, killed_code):
+    # POSIX reports the signal, Windows reports 1, and a host that ignores
+    # SIGCHLD can report 0: a killed read is never returned as output.
+    process, call = _bounded_git(
+        tmp_path, monkeypatch, data=b"prefix", killed_code=killed_code, fires=True,
+    )
+    assert _refusal(call) == "review_git_timeout: cat-file timed out"
+    assert process.killed.is_set()
+
+
+def test_bounded_git_that_failed_before_its_deadline_is_a_failure(tmp_path, monkeypatch):
+    process, call = _bounded_git(tmp_path, monkeypatch, exited=128, fires=True)
+    assert _refusal(call) == "review_git_failed: cat-file exited 128"
+    assert not process.killed.is_set()
 
 
 def test_bounded_git_nonzero_exit_without_deadline_is_a_failure(tmp_path, monkeypatch):
-    _, call = _bounded_git(tmp_path, monkeypatch, data=b"", code=128, fires=False)
-    with pytest.raises(ValueError) as caught:
-        call()
-    assert str(caught.value) == "review_git_failed: cat-file exited 128"
+    _, call = _bounded_git(tmp_path, monkeypatch, exited=128, fires=False)
+    assert _refusal(call) == "review_git_failed: cat-file exited 128"
 
 
-def test_bounded_git_clean_exit_after_deadline_returns_output(tmp_path, monkeypatch):
-    _, call = _bounded_git(tmp_path, monkeypatch, data=b"blob\n", code=0, fires=True)
+def test_bounded_git_that_finished_before_its_deadline_returns_output(tmp_path, monkeypatch):
+    process, call = _bounded_git(tmp_path, monkeypatch, data=b"blob\n", exited=0, fires=True)
     assert call() == b"blob\n"
+    assert not process.killed.is_set()
 
 
 def test_bounded_git_oversize_output_refuses_before_deadline(tmp_path, monkeypatch):
-    _, call = _bounded_git(tmp_path, monkeypatch, data=b"x" * 65, code=None, fires=True)
-    with pytest.raises(ValueError) as caught:
-        call()
-    assert str(caught.value) == "review_git_output_exceeded: bounded Git output exceeded"
+    _, call = _bounded_git(tmp_path, monkeypatch, data=b"x" * 65, fires=True)
+    assert _refusal(call) == "review_git_output_exceeded: bounded Git output exceeded"
 
 
 def test_a_valid_wide_summary_is_an_opaque_instruction_bound_refusal(
