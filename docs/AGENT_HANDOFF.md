@@ -35,6 +35,53 @@ files and 73.99 versus 44.23 at nine. These are single paired samples under
 concurrent load, below the 2× target. Isolate timing runs from other local
 tests before drawing conclusions about smaller differences.
 
+An isolated repeat on 2026-12-12 compared `653d78d` with `dcc6e17` on
+Windows. Each command ran in a fresh process against small distinct Python
+files, and each figure is the median of three runs in seconds. No timing
+harness is committed.
+
+| Files | Step | `653d78d` | `dcc6e17` | Ratio |
+| --- | --- | --- | --- | --- |
+| 1 | submit | 5.07 | 4.62 | 1.1× |
+| 1 | first reply | 5.44 | 4.32 | 1.3× |
+| 4 | submit | 21.36 | 13.36 | 1.6× |
+| 4 | first reply | 20.20 | 10.18 | 2.0× |
+| 4 | second reply | 21.82 | 10.01 | 2.2× |
+| 9 | submit | 77.69 | 42.04 | 1.8× |
+| 9 | first reply | 63.11 | 32.27 | 2.0× |
+| 9 | second reply | 65.84 | 32.43 | 2.0× |
+| 9 | status | 16.23 | 8.96 | 1.8× |
+
+Unrounded, replies at four and nine files improved 1.96× to 2.18×, which is
+the 2× target within the spread between runs. Submit, status and the one-file
+reply improved less. The `653d78d` runs shared the machine with one light
+analysis process, and their nine-file submit ranged from 71 to 86 seconds.
+
+A profile of one nine-file second reply at `dcc6e17` attributed 34.7 of 58.8
+profiled seconds to 266 full run-world proofs, for 36 appended events, 488
+read snapshots and 102 write transactions. Canonical JSON took 30.0 seconds.
+Polling sleep was negligible. Read snapshots reused a proof 303 times. Inside
+one proof the creation command serialises the plan twice, and three
+comparisons serialise manifest, inputs and origin again after their hashes
+matched. Removing that repetition would change no reuse rule and is unbuilt.
+Reusing a proof inside a write transaction would change the rule
+`tests/substrate/journal/test_read_snapshot_proofs.py` pins. Which write or
+snapshot ran each proof was inferred from call counts, not recorded.
+
+## Offline advice packet for the deadline change (#579)
+
+On 2026-12-12 the packet producer ran offline at controller `dcc6e17` for
+`075b906` on `src/constructicon/substrate/_lifetime.py`. The instruction is
+1,997 bytes against the 8,192-byte ceiling. Its summary reports one added
+`async_function` named `deadline` and no other fact. The defects an
+independent review found before that change merged concerned the function's
+behaviour and its tests, which a summary of top-level definitions does not
+carry. No host was contacted and no model was called.
+
+The owner decided on 2026-12-12 that no live advice window is requested until
+a task suits a summary-only route. Giving the route source text is an
+unselected candidate.
+
 ## Review identity and inventory diagnostics (#568, #569, #571)
 
 Real SHA-1 and SHA-256 repositories accepted full commit IDs and refused
