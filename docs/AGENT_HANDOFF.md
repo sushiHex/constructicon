@@ -66,7 +66,10 @@ One lead per case, checked separately:
   Producer fixtures grew from 7,947 to 8,193 and 8,058 to 8,196 bytes.
   Both refusals respect the 8,192-byte cap. Counting them as broken
   enforcement would be a false positive.
-- Identical-summary sibling handback (`6cc1c6b`) remains unproven.
+- Identical-summary sibling handback (`6cc1c6b`) was settled by #572:
+  an identical summary means an identical source pair, which refuses as
+  `batch_native_ambiguous_source`. Since #585 a differing sibling's window
+  is also shown refused under another member's binding.
   Readers abstained on `aac86c8`, `5e5fde3` and `3482a34`. No exhaustive
   answer key exists to count misses or infer recall.
 
