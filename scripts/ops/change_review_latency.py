@@ -48,6 +48,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PYTHONPATH = os.pathsep.join([str(ROOT), str(ROOT / "src")])
 MODULES = ("constructicon", "examples.change_review_batch")
+SOURCES = (ROOT / "src" / "constructicon" / "__init__.py",
+           ROOT / "examples" / "change_review_batch.py")
+SETUP_SECONDS = 60.0
+STEP_SECONDS = [600.0]  # one review command; --step-timeout replaces it
 JOURNAL_TABLES = ("runs", "events", "attestations", "commands")
 TARGETS = (
     "_validated_run_world_uncached", "_prove_run_world", "validated_creator_identity",
@@ -72,14 +76,24 @@ def child_env() -> dict[str, str]:
 
 
 def outside_root(files: list[str]) -> list[str]:
-    return [f for f in files if not Path(f).resolve().is_relative_to(ROOT)]
+    """Imports that are not this checkout's own source files."""
+    return [f for f, want in zip(files, SOURCES, strict=True) if Path(f).resolve() != want]
+
+
+def run(step: str, cmd: list[str], cwd: Path, env: dict[str, str],
+        seconds: float) -> subprocess.CompletedProcess:
+    """A bounded child, so an outer deadline never preempts cleanup."""
+    try:
+        return subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, encoding="utf-8",
+                              timeout=seconds, check=False)
+    except subprocess.TimeoutExpired:
+        fail(f"{step} exceeded {seconds:g} seconds")
 
 
 def assert_child_imports() -> None:
-    p = subprocess.run(
-        [sys.executable, "-B", "-c", IMPORT_PROBE], cwd=ROOT, env=child_env(),
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
-    )
+    p = run("import probe", [sys.executable, "-B", "-c", IMPORT_PROBE], ROOT, child_env(),
+            SETUP_SECONDS)
     if p.returncode != 0:
         fail(f"import_probe_failed: {p.stderr.strip()}")
     stray = outside_root(json.loads(p.stdout))
@@ -101,11 +115,16 @@ def assert_self_imports() -> None:
 def git(repo: Path, *args: str) -> str:
     env = child_env()
     env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
-    p = subprocess.run(["git", *args], cwd=repo, env=env, stdin=subprocess.DEVNULL,
-                       capture_output=True, text=True)
+    p = run(f"git {args[0]}", ["git", *args], repo, env, SETUP_SECONDS)
     if p.returncode != 0:
         fail(f"git {args[0]} failed: {p.stderr.strip()}")
     return p.stdout.strip()
+
+
+def revision() -> str:
+    """The measured commit, marked when the working tree differs from it."""
+    dirty = git(ROOT, "status", "--porcelain")
+    return git(ROOT, "rev-parse", "HEAD") + ("+dirty" if dirty else "")
 
 
 def source(seed: int, version: int) -> bytes:
@@ -135,8 +154,7 @@ def make_repo(repo: Path, names: list[str], seed: int) -> tuple[str, str]:
 def run_cli(step: str, state: Path, *args: str) -> tuple[float, dict]:
     cmd = [sys.executable, "-B", "-m", "examples.change_review_batch", "--state", str(state), *args]
     t0 = time.perf_counter()
-    p = subprocess.run(cmd, cwd=ROOT, env=child_env(), stdin=subprocess.DEVNULL,
-                       capture_output=True, text=True, encoding="utf-8")
+    p = run(step, cmd, ROOT, child_env(), STEP_SECONDS[0])
     secs = time.perf_counter() - t0
     if p.returncode != 0:
         fail(f"{step} exited {p.returncode}\nstdout={p.stdout[-2000:]}\nstderr={p.stderr[-4000:]}")
@@ -181,8 +199,11 @@ def run_history(work: Path, state: Path, history: int) -> list[str]:
         run_id, ids = submitted(f"history {h} submit", sub, 1)
         if run_id in run_ids:
             fail(f"history {h} submit reused run {run_id}")
+        _, resp = run_cli(f"history {h} reply", state,
+                          *reply_args(run_id, ids[0], 0, f"hist-{h}-reply"))
+        if answered(resp) != 1:
+            fail(f"history {h} reply left its file unanswered")
         run_ids.append(run_id)
-        run_cli(f"history {h} reply", state, *reply_args(run_id, ids[0], 0, f"hist-{h}-reply"))
     return run_ids
 
 
@@ -229,7 +250,7 @@ def bench(a: argparse.Namespace) -> int:
     if not 0 <= a.replies <= a.files:
         fail("need 0 <= --replies <= --files")
     assert_child_imports()
-    head = git(ROOT, "rev-parse", "HEAD")
+    head = revision()
     runs = []
     base = work_dir(a.work)
     try:
@@ -252,7 +273,8 @@ def bench(a: argparse.Namespace) -> int:
                 fail(f"status shows {answered(st)} replies, expected {a.replies}")
             steps.append({"step": "status", "seconds": secs, "answered": answered(st),
                           "run_status": st["result"]["status"]})
-            runs.append({"repeat": r, "steps": steps, "journal": journal_facts(state)})
+            runs.append({"repeat": r, "steps": steps, "journal": journal_facts(state),
+                         "history_answered": len(history_runs)})
     finally:
         if not a.keep:
             remove(base)
@@ -286,6 +308,7 @@ def profile(a: argparse.Namespace) -> int:
     assert_self_imports()
     import examples.change_review_batch as batch
 
+    head = revision()
     base = work_dir(a.work)
     try:
         state, repo, before, after, names, _ = prepare(base, a.files, a.history)
@@ -320,13 +343,15 @@ def profile(a: argparse.Namespace) -> int:
             fail(f"profiled reply returned {code}: {out[-2000:]}")
         resp = json.loads(out)
         appended = len(events(db) - seen)
+        if answered(resp) != a.reply_index + 1 or not appended:
+            fail(f"profiled reply left {answered(resp)} answers and {appended} new events")
         facts = journal_facts(state)
     finally:
         remove(base)
 
     stats = pstats.Stats(prof)
     lines = [
-        f"files={a.files} reply_index={a.reply_index} history={a.history}",
+        f"files={a.files} reply_index={a.reply_index} history={a.history} head={head}",
         f"wall_seconds={wall:.3f} answered_after={answered(resp)} events_appended={appended}",
         f"journal={json.dumps(facts)}",
         "",
@@ -373,9 +398,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--history", type=int, default=0)
     p.add_argument("--out-dir")
     p.add_argument("--work")
+    for parser in (b, p):
+        parser.add_argument("--step-timeout", type=float, default=STEP_SECONDS[0],
+                            help="seconds allowed for each review command")
     a = ap.parse_args(argv)
-    if a.history < 0 or a.files < 1 or getattr(a, "repeats", 1) < 1:
-        fail("need --files >= 1, --history >= 0, --repeats >= 1")
+    if a.history < 0 or a.files < 1 or getattr(a, "repeats", 1) < 1 or a.step_timeout <= 0:
+        fail("need --files >= 1, --history >= 0, --repeats >= 1, --step-timeout > 0")
+    STEP_SECONDS[0] = a.step_timeout
     return bench(a) if a.command == "bench" else profile(a)
 
 

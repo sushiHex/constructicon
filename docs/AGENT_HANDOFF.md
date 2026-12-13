@@ -88,11 +88,13 @@ runs, in seconds:
 | 1 | 16 | 143.24 | 191.29 | 114.32 |
 
 One profiled one-file reply after six prior batches ran 971 full proofs for
-3 appended events. The attestation creator prefilter ran 125 times and proved
-every retained creator each time. Each proof's manifest lookup evaluated the
-content identity of about twelve manifest rows. Both scans are deliberate
-damage checks, so no fix is selected. Until one is, start a new state
-directory per review batch when latency matters.
+3 appended events. The attestation creator prefilter ran 125 times and
+checked every retained creator each time. Each proof's manifest lookup scans
+the manifest table and computes a content identity twice for every other
+row, about twelve calls per lookup with seven manifests. Both scans are
+deliberate damage checks, so no fix is selected. Until one is, start each new
+review batch in a new state directory when latency matters, and keep using
+that directory for the batch's status, replies and replay.
 
 Reusing an encoding inside one proof is not worth building. In the nine-file
 profile it would remove an estimated one or two of roughly twelve
