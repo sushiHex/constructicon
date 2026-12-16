@@ -4,7 +4,8 @@
 of N changed files, K replies, then status. Each repeat builds its own source
 repository and state. `--history H` first runs H unmeasured one-file batches
 (submit plus one reply) in the same state, so the measured batch meets a
-journal that already holds H runs.
+journal that already holds H runs. `--history-files N` gives each history
+batch N files and `--history-replies K` answers K of them (0 leaves it open).
 
 `profile` runs the same setup in subprocesses, then runs ONE reply in-process
 under cProfile and reports wall time, selected functions, the events that
@@ -187,35 +188,41 @@ def submitted(step: str, response: dict, files: int) -> tuple[str, list[str]]:
     return response["run_id"], ids
 
 
-def run_history(work: Path, state: Path, history: int) -> list[str]:
-    """H unmeasured one-file batches, each with its own file, content and keys."""
-    run_ids = []
+def run_history(work: Path, state: Path, history: int, files: int = 1,
+                replies: int = 1) -> tuple[list[str], int]:
+    """H unmeasured batches of `files` files, each with its own files, content
+    and keys, and `replies` replies each; return the runs and answers seen."""
+    run_ids, seen = [], 0
     for h in range(history):
-        names = [f"hist_{h}.py"]
+        names = [f"hist_{h}.py"] if files == 1 else [f"hist_{h}_{i}.py" for i in range(files)]
         repo = work / f"history-{h}"
-        before, after = make_repo(repo, names, 1000 + h)
+        before, after = make_repo(repo, names, 1000 + h * files)
         _, sub = run_cli(f"history {h} submit", state,
                          *submit_args(repo, before, after, names, f"hist-{h}-submit"))
-        run_id, ids = submitted(f"history {h} submit", sub, 1)
+        run_id, ids = submitted(f"history {h} submit", sub, files)
         if run_id in run_ids:
             fail(f"history {h} submit reused run {run_id}")
-        _, resp = run_cli(f"history {h} reply", state,
-                          *reply_args(run_id, ids[0], 0, f"hist-{h}-reply"))
-        if answered(resp) != 1:
-            fail(f"history {h} reply left its file unanswered")
+        for k in range(replies):
+            _, resp = run_cli(f"history {h} reply{k + 1}", state,
+                              *reply_args(run_id, ids[k], k,
+                                          f"hist-{h}-reply" + (f"-{k}" if k else "")))
+            if answered(resp) != k + 1:
+                fail(f"history {h} reply{k + 1} left {answered(resp)} answered, expected {k + 1}")
+        seen += replies
         run_ids.append(run_id)
-    return run_ids
+    return run_ids, seen
 
 
 def prepare(
-    work: Path, files: int, history: int,
-) -> tuple[Path, Path, str, str, list[str], list[str]]:
+    work: Path, files: int, history: int, history_files: int = 1, history_replies: int = 1,
+) -> tuple[Path, Path, str, str, list[str], list[str], int]:
     state = work / "state"
-    history_runs = run_history(work, state, history)
+    history_runs, history_answered = run_history(work, state, history, history_files,
+                                                 history_replies)
     names = [f"mod_{i}.py" for i in range(files)]
     repo = work / "source"
     before, after = make_repo(repo, names, 0)
-    return state, repo, before, after, names, history_runs
+    return state, repo, before, after, names, history_runs, history_answered
 
 
 def journal_facts(state: Path) -> dict[str, int]:
@@ -255,8 +262,8 @@ def bench(a: argparse.Namespace) -> int:
     base = work_dir(a.work)
     try:
         for r in range(a.repeats):
-            state, repo, before, after, names, history_runs = prepare(
-                base / f"repeat-{r}", a.files, a.history)
+            state, repo, before, after, names, history_runs, history_answered = prepare(
+                base / f"repeat-{r}", a.files, a.history, a.history_files, a.history_replies)
             steps = []
             secs, sub = run_cli("submit", state,
                                 *submit_args(repo, before, after, names, "bench-submit"))
@@ -274,7 +281,7 @@ def bench(a: argparse.Namespace) -> int:
             steps.append({"step": "status", "seconds": secs, "answered": answered(st),
                           "run_status": st["result"]["status"]})
             runs.append({"repeat": r, "steps": steps, "journal": journal_facts(state),
-                         "history_answered": len(history_runs)})
+                         "history_answered": history_answered})
     finally:
         if not a.keep:
             remove(base)
@@ -287,7 +294,8 @@ def bench(a: argparse.Namespace) -> int:
     if a.out:
         Path(a.out).write_text(json.dumps({
             "arguments": {"files": a.files, "replies": a.replies, "repeats": a.repeats,
-                          "history": a.history},
+                          "history": a.history, "history_files": a.history_files,
+                          "history_replies": a.history_replies},
             "head": head, "runs": runs,
         }, indent=1), encoding="utf-8")
     return 0
@@ -311,7 +319,8 @@ def profile(a: argparse.Namespace) -> int:
     head = revision()
     base = work_dir(a.work)
     try:
-        state, repo, before, after, names, _ = prepare(base, a.files, a.history)
+        state, repo, before, after, names, _, _ = prepare(
+            base, a.files, a.history, a.history_files, a.history_replies)
         _, sub = run_cli("submit", state, *submit_args(repo, before, after, names, "bench-submit"))
         run_id, ids = submitted("submit", sub, a.files)
         for k in range(a.reply_index):
@@ -401,9 +410,15 @@ def main(argv: list[str] | None = None) -> int:
     for parser in (b, p):
         parser.add_argument("--step-timeout", type=float, default=STEP_SECONDS[0],
                             help="seconds allowed for each review command")
+        parser.add_argument("--history-files", type=int, default=1,
+                            help="files in each history batch")
+        parser.add_argument("--history-replies", type=int, default=1,
+                            help="replies to each history batch, 0 <= K <= --history-files")
     a = ap.parse_args(argv)
     if a.history < 0 or a.files < 1 or getattr(a, "repeats", 1) < 1 or a.step_timeout <= 0:
         fail("need --files >= 1, --history >= 0, --repeats >= 1, --step-timeout > 0")
+    if a.history_files < 1 or not 0 <= a.history_replies <= a.history_files:
+        fail("need --history-files >= 1 and 0 <= --history-replies <= --history-files")
     STEP_SECONDS[0] = a.step_timeout
     return bench(a) if a.command == "bench" else profile(a)
 
