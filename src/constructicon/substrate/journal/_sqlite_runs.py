@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from collections.abc import Callable
 from copy import deepcopy
@@ -290,18 +291,37 @@ def retained_manifest(
 ) -> tuple[ExecutionManifest, str] | None:
     """Load one manifest by its content identity and prove its relational key."""
 
+    def snapshot_identity(raw: object) -> str | None:
+        # Only an owned read snapshot remembers identities, and only successes;
+        # anything else is decided by `_manifest_identity` exactly as before.
+        proofs = _read_snapshot_proofs(connection)
+        if proofs is None or type(raw) is not str:
+            return _manifest_identity(raw)
+        try:
+            key = hashlib.sha256(raw.encode("utf-8")).digest()
+        except UnicodeEncodeError:
+            return _manifest_identity(raw)
+        known = proofs.manifest_identities.get(key)
+        if known is not None:
+            return known
+        identity = _manifest_identity(raw)
+        if identity is not None:
+            proofs.manifest_identities[key] = identity
+        return identity
+
+    # Still deterministic: within one statement the memo returns exactly what
+    # `_manifest_identity` returned for the same text in the same snapshot.
     connection.create_function(
         "constructicon_manifest_identity",
         1,
-        _manifest_identity,
+        snapshot_identity,
         deterministic=True,
     )
     rows = connection.execute(
         "SELECT manifest_hash, manifest_json FROM manifests"
-        " WHERE manifest_hash = ?"
-        " OR constructicon_manifest_identity(manifest_json) = ?"
-        " OR constructicon_manifest_identity(manifest_json) IS NULL LIMIT 2",
-        (str(manifest_hash), str(manifest_hash)),
+        " WHERE manifest_hash = ?1"
+        " OR coalesce(constructicon_manifest_identity(manifest_json), ?1) = ?1 LIMIT 2",
+        (str(manifest_hash),),
     ).fetchall()
     if not rows:
         sealed = durable_fact_seal(
