@@ -360,7 +360,8 @@ def profile(a: argparse.Namespace) -> int:
 
     stats = pstats.Stats(prof)
     lines = [
-        f"files={a.files} reply_index={a.reply_index} history={a.history} head={head}",
+        f"files={a.files} reply_index={a.reply_index} history={a.history} "
+        f"history_files={a.history_files} history_replies={a.history_replies} head={head}",
         f"wall_seconds={wall:.3f} answered_after={answered(resp)} events_appended={appended}",
         f"journal={json.dumps(facts)}",
         "",
@@ -385,7 +386,8 @@ def profile(a: argparse.Namespace) -> int:
     if a.out_dir:
         out_dir = Path(a.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        name = f"profile-n{a.files}-i{a.reply_index}-h{a.history}.txt"
+        name = (f"profile-n{a.files}-i{a.reply_index}-h{a.history}"
+                f"-hf{a.history_files}-hr{a.history_replies}.txt")
         (out_dir / name).write_text(report, encoding="utf-8")
     return 0
 

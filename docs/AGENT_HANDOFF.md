@@ -116,11 +116,12 @@ rows with each other only:
 | 4 files, all answered | 97.85 | 105.26 | 56.87 |
 | 4 files, unanswered | 109.75 | 116.95 | 39.05 |
 
-Each shape retained five runs. Larger prior batches roughly double every
-command at the same run count, and an unanswered prior batch costs about as
-much as an answered one.
+Each shape retained five runs. With answered prior batches, four-file
+batches roughly double submit and first reply and triple status against
+one-file batches. An unanswered prior batch costs about as much on submit
+and first reply as an answered one, and less on status.
 
-Linux (WSL2, ext4, Python 3.12) shows the same growth. Four-file batch,
+Linux (WSL2, ext4, Python 3.12) also grows with retained runs. Four-file batch,
 one-file answered prior batches, medians of three in seconds; these ran while
 a Windows measurement was also running:
 
@@ -131,8 +132,8 @@ a Windows measurement was also running:
 | 4 | 24.79 | 31.27 | 11.92 |
 | 8 | 63.54 | 73.85 | 33.17 |
 
-Neither table was taken on an idle machine. Linux with larger or unanswered
-prior batches was not measured.
+Neither table was taken on an idle machine. Prior batch shape was not varied
+on Linux, so the shape effect is a Windows measurement only.
 
 ## Offline advice packet for the deadline change (#579)
 

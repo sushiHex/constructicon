@@ -38,11 +38,11 @@ def test_bench_with_history_records_steps_and_journal(tmp_path):
     assert not work.exists()
 
 
-def test_bench_with_partly_answered_two_file_history(tmp_path):
+def test_bench_with_an_answered_two_file_history(tmp_path):
     out = tmp_path / "r.json"
     process = subprocess.run(
         [sys.executable, "-B", str(SCRIPT), "bench", "--files", "1", "--replies", "1",
-         "--history", "1", "--history-files", "2", "--history-replies", "1",
+         "--history", "1", "--history-files", "2", "--history-replies", "2",
          "--step-timeout", "50", "--out", str(out), "--work", str(tmp_path / "w")],
         cwd=ROOT, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
@@ -51,10 +51,11 @@ def test_bench_with_partly_answered_two_file_history(tmp_path):
     assert process.returncode == 0, process.stderr
     report = json.loads(out.read_text(encoding="utf-8"))
     assert report["arguments"]["history_files"] == 2
-    assert report["arguments"]["history_replies"] == 1
+    assert report["arguments"]["history_replies"] == 2
     (run,) = report["runs"]
-    assert run["history_answered"] == 1
+    assert run["history_answered"] == 2
     assert run["journal"]["runs"] == 2
+    assert run["journal"]["attestations"] == 3
 
 
 def test_import_guard_accepts_only_this_checkouts_sources():
