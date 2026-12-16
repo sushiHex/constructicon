@@ -1,9 +1,8 @@
-"""Derive one parentless, one-file review commit from a reviewed file's change."""
+"""Derive one parentless, one-file review commit from a reviewed file's two committed blobs."""
 
 from __future__ import annotations
 
 import hashlib
-import re
 import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
@@ -19,11 +18,9 @@ from examples.change_review_patch import BlobOid
 DERIVATION = "review-document/v1"
 DOCUMENT_NAME = "review.txt"
 DOCUMENT_MAX_BYTES = 64 * 1024  # equals claude_read_worker.READ_BYTES (asserted in tests)
-_HEADER_SLACK = 4096  # diff headers (two <=200-byte paths, index, modes) stay below this
 _IDENTITY = b"constructicon-review <review@constructicon.invalid> 0 +0000"
 _MESSAGE = b"constructicon review document v1\n"
 Mode = Literal["100644", "100755"]
-_HUNK = re.compile(rb"@@ -[0-9]+(?:,[0-9]+)? \+[0-9]+(?:,[0-9]+)? @@(?= |$)")
 
 
 class ReviewSubject(BaseModel):
@@ -43,28 +40,32 @@ class ReviewSubject(BaseModel):
 
 
 def subject_digest(subject: ReviewSubject) -> Digest:
-    """The value a later approval binds: every field, not only the commit id."""
-    return digest("review-subject", 1, subject.model_dump(mode="json"))
+    """The value a later approval binds: every field of the revalidated subject."""
+    canonical = ReviewSubject.model_validate(subject.model_dump(mode="json"))
+    return digest("review-subject", 1, canonical.model_dump(mode="json"))
 
 
-def _object(kind: bytes, body: bytes) -> tuple[bytes, bytes]:
-    raw = kind + b" " + str(len(body)).encode("ascii") + b"\0" + body
-    return hashlib.sha1(raw).digest(), raw
+def _object(kind: bytes, body: bytes) -> bytes:
+    return hashlib.sha1(kind + b" %d\0" % len(body) + body).digest()
 
 
 def _objects(document: bytes) -> tuple[bytes, bytes, bytes]:
-    blob, _ = _object(b"blob", document)
-    tree_body = b"100644 " + DOCUMENT_NAME.encode("ascii") + b"\0" + blob
-    tree, _ = _object(b"tree", tree_body)
-    commit_body = (b"tree " + tree.hex().encode("ascii") + b"\nauthor " + _IDENTITY
-                   + b"\ncommitter " + _IDENTITY + b"\n\n" + _MESSAGE)
+    tree_body = b"100644 " + DOCUMENT_NAME.encode("ascii") + b"\0" + _object(b"blob", document)
+    commit_body = (b"tree " + _object(b"tree", tree_body).hex().encode("ascii") + b"\nauthor "
+                   + _IDENTITY + b"\ncommitter " + _IDENTITY + b"\n\n" + _MESSAGE)
     return document, tree_body, commit_body
+
+
+def _expected_ids(document: bytes) -> tuple[str, str, str]:
+    """(blob, tree, commit) ids in SHA-1 object format, computed without any git binary."""
+    return tuple(  # type: ignore[return-value]
+        _object(kind, body).hex()
+        for kind, body in zip((b"blob", b"tree", b"commit"), _objects(document), strict=True))
 
 
 def expected_review_objects(document: bytes) -> tuple[str, str]:
     """(tree id, commit id) in SHA-1 object format, computed without any git binary."""
-    _, tree_body, commit_body = _objects(document)
-    return _object(b"tree", tree_body)[0].hex(), _object(b"commit", commit_body)[0].hex()
+    return _expected_ids(document)[1:]  # type: ignore[return-value]
 
 
 def _entry(repository: Path, commit: str, path: str) -> tuple[Mode, str]:
@@ -82,7 +83,15 @@ def _entry(repository: Path, commit: str, path: str) -> tuple[Mode, str]:
     return mode, oid  # type: ignore[return-value]  # mode checked by _committed_blob_size
 
 
-def _text(label: str, data: bytes) -> None:
+def _blob(repository: Path, label: str, oid: str) -> bytes:
+    """Read one committed blob by id, bounded, and require LF-only UTF-8 text."""
+    try:
+        data = git(repository, "cat-file", "blob", oid, max_stdout=DOCUMENT_MAX_BYTES)
+    except ValueError as error:
+        if str(error).startswith("review_git_output_exceeded"):
+            raise ValueError(f"review_document_too_large: {label} exceeds "
+                             f"{DOCUMENT_MAX_BYTES} bytes") from None
+        raise
     if b"\0" in data:
         raise ValueError(f"review_document_encoding: {label} contains NUL")
     try:
@@ -91,28 +100,7 @@ def _text(label: str, data: bytes) -> None:
         raise ValueError(f"review_document_encoding: {label} is not UTF-8") from None
     if b"\r" in data:
         raise ValueError(f"review_document_line_ending: {label} contains CR")
-
-
-def _bounded(repository: Path, *arguments: str, limit: int) -> bytes:
-    try:
-        return git(repository, *arguments, literal_paths=False, max_stdout=limit)
-    except ValueError as error:
-        if str(error).startswith("review_git_output_exceeded"):
-            raise ValueError("review_document_too_large: a source read exceeds "
-                             f"{DOCUMENT_MAX_BYTES} bytes") from None
-        raise
-
-
-def _hunk_headers(patch: bytes) -> bytes:
-    """Cut hunk headers to their ranges: function context follows repo-local attributes/config."""
-    lines = patch.split(b"\n")
-    for index, line in enumerate(lines):
-        if line.startswith(b"@@"):
-            match = _HUNK.match(line)
-            if match is None:
-                raise ValueError("review_document_encoding: malformed hunk header")
-            lines[index] = match.group(0)
-    return b"\n".join(lines)
+    return data
 
 
 def _derive(
@@ -123,23 +111,10 @@ def _derive(
     after_mode, after_blob = _entry(repository, after_commit, path)
     if before_blob == after_blob:
         raise ValueError("review_subject_invalid: identical blobs have no change to review")
-    after = _bounded(repository, "cat-file", "blob", after_blob, limit=DOCUMENT_MAX_BYTES)
-    # Same stable option set as bounded_patch(..., retained=True); its 4 KiB cap is too small.
-    raw = _bounded(
-        repository, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative",
-        "--no-color", "--unified=0", "--ignore-submodules=none", "--inter-hunk-context=0",
-        "--diff-algorithm=myers", "--no-indent-heuristic", "--full-index", "--src-prefix=a/",
-        "--dst-prefix=b/", before_commit, after_commit, "--", ":(top,literal)" + path,
-        limit=DOCUMENT_MAX_BYTES + _HEADER_SLACK,
-    )
-    _text("after", after)
-    start = raw.find(b"\n@@ ")
-    if start < 0:  # Git reports a binary (NUL or non-text) side without hunks.
-        raise ValueError("review_document_encoding: patch has no text hunks")
-    patch = _hunk_headers(raw[start + 1:])  # drops paths, blob ids, and mode lines
-    _text("patch", patch)
-    document = (b"constructicon review document v1\npatch-bytes %d\nafter-bytes %d\n"
-                % (len(patch), len(after)) + patch + after)
+    before = _blob(repository, "before", before_blob)
+    after = _blob(repository, "after", after_blob)
+    document = (b"constructicon review document v1\nbefore-bytes %d\nafter-bytes %d\n"
+                % (len(before), len(after)) + before + after)
     if len(document) > DOCUMENT_MAX_BYTES:
         raise ValueError(f"review_document_too_large: {len(document)} bytes exceeds "
                          f"{DOCUMENT_MAX_BYTES}")
@@ -160,16 +135,29 @@ def review_document(repository: Path, before_commit: str, after_commit: str, pat
     return _derive(repository, before_commit, after_commit, path)[1]
 
 
+def _scratch(repository: Path, scratch: Path) -> None:
+    """Accept only an absent path or a bare SHA-1 repository outside the source."""
+    source, target = repository.resolve(), scratch.resolve()
+    if target == source or source in target.parents:
+        raise ValueError("review_scratch_invalid: scratch must lie outside the source repository")
+    if not scratch.exists():
+        scratch.mkdir(parents=True)
+        git(scratch, "init", "--quiet", "--bare", "--object-format=sha1")
+    try:
+        bare = git(scratch, "rev-parse", "--is-bare-repository", max_stdout=16) == b"true\n"
+        width = validate_review_commits(scratch, max_stdout=16)
+    except ValueError:
+        bare, width = False, 0
+    if not bare or width != 40:
+        raise ValueError("review_scratch_invalid: scratch must be a bare SHA-1 repository")
+
+
 def derive_review_commit(
     repository: Path, before_commit: str, after_commit: str, path: str, scratch: Path,
 ) -> ReviewSubject:
     """Write the three objects into scratch with git and require git's ids to match."""
     subject, document = _derive(repository, before_commit, after_commit, path)
-    if not scratch.exists():
-        scratch.mkdir(parents=True)
-        git(scratch, "init", "--quiet", "--bare", "--object-format=sha1")
-    if validate_review_commits(scratch) != 40:
-        raise ValueError("review_scratch_invalid: scratch must use SHA-1 objects")
+    _scratch(repository, scratch)
     ids = []
     with tempfile.TemporaryDirectory() as staging:
         for kind, body in zip(("blob", "tree", "commit"), _objects(document), strict=True):
@@ -177,7 +165,7 @@ def derive_review_commit(
             source.write_bytes(body)
             ids.append(git(scratch, "hash-object", "-w", "--no-filters", "-t", kind,
                            str(source), max_stdout=41).decode("ascii").strip())
-    if (ids[1], ids[2]) != (subject.review_tree, subject.review_commit):
+    if tuple(ids) != _expected_ids(document):
         raise ValueError("review_subject_mismatch: git object ids differ from the derivation")
     return subject
 
@@ -186,8 +174,9 @@ def verify_review_commit(subject: ReviewSubject, scratch: Path) -> bytes:
     """Recompute from the immutable inputs, check the scratch commit, return the document."""
     before, after = subject.before_ref, subject.after_ref
     try:
-        if before.repository != after.repository or before.paths != after.paths:
-            raise ValueError("refs name different sources")
+        if (len(before.paths) != 1 or before.paths != after.paths
+                or before.repository != after.repository):
+            raise ValueError("refs must name one shared path in one repository")
         observed, document = _derive(Path(before.repository), before.commit, after.commit,
                                      before.paths[0])
         if observed != subject:
@@ -199,7 +188,7 @@ def verify_review_commit(subject: ReviewSubject, scratch: Path) -> bytes:
                        max_stdout=len(commit_body)) != commit_body):
             raise ValueError("commit object differs")
         listing = git(scratch, "ls-tree", "-z", commit, max_stdout=512)
-        blob = hashlib.sha1(b"blob %d\0" % len(document) + document).hexdigest()
+        blob = _expected_ids(document)[0]
         if listing != f"100644 blob {blob}\t{DOCUMENT_NAME}\0".encode("ascii"):
             raise ValueError("tree differs")
         if git(scratch, "cat-file", "blob", f"{commit}:{DOCUMENT_NAME}",

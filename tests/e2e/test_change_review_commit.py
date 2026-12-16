@@ -61,10 +61,8 @@ def test_derivation_is_deterministic_and_carries_no_identifiers(tmp_path):
     assert first == second == again
     document = rc.review_document(repository, old, new, path)
     assert (first.review_tree, first.review_commit) == rc.expected_review_objects(document)
-    patch = (b"@@ -2 +2 @@\n-    return sum(values)\n"
-             b"+    return sum(values, start=0)\n")
-    assert document == (b"constructicon review document v1\npatch-bytes %d\nafter-bytes %d\n"
-                        % (len(patch), len(AFTER)) + patch + AFTER)
+    assert document == (b"constructicon review document v1\nbefore-bytes %d\nafter-bytes %d\n"
+                        % (len(BEFORE), len(AFTER)) + BEFORE + AFTER)
     for secret in (path, first.before_blob, first.after_blob, old, new):
         assert secret.encode() not in document
     assert rc.verify_review_commit(first, tmp_path / "s1") == document
@@ -73,11 +71,10 @@ def test_derivation_is_deterministic_and_carries_no_identifiers(tmp_path):
 
 
 def _sized(root: Path, total: int) -> tuple[Path, str, str, str]:
-    """A change whose document is exactly total bytes (padding is shared context)."""
+    """A change whose document is exactly total bytes (padding only on the after side)."""
     start = total - 100  # keep the header's digit counts equal to the final document's
-    probe = rc.review_document(*_pair(root / "probe", b"x\n" + b"p" * start, b"y\n" + b"p" * start))
-    padding = start + total - len(probe)
-    return _pair(root / "sized", b"x\n" + b"p" * padding, b"y\n" + b"p" * padding)
+    probe = rc.review_document(*_pair(root / "probe", b"x\n", b"y\n" + b"p" * start))
+    return _pair(root / "sized", b"x\n", b"y\n" + b"p" * (start + total - len(probe)))
 
 
 def test_document_bound_is_inclusive_and_refusal_writes_nothing(tmp_path):
@@ -93,10 +90,40 @@ def test_document_bound_is_inclusive_and_refusal_writes_nothing(tmp_path):
     assert set(_objects(scratch)) == present
 
 
-def test_enormous_blob_refuses_from_a_bounded_read(tmp_path):
-    repository, old, new, path = _pair(tmp_path / "src", b"x\n", b"y\n" + b"p" * 4_000_000)
-    with pytest.raises(ValueError, match=r"^review_document_too_large:"):
-        rc.review_document(repository, old, new, path)
+
+
+def test_both_blob_reads_are_bounded(tmp_path, monkeypatch):
+    limits = []
+
+    def recording_git(repository, *arguments, **options):
+        if arguments[:2] == ("cat-file", "blob"):
+            limits.append(options.get("max_stdout"))
+        return git(repository, *arguments, **options)
+
+    monkeypatch.setattr(rc, "git", recording_git)
+    rc.review_document(*_pair(tmp_path / "ok", BEFORE, AFTER))
+    assert len(limits) == 2
+    assert all(limit is not None and limit <= rc.DOCUMENT_MAX_BYTES for limit in limits)
+    big = b"p" * (rc.DOCUMENT_MAX_BYTES + 1) + b"\n"
+    for label, before, after in (("big-before", big, b"y\n"), ("big-after", b"x\n", big)):
+        with pytest.raises(ValueError, match=r"^review_document_too_large:"):
+            rc.review_document(*_pair(tmp_path / label, before, after))
+
+
+def _count(repository: Path) -> int:
+    return len([p for p in (repository / ".git" / "objects").rglob("*") if p.is_file()])
+
+
+def test_scratch_must_be_a_bare_repository_outside_the_source(tmp_path):
+    args = _pair(tmp_path / "src", BEFORE, AFTER)
+    repository = args[0]
+    other, _ = _repo(tmp_path / "worktree", {"a.txt": ("100644", b"a\n")})
+    present = _count(repository), _count(other)
+    for scratch in (repository, repository / "scratch", repository / ".git", other):
+        with pytest.raises(ValueError, match=r"^review_scratch_invalid:"):
+            rc.derive_review_commit(*args, scratch)
+    assert (_count(repository), _count(other)) == present
+    assert not (repository / "scratch").exists()
 
 
 @pytest.mark.parametrize(("before", "after", "modes", "name"), [
@@ -149,8 +176,16 @@ def test_identical_documents_share_a_commit_but_not_a_subject(tmp_path):
              "review_commit": a.review_tree, "review_tree": a.review_commit,
              "after_ref": a.before_ref}
     for field, value in edits.items():
+        edited = a.model_copy(update={field: value})
+        assert rc.subject_digest(edited) != rc.subject_digest(a), field
         with pytest.raises(ValueError, match=r"^review_subject_mismatch:"):
-            rc.verify_review_commit(a.model_copy(update={field: value}), tmp_path / "s")
+            rc.verify_review_commit(edited, tmp_path / "s")
+    floated = a.model_copy(update={"document_bytes": float(a.document_bytes)})
+    assert floated == a and rc.subject_digest(floated) == rc.subject_digest(a)
+    pathless = a.model_copy(update={"before_ref": a.before_ref.model_copy(update={"paths": ()}),
+                                    "after_ref": a.after_ref.model_copy(update={"paths": ()})})
+    with pytest.raises(ValueError, match=r"^review_subject_mismatch:"):
+        rc.verify_review_commit(pathless, tmp_path / "s")
 
 
 def test_sibling_objects_in_scratch_refuse(tmp_path):
@@ -183,21 +218,6 @@ def test_sibling_objects_in_scratch_refuse(tmp_path):
         rc.verify_review_commit(probe, empty)
 
 
-def test_repository_local_diff_driver_cannot_change_the_document(tmp_path):
-    args = _pair(tmp_path / "src", b"# marker\n" + BEFORE, b"# marker\n" + AFTER)
-    repository, old, new, path = args
-    selector = ("--unified=0", old, new, "--", path)
-    plain_raw = git(repository, "diff", *selector)
-    plain = rc.derive_review_commit(*args, tmp_path / "s")
-    plain_document = rc.review_document(*args)
-    (repository / ".git" / "info").mkdir(exist_ok=True)
-    (repository / ".git" / "info" / "attributes").write_bytes(b"*.py diff=custom\n")
-    git(repository, "config", "diff.custom.xfuncname", "^(# .*)$")
-    custom_raw = git(repository, "diff", *selector)
-    assert b"@@ # marker" in custom_raw and b"@@ # marker" not in plain_raw
-    assert rc.review_document(*args) == plain_document
-    assert rc.derive_review_commit(*args, tmp_path / "s") == plain
-    assert rc.verify_review_commit(plain, tmp_path / "s") == plain_document
 
 
 def test_document_bound_equals_the_read_worker_bound():
