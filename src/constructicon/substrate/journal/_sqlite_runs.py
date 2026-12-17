@@ -39,7 +39,6 @@ from constructicon.substrate.journal._sqlite_attestations import (
 )
 from constructicon.substrate.journal._sqlite_base import (
     _durable_digest,
-    _durable_event_seq,
     _durable_json,
     _durable_model,
     _durable_run_fields,
@@ -61,8 +60,8 @@ from constructicon.substrate.journal._sqlite_execution_facts import (
 from constructicon.substrate.journal._sqlite_fact_seals import (
     durable_fact_hash,
     durable_fact_seal,
+    keyed_seal_hash,
     require_durable_fact_seal,
-    sealed_fact_hash,
     store_durable_fact_seal,
 )
 from constructicon.substrate.journal._sqlite_registry import (
@@ -161,24 +160,19 @@ def _sqlite_run_world_fact_hash(
     origin_json: object,
 ) -> str | None:
     try:
-        # SQL compares against the stored column, so it binds the identity the
-        # same way the seal layer did on the way in — see `sealed_fact_hash`.
-        key = _durable_text(run_id, fact="run world identity")
-        return str(
-            sealed_fact_hash(
-                family=RUN_WORLD_FACT_FAMILY,
-                fact_key=key,
-                selector=key,
-                fact=_run_world_fact_hash_values(
-                    run_id,
-                    manifest_hash,
-                    input_hash,
-                    inputs_json,
-                    created_at,
-                    creation_command_id,
-                    origin_json,
-                ),
-            )
+        return keyed_seal_hash(
+            RUN_WORLD_FACT_FAMILY,
+            run_id,
+            _run_world_fact_hash_values(
+                run_id,
+                manifest_hash,
+                input_hash,
+                inputs_json,
+                created_at,
+                creation_command_id,
+                origin_json,
+            ),
+            identity_fact="run world identity",
         )
     except (JournalDamaged, TypeError, ValueError, ValidationError):
         return None
@@ -617,9 +611,7 @@ def _run_origin_matches(
             fact=f"run {run_id!r} creation command identity",
         )
         origin = run_origin_from_json(raw_origin, run_id=run_id)
-        if origin.command_id != command_id:
-            return 0
-        return 1
+        return int(origin.command_id == command_id)
     except (JournalDamaged, TypeError, ValueError, ValidationError):
         return 0
 
@@ -653,27 +645,15 @@ def register_run_origin_guard(connection: sqlite3.Connection) -> None:
     )
 
 
-def run_origin_anomaly_column() -> str:
-    return f" ({RUN_ORIGIN_ANOMALY}) AS run_origin_anomaly"
-
-
-def run_world_anomaly_column() -> str:
-    return f" ({RUN_WORLD_ANOMALY}) AS run_world_anomaly"
-
-
-def run_child_anomaly_column() -> str:
-    return f" ({RUN_CHILD_ORPHAN_ANOMALY}) AS run_child_anomaly"
-
-
 RUN_PROJECTION_COLUMNS = (
     "r.*, o.origin_json,"
     + RUN_LIFECYCLE_EVENT_COLUMNS
     + ","
-    + run_origin_anomaly_column()
+    + f" ({RUN_ORIGIN_ANOMALY}) AS run_origin_anomaly"
     + ","
-    + run_world_anomaly_column()
+    + f" ({RUN_WORLD_ANOMALY}) AS run_world_anomaly"
     + ","
-    + run_child_anomaly_column()
+    + f" ({RUN_CHILD_ORPHAN_ANOMALY}) AS run_child_anomaly"
 )
 RUN_PROJECTION_JOINS = (
     " FROM runs AS r LEFT JOIN run_origins AS o ON o.run_id = r.run_id"
@@ -722,9 +702,10 @@ def validated_run_lifecycle(
         return None, None
     if raw_event_seq is None:
         raise lifecycle_damage(run_id, status)
-    event_seq = _durable_event_seq(
+    event_seq = _durable_sequence(
         raw_event_seq,
         fact=f"run {run_id!r} lifecycle event",
+        kind="event sequence",
     )
     event_kind = _durable_text(
         row["lifecycle_event_kind"],

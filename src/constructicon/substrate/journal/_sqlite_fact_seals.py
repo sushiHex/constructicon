@@ -75,6 +75,17 @@ def sealed_fact_hash(
     )
 
 
+def keyed_seal_hash(family: str, identity: object, fact: Digest, *, identity_fact: str) -> str:
+    """The value the seal row stores, for a family keyed by its own identity.
+
+    SQL compares against the stored column, so it must bind the identity the
+    same way the seal layer did on the way in — see `sealed_fact_hash`.
+    """
+
+    key = _durable_text(identity, fact=identity_fact)
+    return str(sealed_fact_hash(family=family, fact_key=key, selector=key, fact=fact))
+
+
 def _seal_from_row(row: sqlite3.Row) -> DurableFactSeal:
     try:
         family = _durable_text(row["family"], fact="durable fact seal family")

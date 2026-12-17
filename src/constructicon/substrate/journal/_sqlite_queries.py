@@ -67,9 +67,9 @@ from constructicon.substrate.journal._sqlite_runs import (
     RUN_PROJECTION_JOINS,
     ValidatedRunWorld,
     register_run_origin_guard,
+    run_facts_for_id,
     run_record_from_row,
     validate_no_orphan_run_facts,
-    validated_run_fence,
     validated_run_projection,
 )
 
@@ -89,6 +89,17 @@ _RECOVERABLE_RUN_SCALAR_ANOMALY = (
     " OR (r.lease_expires_at IS NOT NULL"
     " AND constructicon_utc_microseconds(r.lease_expires_at) IS NULL)))"
 )
+_OR_ANY_RUN_ANOMALY = (
+    f" OR ({RUN_LIFECYCLE_ANOMALY})"
+    f" OR ({RUN_IMMUTABLE_ANOMALY}) OR ({RUN_CHILD_ORPHAN_ANOMALY})"
+)
+_ORDER_BY_RUN_ANOMALY_FIRST = (
+    f" ORDER BY ({RUN_CHILD_ORPHAN_ANOMALY}) DESC,"
+    f" ({RUN_IMMUTABLE_ANOMALY}) DESC,"
+    f" ({RUN_LIFECYCLE_ANOMALY}) DESC,"
+)
+_AFTER_RUN_KEY = "(r.created_at > ? OR (r.created_at = ? AND r.run_id > ?))"
+_THROUGH_RUN_KEY = "(r.created_at < ? OR (r.created_at = ? AND r.run_id <= ?))"
 
 
 def _lifecycle_event_row(
@@ -124,18 +135,10 @@ class _SqliteQueriesMixin:
 
     def run_record(self, run_id: RunId) -> RunRecord | None:
         with self._read() as connection:
-            register_run_origin_guard(connection)
-            row = connection.execute(
-                "SELECT " + RUN_PROJECTION_COLUMNS + RUN_PROJECTION_JOINS + " WHERE r.run_id = ?",
-                (run_id,),
-            ).fetchone()
-            if row is None:
-                validate_no_orphan_run_facts(connection)
+            projection = self._run_projection_for_id(connection, run_id)
+            if projection is None:
                 return None
-            record, _world, _event_seq, _event_kind = self._validated_run_projection(
-                connection,
-                row,
-            )
+            record, _world, _event_seq, _event_kind = projection
             return record
 
     def run_head(self, run_id: RunId) -> RunHead | None:
@@ -165,10 +168,10 @@ class _SqliteQueriesMixin:
             clauses.append(f"r.status IN ({placeholders})")
             arguments.extend(status.value for status in statuses)
         if after is not None:
-            clauses.append("(r.created_at > ? OR (r.created_at = ? AND r.run_id > ?))")
+            clauses.append(_AFTER_RUN_KEY)
             arguments.extend((after[0], after[0], after[1]))
         if through is not None:
-            clauses.append("(r.created_at < ? OR (r.created_at = ? AND r.run_id <= ?))")
+            clauses.append(_THROUGH_RUN_KEY)
             arguments.extend((through[0], through[0], through[1]))
         requested = " AND ".join(clauses) if clauses else "1"
         arguments.append(limit)
@@ -178,12 +181,10 @@ class _SqliteQueriesMixin:
                 "SELECT "
                 + RUN_PROJECTION_COLUMNS
                 + RUN_PROJECTION_JOINS
-                + f" WHERE ({requested}) OR ({RUN_LIFECYCLE_ANOMALY})"
-                f" OR ({RUN_IMMUTABLE_ANOMALY}) OR ({RUN_CHILD_ORPHAN_ANOMALY})"
-                f" ORDER BY ({RUN_CHILD_ORPHAN_ANOMALY}) DESC,"
-                f" ({RUN_IMMUTABLE_ANOMALY}) DESC,"
-                f" ({RUN_LIFECYCLE_ANOMALY}) DESC,"
-                " r.created_at ASC, r.run_id ASC LIMIT ?",
+                + f" WHERE ({requested})"
+                + _OR_ANY_RUN_ANOMALY
+                + _ORDER_BY_RUN_ANOMALY_FIRST
+                + " r.created_at ASC, r.run_id ASC LIMIT ?",
                 tuple(arguments),
             ).fetchall()
             if not rows:
@@ -205,11 +206,10 @@ class _SqliteQueriesMixin:
                 "SELECT "
                 + RUN_PROJECTION_COLUMNS
                 + RUN_PROJECTION_JOINS
-                + f" WHERE ({requested}) OR ({RUN_LIFECYCLE_ANOMALY})"
-                f" OR ({RUN_IMMUTABLE_ANOMALY}) OR ({RUN_CHILD_ORPHAN_ANOMALY})"
-                f" ORDER BY ({RUN_CHILD_ORPHAN_ANOMALY}) DESC,"
-                f" ({RUN_IMMUTABLE_ANOMALY}) DESC,"
-                f" ({RUN_LIFECYCLE_ANOMALY}) DESC," + " r.created_at DESC, r.run_id DESC LIMIT 1",
+                + f" WHERE ({requested})"
+                + _OR_ANY_RUN_ANOMALY
+                + _ORDER_BY_RUN_ANOMALY_FIRST
+                + " r.created_at DESC, r.run_id DESC LIMIT 1",
                 tuple(arguments),
             ).fetchone()
             if row is None:
@@ -233,12 +233,9 @@ class _SqliteQueriesMixin:
                 " OR r.lease_expires_at IS NULL"
                 " OR constructicon_utc_microseconds(r.lease_expires_at) <= ?))"
                 f" OR ({_RECOVERABLE_RUN_SCALAR_ANOMALY})"
-                f" OR ({RUN_LIFECYCLE_ANOMALY})"
-                f" OR ({RUN_IMMUTABLE_ANOMALY}) OR ({RUN_CHILD_ORPHAN_ANOMALY})"
-                f" ORDER BY ({RUN_CHILD_ORPHAN_ANOMALY}) DESC,"
-                f" ({RUN_IMMUTABLE_ANOMALY}) DESC,"
-                f" ({RUN_LIFECYCLE_ANOMALY}) DESC,"
-                f" ({_RECOVERABLE_RUN_SCALAR_ANOMALY}) DESC,"
+                + _OR_ANY_RUN_ANOMALY
+                + _ORDER_BY_RUN_ANOMALY_FIRST
+                + f" ({_RECOVERABLE_RUN_SCALAR_ANOMALY}) DESC,"
                 " constructicon_utc_microseconds(r.created_at), r.run_id LIMIT ?",
                 (
                     RunStatus.PENDING.value,
@@ -265,23 +262,15 @@ class _SqliteQueriesMixin:
 
     def run_origin(self, run_id: RunId) -> RunOrigin | None:
         with self._read() as connection:
-            register_run_origin_guard(connection)
-            row = connection.execute(
-                "SELECT " + RUN_PROJECTION_COLUMNS + RUN_PROJECTION_JOINS + " WHERE r.run_id = ?",
-                (run_id,),
-            ).fetchone()
-            if row is None:
-                validate_no_orphan_run_facts(connection)
+            projection = self._run_projection_for_id(connection, run_id)
+            if projection is None:
                 return None
-            record, _world, _event_seq, _event_kind = self._validated_run_projection(
-                connection,
-                row,
-            )
+            record, _world, _event_seq, _event_kind = projection
             return record.origin
 
     def event(self, run_id: RunId, seq: int) -> JournalEvent | None:
         with self._read() as connection:
-            projection = self._run_facts_for_id(connection, run_id)
+            projection = run_facts_for_id(connection, run_id)
             if projection is None:
                 return None
             row = connection.execute(
@@ -342,16 +331,13 @@ class _SqliteQueriesMixin:
 
         if limit <= 0:
             raise ValueError("limit must be positive")
-        clauses = [
-            f"(r.status = ? OR ({RUN_LIFECYCLE_ANOMALY})"
-            f" OR ({RUN_IMMUTABLE_ANOMALY}) OR ({RUN_CHILD_ORPHAN_ANOMALY}))"
-        ]
+        clauses = ["(r.status = ?" + _OR_ANY_RUN_ANOMALY + ")"]
         arguments: list[Any] = [RunStatus.PARKED.value]
         if after is not None:
-            clauses.append("(r.created_at > ? OR (r.created_at = ? AND r.run_id > ?))")
+            clauses.append(_AFTER_RUN_KEY)
             arguments.extend((after[0], after[0], after[1]))
         if through is not None:
-            clauses.append("(r.created_at < ? OR (r.created_at = ? AND r.run_id <= ?))")
+            clauses.append(_THROUGH_RUN_KEY)
             arguments.extend((through[0], through[0], through[1]))
         arguments.append(limit)
 
@@ -367,9 +353,7 @@ class _SqliteQueriesMixin:
                 + RUN_PROJECTION_JOINS
                 + " WHERE "
                 + " AND ".join(clauses)
-                + f" ORDER BY ({RUN_CHILD_ORPHAN_ANOMALY}) DESC,"
-                + f" ({RUN_IMMUTABLE_ANOMALY}) DESC,"
-                + f" ({RUN_LIFECYCLE_ANOMALY}) DESC,"
+                + _ORDER_BY_RUN_ANOMALY_FIRST
                 + " r.created_at, r.run_id LIMIT ?",
                 tuple(arguments),
             ).fetchall()
@@ -775,26 +759,11 @@ class _SqliteQueriesMixin:
 
     def max_event_seq(self, run_id: RunId) -> int:
         with self._read() as connection:
-            projection = self._run_facts_for_id(connection, run_id)
+            projection = run_facts_for_id(connection, run_id)
             if projection is None:
                 return 0
             _world, event_seq, _event_kind = projection
             return event_seq or 0
-
-    def _run_facts_for_id(
-        self,
-        connection: sqlite3.Connection,
-        run_id: RunId,
-    ) -> tuple[ValidatedRunWorld, int | None, str | None] | None:
-        register_run_origin_guard(connection)
-        row = connection.execute(
-            "SELECT " + RUN_PROJECTION_COLUMNS + RUN_PROJECTION_JOINS + " WHERE r.run_id = ?",
-            (run_id,),
-        ).fetchone()
-        if row is None:
-            validate_no_orphan_run_facts(connection)
-            return None
-        return validated_run_fence(connection, row)
 
     def _run_projection_for_id(
         self,

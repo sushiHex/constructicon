@@ -330,22 +330,6 @@ def _durable_sequence(
     return raw
 
 
-def _durable_event_seq(
-    raw: object,
-    *,
-    fact: str,
-    allow_zero: bool = False,
-) -> int:
-    """Backward-compatible name for the shared durable-sequence law."""
-
-    return _durable_sequence(
-        raw,
-        fact=fact,
-        allow_zero=allow_zero,
-        kind="event sequence",
-    )
-
-
 def _durable_sqlite_boolean(raw: object, *, fact: str) -> bool:
     """Decode one SQLite 0/1 flag without Python truthiness coercion."""
 
@@ -365,9 +349,10 @@ def _event_from_row(row: sqlite3.Row) -> JournalEvent:
         raw_run_id = row["run_id"]
         if type(raw_run_id) is not str:
             raise ValueError("event run identity is not text")
-        raw_seq = _durable_event_seq(
+        raw_seq = _durable_sequence(
             row["seq"],
             fact=f"event {identity}",
+            kind="event sequence",
         )
         raw_path = (
             _durable_json(row["path_json"], fact=f"event {identity} path")
