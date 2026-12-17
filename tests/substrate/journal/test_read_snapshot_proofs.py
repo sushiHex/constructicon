@@ -12,7 +12,9 @@ from copy import deepcopy
 
 import pytest
 from tests.conftest import await_attempt_terminal, pipeline_graph
+from tests.run_attestations import mint_run_attestation
 from tests.run_worlds import create_test_run, start_test_run
+from tests.substrate.journal.test_attestation_idempotency import _draft
 
 from constructicon.api.control import ControlPlane
 from constructicon.core.address import RunId
@@ -666,3 +668,161 @@ def test_a_write_transaction_still_writes_after_a_journal_read(manifest_worlds, 
         assert connection.execute(
             "SELECT manifest_json FROM manifests WHERE rowid = ?", (rowid,)
         ).fetchone()[0] == "rewritten"
+
+
+@pytest.fixture
+def attested_creators(journal):
+    """Two run-backed attestation creators, so the creator prefilter has real work."""
+    creators = [RunId(f"run-attestation-creator-{label}") for label in "AB"]
+    for run_id in creators:
+        assert mint_run_attestation(journal, run_id, _draft()).created_by_run == run_id
+    return creators
+
+
+def count_creator_proofs(monkeypatch):
+    calls = []
+    original = runs.validated_creator_identity
+
+    def counted(connection, row):
+        calls.append(row["creator_id"])
+        return original(connection, row)
+
+    monkeypatch.setattr(runs, "validated_creator_identity", counted)
+    return calls
+
+
+def current_creators(connection):
+    return {row[0] for row in connection.execute(
+        "SELECT constructicon_attestation_current_creator_id(attestation_json) FROM attestations"
+    ) if row[0] is not None}
+
+
+def damaged_creator_manifest(connection, run_id):
+    """The creator's manifest key, its exact text, and a rewritten replacement."""
+    key, old = connection.execute(
+        "SELECT m.manifest_hash, m.manifest_json FROM manifests AS m"
+        " JOIN runs AS r ON r.manifest_hash = m.manifest_hash WHERE r.run_id = ?", (run_id,),
+    ).fetchone()
+    changed = json.loads(old)
+    changed["source_graph"]["name"] = "rewritten-creator-manifest"
+    return key, old, json.dumps(changed)
+
+
+REWRITE_MANIFEST = "UPDATE manifests SET manifest_json = ? WHERE manifest_hash = ?"
+
+
+def damage_externally(journal, run_id):
+    with sqlite3.connect(journal._db_path) as writer:
+        key, _old, replacement = damaged_creator_manifest(writer, run_id)
+        writer.execute(REWRITE_MANIFEST, (replacement, key))
+
+
+class RegistrationCounter(sqlite3.Connection):
+    """Counts every SQL function registration on this connection."""
+
+    def create_function(self, name, narg, func, **kwargs):
+        self.__dict__.setdefault("registered", Counter())[name] += 1
+        return super().create_function(name, narg, func, **kwargs)
+
+
+def test_one_snapshot_proves_each_creator_once_across_guard_registrations(
+    attested_creators, journal, monkeypatch,
+) -> None:
+    monkeypatch.setattr(sqlite3, "connect", functools.partial(sqlite3.connect,
+                                                              factory=RegistrationCounter))
+    proved = count_creator_proofs(monkeypatch)
+    uncached = count_uncached(monkeypatch)
+    with journal._read() as connection:
+        for _ in range(2):
+            runs.register_run_origin_guard(connection)
+        assert current_creators(connection) == set(attested_creators)
+        # Two creators alternate in the one-world memo, so only the flag saves work.
+        assert connection_counts(uncached, connection) == Counter(attested_creators)
+        assert Counter(proved) == Counter(attested_creators)
+        proofs = snapshots._read_snapshot_proofs(connection)
+        assert proofs is not None and proofs.creators_proven is True
+        for name in ("constructicon_attestation_current_creator_id",
+                     "constructicon_attestation_pre_v10", "constructicon_run_world_seal_hash"):
+            assert connection.registered[name] == 2
+    assert proofs.active is False and proofs.creators_proven is False
+
+
+def test_every_snapshot_proves_every_creator_again(attested_creators, journal, monkeypatch):
+    proved = count_creator_proofs(monkeypatch)
+    for round_ in (1, 2):
+        with journal._read() as connection:
+            assert snapshots._read_snapshot_proofs(connection).creators_proven is False
+            runs.register_run_origin_guard(connection)
+            runs.register_run_origin_guard(connection)
+            assert len(current_creators(connection)) >= 1
+        assert Counter(proved) == Counter({run_id: round_ for run_id in attested_creators})
+
+
+def test_own_write_makes_the_next_registration_prove_and_refuse_a_damaged_creator(
+    attested_creators, journal, monkeypatch,
+) -> None:
+    proved = count_creator_proofs(monkeypatch)
+    connection = journal._connect()
+    try:
+        with snapshots.read_snapshot(connection):
+            runs.register_run_origin_guard(connection)
+            assert len(current_creators(connection)) >= 1
+            assert len(proved) == len(attested_creators)
+            proofs = snapshots._read_snapshot_proofs(connection)
+            assert proofs is not None and proofs.creators_proven is True
+            key, old, replacement = damaged_creator_manifest(connection, attested_creators[0])
+            connection.execute(REWRITE_MANIFEST, (replacement, key))
+            with pytest.raises(JournalDamaged):
+                runs.register_run_origin_guard(connection)
+            assert proofs.disabled is True and proofs.creators_proven is False
+
+            # Restoring valid bytes cannot re-enable a view that performed DML.
+            connection.execute(REWRITE_MANIFEST, (old, key))
+            for _ in range(2):
+                before = len(proved)
+                runs.register_run_origin_guard(connection)
+                assert len(proved) == before + len(attested_creators)
+            assert proofs.creators_proven is False
+    finally:
+        connection.close()
+
+
+def test_a_failed_creator_prefilter_is_never_remembered(attested_creators, journal, monkeypatch):
+    damage_externally(journal, attested_creators[0])
+    proved = count_creator_proofs(monkeypatch)
+    with journal._read() as connection:
+        for round_ in (1, 2):
+            with pytest.raises(JournalDamaged):
+                runs.register_run_origin_guard(connection)
+            assert len(proved) == round_
+        assert len(current_creators(connection)) >= 1
+        assert snapshots._read_snapshot_proofs(connection).creators_proven is False
+
+
+def test_a_write_transaction_proves_creators_on_every_registration(
+    attested_creators, journal, monkeypatch,
+) -> None:
+    proved = count_creator_proofs(monkeypatch)
+    with journal._txn() as connection:
+        assert snapshots._read_snapshot_proofs(connection) is None
+        runs.register_run_origin_guard(connection)
+        runs.register_run_origin_guard(connection)
+        assert len(current_creators(connection)) >= 1
+    assert Counter(proved) == Counter({run_id: 2 for run_id in attested_creators})
+
+
+def test_an_external_write_between_snapshots_is_refused_by_the_next_one(
+    attested_creators, journal,
+) -> None:
+    # Both views use the SAME connection, so nothing may outlive the first view.
+    connection = journal._connect()
+    try:
+        with snapshots.read_snapshot(connection):
+            runs.register_run_origin_guard(connection)
+            assert len(current_creators(connection)) >= 1
+            assert snapshots._read_snapshot_proofs(connection).creators_proven is True
+        damage_externally(journal, attested_creators[0])
+        with snapshots.read_snapshot(connection), pytest.raises(JournalDamaged):
+            runs.register_run_origin_guard(connection)
+    finally:
+        connection.close()

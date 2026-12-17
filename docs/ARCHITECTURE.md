@@ -885,6 +885,9 @@ successful immutable run-world proof. Its exact sealed run fields key the
 proof; lifecycle, liveness, actor and row-specific provenance checks remain
 outside it. It also remembers successful manifest content identities, keyed by
 a SHA-256 of their exact text, under the same lifetime and invalidation rule.
+It also remembers that the attestation creator prefilter succeeded, under the
+same lifetime and invalidation rule, so later guard registrations in that view
+skip it; a failed prefilter is never remembered.
 The scope is bound to one connection, thread and owned transaction and clears
 before rollback on every exit. Reuse requires read-only consumers. The
 journal's read snapshots run on query-only connections set by the connection's

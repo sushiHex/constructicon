@@ -134,6 +134,8 @@ class _ReadSnapshotProofs:
     worlds: dict[tuple[object, ...], ValidatedRunWorld] = field(default_factory=dict)
     # SHA-256 of a manifest's exact text -> its content identity, successes only.
     manifest_identities: dict[bytes, str] = field(default_factory=dict)
+    # The attestation creator prefilter succeeded in this view.
+    creators_proven: bool = False
     active: bool = True
     disabled: bool = False
 
@@ -154,6 +156,7 @@ def _read_snapshot_proofs(connection: sqlite3.Connection) -> _ReadSnapshotProofs
         proofs.disabled = True
         proofs.worlds.clear()
         proofs.manifest_identities.clear()
+        proofs.creators_proven = False
         return None
     return proofs
 
@@ -191,6 +194,7 @@ def read_snapshot(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection
         proofs.active = False
         proofs.worlds.clear()
         proofs.manifest_identities.clear()
+        proofs.creators_proven = False
         _READ_SNAPSHOT_PROOFS.reset(token)
         connection.rollback()
 
