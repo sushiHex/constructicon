@@ -21,7 +21,7 @@ from constructicon.core.effect import (
 )
 from constructicon.core.errors import JournalDamaged
 from constructicon.core.identity import Digest, canonical_json, parse_json_value
-from constructicon.substrate.journal._sqlite_base import _durable_text
+from constructicon.substrate.journal._sqlite_base import _durable_text, _read_snapshot_proofs
 from constructicon.substrate.journal._sqlite_effects import (
     effect_attestation_id_from_json,
 )
@@ -318,12 +318,20 @@ def _validate_attestation_creator_worlds(connection: sqlite3.Connection) -> None
     lets the canonical world projector prove command plans and clone sources
     once per creator instead of mirroring a partial authority law in SQL. The
     caller owns the same snapshot through the subsequent bounded selection.
+
+    An owning ``read_snapshot`` remembers that this prefilter succeeded and
+    skips it on later registrations in the same view, under the same lifetime
+    and invalidation rule as its world proofs. Failures are never remembered;
+    outside such a view every call proves every creator.
     """
 
     from constructicon.substrate.journal._sqlite_runs import validated_creator_identity
 
     if not connection.in_transaction:
         raise JournalDamaged("attestation creator prefilter requires an owned read transaction")
+    proofs = _read_snapshot_proofs(connection)
+    if proofs is not None and proofs.creators_proven:
+        return
     rows = connection.execute(
         "SELECT r.*, o.origin_json, creators.creator_id FROM"
         " (SELECT DISTINCT constructicon_attestation_current_creator_id(attestation_json)"
@@ -338,6 +346,10 @@ def _validate_attestation_creator_worlds(connection: sqlite3.Connection) -> None
         creator_id, _ = validated_creator_identity(connection, row)
         if creator_id != row["creator_id"]:
             raise JournalDamaged("attestation creator prefilter contradicts its retained run")
+    # Ask again: a write or a lost transaction during the proofs disables the view.
+    proofs = _read_snapshot_proofs(connection)
+    if proofs is not None:
+        proofs.creators_proven = True
 
 
 def attestation_creator_joins(alias: str, prefix: str) -> str:

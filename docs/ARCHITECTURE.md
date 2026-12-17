@@ -885,12 +885,16 @@ successful immutable run-world proof. Its exact sealed run fields key the
 proof; lifecycle, liveness, actor and row-specific provenance checks remain
 outside it. It also remembers successful manifest content identities, keyed by
 a SHA-256 of their exact text, under the same lifetime and invalidation rule.
+It also remembers that the attestation creator prefilter succeeded, under the
+same lifetime and invalidation rule, so later guard registrations in that view
+skip it; a failed prefilter is never remembered.
 The scope is bound to one connection, thread and owned transaction and clears
 before rollback on every exit. Reuse requires read-only consumers. The
 journal's read snapshots run on query-only connections set by the connection's
 owner, so SQLite refuses row, schema and TEMP writes and opening a writable
 blob handle. Outside that guard remain committing or restarting the owned
-transaction, registering functions, ATTACH, clearing `query_only`, a writable
+transaction, registering functions, changing the connection's authorizer or
+row decoding, ATTACH, clearing `query_only`, a writable
 blob handle opened earlier, and a direct caller of `read_snapshot` on a
 writable connection. As a defence, reuse is disabled permanently once SQLite's
 total-change counter moves or the transaction is lost; that check does not see

@@ -92,7 +92,12 @@ One profiled one-file reply after six prior batches ran 971 full proofs for
 checked every retained creator each time. Each proof's manifest lookup scans
 the manifest table and computes a content identity twice for every other
 row, about twelve calls per lookup with seven manifests. Both scans are
-deliberate damage checks, so no fix is selected. Until one is, start each new
+deliberate damage checks. Once the prefilter has succeeded in a read view,
+later guard registrations in that unchanged view skip it. In a one-file reply
+after twelve prior batches that cut full proofs from 2,093 to 1,412, all of it
+in the opening audit. Every later view that registers the guard still proves
+every creator, so the growth with retained history remains and no fix for it
+is selected. Until one is, start each new
 review batch in a new state directory when latency matters, and keep using
 that directory for the batch's status, replies and replay.
 
