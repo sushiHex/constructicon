@@ -100,8 +100,40 @@ Reusing an encoding inside one proof is not worth building. In the nine-file
 profile it would remove an estimated one or two of roughly twelve
 manifest-sized encodes per proof, and the history cost above is an order of
 magnitude larger. That estimate comes from profile call counts, not from a
-prototype. Prior batches of more than one file, unanswered prior batches and
-Linux were not measured.
+prototype.
+
+The harness also varies the shape of prior batches (`--history-files`,
+`--history-replies`). At `2b9bdac` with the harness change applied, a
+four-file batch after four prior batches, medians of three in seconds. These
+Windows runs shared the machine with another measurement, and their one-file
+answered row is about 30% slower than the isolated row above, so compare the
+rows with each other only:
+
+| Prior batch shape | submit | first reply | status |
+| --- | --- | --- | --- |
+| 1 file, answered | 47.06 | 47.84 | 19.44 |
+| 1 file, unanswered | 54.69 | 58.10 | 16.35 |
+| 4 files, all answered | 97.85 | 105.26 | 56.87 |
+| 4 files, unanswered | 109.75 | 116.95 | 39.05 |
+
+Each shape retained five runs. With answered prior batches, four-file
+batches roughly double submit and first reply and triple status against
+one-file batches. An unanswered prior batch costs about as much on submit
+and first reply as an answered one, and less on status.
+
+Linux (WSL2, ext4, Python 3.12) also grows with retained runs. Four-file batch,
+one-file answered prior batches, medians of three in seconds; these ran while
+a Windows measurement was also running:
+
+| Prior batches | submit | first reply | status |
+| --- | --- | --- | --- |
+| 0 | 6.28 | 6.28 | 2.49 |
+| 2 | 13.77 | 18.68 | 6.79 |
+| 4 | 24.79 | 31.27 | 11.92 |
+| 8 | 63.54 | 73.85 | 33.17 |
+
+Neither table was taken on an idle machine. Prior batch shape was not varied
+on Linux, so the shape effect is a Windows measurement only.
 
 ## Offline advice packet for the deadline change (#579)
 

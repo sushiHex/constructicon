@@ -883,10 +883,14 @@ SQLite snapshot; no proof cache survives a writer or an `await`.
 The synchronous `read_snapshot` owner also retains at most one most-recent
 successful immutable run-world proof. Its exact sealed run fields key the
 proof; lifecycle, liveness, actor and row-specific provenance checks remain
-outside it. The scope is bound to one connection, thread and owned transaction,
-disables reuse permanently after connection-local DML, and clears before
-rollback on every exit. Consumers perform reads only; they cannot change the
-schema, commit or restart the owned transaction.
+outside it. It also remembers successful manifest content identities, keyed by
+a SHA-256 of their exact text, under the same lifetime and invalidation rule.
+The scope is bound to one connection, thread and owned transaction and clears
+before rollback on every exit. Reuse requires read-only consumers: they cannot
+change rows or the schema, commit or restart the owned transaction. As a
+defence, reuse is disabled permanently once SQLite's total-change counter moves
+or the transaction is lost; that check does not see every write, such as an
+unfinished `RETURNING` statement or incremental blob output.
 External commits leave the existing WAL view coherent; the next view proves
 its world afresh. Defensive copies protect nested manifest and input mappings.
 Write transactions and unowned transactions do not use this reuse path. Opening

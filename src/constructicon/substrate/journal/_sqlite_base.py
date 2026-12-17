@@ -132,6 +132,8 @@ class _ReadSnapshotProofs:
     owner_thread_id: int
     initial_total_changes: int
     worlds: dict[tuple[object, ...], ValidatedRunWorld] = field(default_factory=dict)
+    # SHA-256 of a manifest's exact text -> its content identity, successes only.
+    manifest_identities: dict[bytes, str] = field(default_factory=dict)
     active: bool = True
     disabled: bool = False
 
@@ -151,6 +153,7 @@ def _read_snapshot_proofs(connection: sqlite3.Connection) -> _ReadSnapshotProofs
     if not connection.in_transaction or connection.total_changes != proofs.initial_total_changes:
         proofs.disabled = True
         proofs.worlds.clear()
+        proofs.manifest_identities.clear()
         return None
     return proofs
 
@@ -187,6 +190,7 @@ def read_snapshot(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection
     finally:
         proofs.active = False
         proofs.worlds.clear()
+        proofs.manifest_identities.clear()
         _READ_SNAPSHOT_PROOFS.reset(token)
         connection.rollback()
 

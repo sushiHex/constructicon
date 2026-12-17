@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import sqlite3
 from collections import Counter
@@ -22,6 +23,7 @@ from constructicon.core.control import (
     RunSubmission,
 )
 from constructicon.core.errors import JournalDamaged
+from constructicon.core.identity import Digest
 from constructicon.core.run import RunStatus
 from constructicon.substrate.journal import _sqlite_base as snapshots
 from constructicon.substrate.journal import _sqlite_runs as runs
@@ -392,3 +394,211 @@ def test_complete_open_audit_still_refuses_a_corrupt_nonworld_fact(created_world
         )
     with pytest.raises(JournalDamaged):
         SqliteJournal(journal._db_path)
+
+
+@pytest.fixture
+def manifest_worlds(journal):
+    """Three runs whose retained manifests are distinct texts."""
+    identifiers = [RunId(f"run-manifest-identity-{label}") for label in "ABC"]
+    for label, run_id in zip("ABC", identifiers, strict=True):
+        create_test_run(journal, run_id, inputs={"label": label})
+    with journal._read() as connection:
+        texts = [row[0] for row in connection.execute("SELECT manifest_json FROM manifests")]
+    assert len(set(texts)) == 3
+    return identifiers
+
+
+def count_identities(monkeypatch):
+    calls = Counter()
+    original = runs._manifest_identity
+
+    def counted(raw):
+        calls[raw] += 1
+        return original(raw)
+
+    monkeypatch.setattr(runs, "_manifest_identity", counted)
+    return calls
+
+
+def test_one_snapshot_computes_each_manifest_identity_once(
+    manifest_worlds, journal, monkeypatch,
+) -> None:
+    a, b, c = manifest_worlds
+    calls = count_identities(monkeypatch)
+    with journal._read() as connection:
+        proofs = snapshots._read_snapshot_proofs(connection)
+        # A, B, A evicts and re-proves A's world; C then meets every manifest.
+        for run_id in (a, b, a, c, a):
+            proven = runs.validated_run_world(connection, world_row(connection, run_id))
+            assert proven.run_id == run_id
+        assert calls and set(calls.values()) == {1}
+        assert len(proofs.manifest_identities) == len(calls)
+    assert proofs.manifest_identities == {}
+
+
+def test_no_manifest_identity_survives_its_snapshot(manifest_worlds, journal, monkeypatch) -> None:
+    a, b, _c = manifest_worlds
+    calls = count_identities(monkeypatch)
+    with journal._read() as connection:
+        proofs = snapshots._read_snapshot_proofs(connection)
+        runs.validated_run_world(connection, world_row(connection, a))
+        warmed = sum(calls.values())
+        assert warmed and proofs.manifest_identities
+    assert proofs.manifest_identities == {}
+    with journal._read() as connection:
+        runs.validated_run_world(connection, world_row(connection, a))
+    assert sum(calls.values()) == 2 * warmed
+
+    # An unrelated manifest corrupted between views is refused as it always was.
+    with sqlite3.connect(journal._db_path) as writer:
+        writer.execute(
+            "UPDATE manifests SET manifest_json = '{' WHERE manifest_hash ="
+            " (SELECT manifest_hash FROM runs WHERE run_id = ?)", (b,),
+        )
+    with journal._read() as connection, pytest.raises(
+        JournalDamaged, match="more than one durable identity",
+    ):
+        runs.validated_run_world(connection, world_row(connection, a))
+
+
+def test_own_dml_and_write_transactions_never_use_remembered_identities(
+    manifest_worlds, journal, monkeypatch,
+) -> None:
+    a, b, _c = manifest_worlds
+    calls = count_identities(monkeypatch)
+    connection = journal._connect()
+    try:
+        with snapshots.read_snapshot(connection):
+            proofs = snapshots._read_snapshot_proofs(connection)
+            runs.validated_run_world(connection, world_row(connection, a))
+            warmed = sum(calls.values())
+            assert warmed and proofs.manifest_identities
+            # Same bytes, but connection-local DML ends all reuse in this view.
+            connection.execute(
+                "UPDATE manifests SET manifest_json = manifest_json WHERE manifest_hash ="
+                " (SELECT manifest_hash FROM runs WHERE run_id = ?)", (b,),
+            )
+            for round_ in (2, 3):
+                runs.validated_run_world(connection, world_row(connection, a))
+                assert sum(calls.values()) == round_ * warmed
+            assert proofs.disabled is True and proofs.manifest_identities == {}
+    finally:
+        connection.close()
+    calls.clear()
+    with journal._txn() as connection:
+        for round_ in (1, 2):
+            runs.validated_run_world(connection, world_row(connection, a))
+            assert sum(calls.values()) == round_ * warmed
+
+
+class RecordingConnection(sqlite3.Connection):
+    """Exposes the SQL functions a projector registers on this connection."""
+
+    def create_function(self, name, narg, func, **kwargs):
+        self.__dict__.setdefault("functions", {})[name] = func
+        return super().create_function(name, narg, func, **kwargs)
+
+
+def test_unencodable_or_non_text_manifest_values_bypass_a_warm_memo(
+    manifest_worlds, journal, monkeypatch,
+) -> None:
+    a, b, _c = manifest_worlds
+    real = runs._manifest_identity
+    monkeypatch.setattr(sqlite3, "connect", functools.partial(sqlite3.connect,
+                                                              factory=RecordingConnection))
+    with journal._read() as connection:
+        proofs = snapshots._read_snapshot_proofs(connection)
+        row = world_row(connection, a)
+        valid = connection.execute(
+            "SELECT manifest_json FROM manifests WHERE manifest_hash = ?", (row["manifest_hash"],),
+        ).fetchone()[0]
+        runs.validated_run_world(connection, row)
+        warm = dict(proofs.manifest_identities)
+        assert warm
+        identity = connection.functions["constructicon_manifest_identity"]
+        calls = count_identities(monkeypatch)
+        for raw in (valid.encode("utf-8"), 7, None, valid[:-1] + "\ud800" + valid[-1:],
+                    valid.replace('"', '"\ud800', 1)):
+            assert identity(raw) == real(raw)
+        assert len(calls) == 5 and proofs.manifest_identities == warm
+    # A stored non-text unrelated manifest is refused exactly as before.
+    with sqlite3.connect(journal._db_path) as writer:
+        writer.execute(
+            "UPDATE manifests SET manifest_json = CAST(manifest_json AS BLOB) WHERE manifest_hash ="
+            " (SELECT manifest_hash FROM runs WHERE run_id = ?)", (b,),
+        )
+    with journal._read() as connection, pytest.raises(
+        JournalDamaged, match="more than one durable identity",
+    ):
+        runs.validated_run_world(connection, world_row(connection, a))
+
+
+def manifest_key_and_text(journal, run_id):
+    with journal._read() as connection:
+        return tuple(connection.execute(
+            "SELECT m.manifest_hash, m.manifest_json FROM manifests AS m"
+            " JOIN runs AS r ON r.manifest_hash = m.manifest_hash WHERE r.run_id = ?", (run_id,),
+        ).fetchone())
+
+
+def retained(journal, key):
+    with journal._read() as connection:
+        return runs.retained_manifest(connection, manifest_hash=Digest(key), fact="probe manifest")
+
+
+def test_a_manifest_under_a_wrong_key_is_found_by_its_content_and_refused(
+    manifest_worlds, journal,
+) -> None:
+    a, _b, _c = manifest_worlds
+    key, _text = manifest_key_and_text(journal, a)
+    with sqlite3.connect(journal._db_path) as writer:
+        writer.execute("UPDATE manifests SET manifest_hash = ? WHERE"
+                       " manifest_hash = ?", ("sha256:" + "0" * 64, key))
+    # Without the content-identity match this would be the missing-row refusal.
+    with pytest.raises(JournalDamaged, match="probe manifest is not a valid durable manifest"):
+        retained(journal, key)
+
+
+def test_a_row_at_its_key_with_another_manifests_text_is_selected_and_refused(
+    manifest_worlds, journal,
+) -> None:
+    a, b, _c = manifest_worlds
+    key, _text = manifest_key_and_text(journal, a)
+    _other_key, other_text = manifest_key_and_text(journal, b)
+    with sqlite3.connect(journal._db_path) as writer:
+        writer.execute("UPDATE manifests SET manifest_json = ? WHERE manifest_hash = ?",
+                       (other_text, key))
+    # Without the relational-key match this would be the missing-row refusal.
+    with pytest.raises(JournalDamaged, match="probe manifest is not a valid durable manifest"):
+        retained(journal, key)
+
+
+def test_a_relocated_copy_of_a_manifest_is_a_second_durable_identity(
+    manifest_worlds, journal,
+) -> None:
+    a, _b, _c = manifest_worlds
+    key, text = manifest_key_and_text(journal, a)
+    assert retained(journal, key)[1] == text
+    with sqlite3.connect(journal._db_path) as writer:
+        writer.execute("INSERT INTO manifests (manifest_hash, manifest_json) VALUES (?, ?)",
+                       ("sha256:" + "1" * 64, text))
+    with pytest.raises(JournalDamaged, match="probe manifest has more than one durable identity"):
+        retained(journal, key)
+
+
+def test_a_failed_manifest_identity_is_never_remembered(
+    manifest_worlds, journal, monkeypatch,
+) -> None:
+    a, _b, _c = manifest_worlds
+    monkeypatch.setattr(sqlite3, "connect", functools.partial(sqlite3.connect,
+                                                              factory=RecordingConnection))
+    with journal._read() as connection:
+        proofs = snapshots._read_snapshot_proofs(connection)
+        runs.validated_run_world(connection, world_row(connection, a))
+        warm = dict(proofs.manifest_identities)
+        identity = connection.functions["constructicon_manifest_identity"]
+        calls = count_identities(monkeypatch)
+        for _ in range(3):
+            assert identity("{") is None
+        assert calls == Counter({"{": 3})
+        assert proofs.manifest_identities == warm
