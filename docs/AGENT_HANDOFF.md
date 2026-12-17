@@ -135,6 +135,38 @@ a Windows measurement was also running:
 Neither table was taken on an idle machine. Prior batch shape was not varied
 on Linux, so the shape effect is a Windows measurement only.
 
+One of the two scans is now cheaper. Since `f801a22`
+([#594](https://github.com/sushiHex/constructicon/pull/594)) a read snapshot
+computes each manifest's content identity once instead of once per lookup.
+The same two tables re-run at `f801a22`, medians of three in seconds, again
+not on an idle machine and not at the same machine load as the runs above.
+Windows, four-file batch after four prior batches:
+
+| Prior batch shape | submit | first reply | status |
+| --- | --- | --- | --- |
+| 1 file, answered | 17.71 | 19.49 | 7.10 |
+| 1 file, unanswered | 20.93 | 21.72 | 6.19 |
+| 4 files, all answered | 48.07 | 59.38 | 28.80 |
+| 4 files, unanswered | 52.99 | 51.51 | 16.19 |
+
+Linux, four-file batch, one-file answered prior batches:
+
+| Prior batches | submit | first reply | status |
+| --- | --- | --- | --- |
+| 0 | 7.64 | 8.17 | 2.92 |
+| 2 | 13.29 | 15.40 | 5.77 |
+| 4 | 20.27 | 22.49 | 7.91 |
+| 8 | 24.58 | 25.46 | 9.38 |
+
+The Linux row with no history is 17 to 30 percent slower than before, which
+is probably the load difference between the two sessions. History still
+costs: eight prior batches roughly triple every step on Linux, and prior
+batches of four answered files instead of one roughly triple submit and
+first reply and quadruple status on Windows. The
+creator prefilter and the per-lookup table scans are unchanged, so the
+advice above to start a new state directory when latency matters still
+stands.
+
 ## Offline advice packet for the deadline change (#579)
 
 On 2026-12-12 the packet producer ran offline at controller `dcc6e17` for
