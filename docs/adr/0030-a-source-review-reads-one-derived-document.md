@@ -120,7 +120,7 @@ Each approved window uses a fresh protected authority path and acquisition
 root. Acquisition ids, and so closure refs, are a function of run id, node
 path, binding and ownership epoch with no nonce
 (`src/constructicon/core/workspace.py:137-164`;
-`src/constructicon/substrate/git/acquisition.py:79-81`), and section 4 makes
+`src/constructicon/substrate/git/acquisition.py:52-53`), and section 4 makes
 the run id a function of the document. A second approved review of the same
 document would therefore reproduce the same ids, and must not meet an
 earlier window's closed authority. How an interrupted preparation is found
@@ -186,8 +186,8 @@ equality:
   issuing the record. No code infers or checks publication;
 - `exposure`, extended to say that the named file revisions, up to 65,536
   bytes, are sent to the vendor and may be sent more than once, and that the
-  receiving vendor account is the operator's bound store and is not verified
-  by this system (`0021:73-80`;
+  operator's login store is bound while the receiving vendor account is not
+  verified by this system (`0021:52-53`, `:73-80`;
   `src/constructicon/substrate/executors/claude_host.py:222`). ADR 0021's
   overage approval stays a prerequisite.
 
@@ -213,7 +213,9 @@ ADR 0026's two check points apply with these comparisons:
   its expected base and revision, the document digest and length from the
   guest-side check in section 3, and the SHA-256 of the actual instruction
   bytes. It never echoes a value it was sent. The supervisor refuses unless
-  each observation equals the record. The provider's own base checks
+  the observed revision equals the candidate permit's, since a standing
+  record cannot hold a revision, and every other observation equals the
+  record. The provider's own base checks
   (`claude_provider.py:378-381`, `:638-642`) compare against a value given
   at assembly (`claude_host.py:255-259`), so they bind the approval only if
   that value's observation is independent in this way.
@@ -291,8 +293,9 @@ obligations replace them:
 - **ADR 0025:198-202**, the Codex READ profile has no tools and no workspace,
   and the injection argument built on that;
 - **ADR 0025:369-371**, exactly one `turn/start`, and peer-received bytes
-  that contain no path. For this consumer the instruction still contains no
-  path; the turn shape is Claude's;
+  that contain no path. For this consumer the instruction contains no path
+  from the reviewed repository or the host, only the constant `review.txt`;
+  the turn shape is Claude's;
 - **ADR 0025:407-409**, the builder takes the bounded summary and nothing
   else;
 - **ADR 0026:169-174**, issuance from the reviewed advice selection.
@@ -300,9 +303,10 @@ obligations replace them:
 ## Guarantees at their real strength
 
 These are the guarantees intended once the construction below is built and
-proved. Today the existing READ machinery supplies only the callback limit
-and the worker's bounds. The one-file workspace, the guest-side byte check,
-the consumer's node and its reply handling do not exist.
+proved. Today the existing READ machinery supplies the single-execution,
+callback, expected-base and worker checks, and its fixture is a fixed
+one-file seed. The source-specific workspace, the guest-side byte check, the
+consumer's node and its reply handling do not exist.
 
 - **What the model can read.** One file of at most 65,536 bytes through one
   mediated read. This rests on the spent-before-work call, the provider's
@@ -328,8 +332,9 @@ the consumer's node and its reply handling do not exist.
   margin under consistent clocks and proves nothing about when the vendor
   received the bytes. Revocation after the second approval check does not
   stop the turn.
-- **Which account.** The vendor account that receives the document is the
-  operator's bound store and is not verified (`0021:73-80`).
+- **Which account.** The operator's login store is bound. The vendor
+  account that receives the document is not verified (`0021:52-53`,
+  `:73-80`).
 - **Publication.** That the revisions are published is the owner's statement
   in the record. No mechanism checks it.
 - **After receipt.** Vendor handling of the bytes is outside this system.
@@ -375,8 +380,8 @@ This is the larger assembly ADR 0025 foresaw. All of it is credential-free:
   that verifies it;
 - a Claude qualification and withdrawal boundary, a guest command
   descriptor and an installed entry for this consumer. The existing
-  boundary, command inventory and probes are fixed to the advice consumer
-  and Codex (`m9_qualification_boundary.py:54-57`;
+  boundary, command inventory and probes support M9 and the advice consumer,
+  both on Codex (`m9_qualification_boundary.py:54-57`, `:651-659`;
   `scripts/ops/m9_read_command.py:103-127`);
 - run closure for a Claude attempt. The existing closure requires the Codex
   attempt's fact shape and exactly one capability lease
@@ -451,3 +456,6 @@ authority from the owner.
 - This record was reviewed twice by an independent model against source,
   at `4e194fc` and at `afb199c`. The second review found the text unfit for
   a decision; its findings were checked against source and applied here.
+  One further pass over that correction found six wording and citation
+  errors, which are fixed. That pass could not see the second review's
+  list, so no reviewer has confirmed finding by finding that each is met.
