@@ -13,7 +13,9 @@ Accepted [ADR 0009](0009-git-authority.md),
 [ADR 0024](0024-retain-native-executor-metering.md),
 [ADR 0025](0025-consumer-runs-earn-a-permit.md) and
 [ADR 0026](0026-consumer-reads-spend-a-standing-approval.md) keep governing
-except for the clauses listed under "Superseded". No invariant changes.
+except for the clauses listed under "Superseded". No invariant is meant to
+change; that rests on the reading of I5 stated in section 3, which is one of
+the things acceptance would decide.
 
 ## Context
 
@@ -95,19 +97,45 @@ protected custody, trusted code:
 1. refuses unless the bytes' length and SHA-256 equal the approved values;
 2. creates the authority repository at a path that must be absent and writes
    the three objects, which are determined by the document;
-3. refuses unless the resulting commit id equals the approved review commit,
-   then creates the one target ref.
+3. refuses unless all three ids Git produced equal the ids computed from the
+   document without Git, and the stored commit body, tree listing and blob
+   bytes read back equal to the expected ones. The merged derivation already
+   checks this way (`examples/change_review_commit.py:175-182`, `:197-216`).
+   A commit id alone is not enough: a commit body can name child ids whose
+   objects were never stored with the expected content;
+4. refuses unless the commit id equals the approved review commit, then
+   creates the one target ref.
 
 The comparison happens where the bytes are read from, so a host-side check
 is not asked to vouch for guest bytes.
 
+This transfer is operator provisioning of a guest. It happens outside graph
+execution and channel transport, and the graph receives the text only through
+its admitted Git-backed workspace. On that reading I5's rule that code
+crosses as `GitRef` (`docs/INVARIANTS.md:22-24`) is not changed. If the
+transfer is instead judged to be a graph data-plane crossing, this record
+changes an invariant and must say so before it is accepted.
+
+Each approved window uses a fresh protected authority path and acquisition
+root. Acquisition ids, and so closure refs, are a function of run id, node
+path, binding and ownership epoch with no nonce
+(`src/constructicon/core/workspace.py:137-164`;
+`src/constructicon/substrate/git/acquisition.py:79-81`), and section 4 makes
+the run id a function of the document. A second approved review of the same
+document would therefore reproduce the same ids, and must not meet an
+earlier window's closed authority. How an interrupted preparation is found
+and recovered without reopening a closure is construction to be designed.
+
 The authority is not removed afterwards. Closing a Git-backed acquisition
 writes an empty blob and a closure ref into the authority
 (`src/constructicon/substrate/git/acquisition.py:118-146`;
-`claude_provider.py:798-816`), and ADR 0018 forbids collecting that marker
-(`docs/adr/0018-live-executors-are-leased-contained-processes.md:125-134`).
-The repository therefore stays in guest custody under ADR 0018's existing
-rule. It holds only text the approval declares published.
+`claude_provider.py:798-816`). ADR 0018 retains guard inodes with closure
+markers and says the marker "never reopens and has no initial GC"
+(`docs/adr/0018-live-executors-are-leased-contained-processes.md:125-134`,
+`:263-264`). The repository therefore stays in guest custody under ADR
+0018's existing rule. Its only reviewed source payload is the approved
+document; Git metadata, closure markers and custody guards are kept beside
+it.
 
 ### 4. The instruction carries digests, never source
 
@@ -123,11 +151,22 @@ SHA-256 of the instruction, and the guard refuses unless the rebuilt
 instruction yields the run's identity
 (`change_review_advice.py:294-295`, `:313-321`; `0025:145-146`).
 
+Run identity therefore names document content, not where it came from. Two
+subjects with different paths or revisions can yield the same document and
+review commit while their subject digests differ
+(`tests/e2e/test_change_review_commit.py:162-167`), and they would share a
+run id. The approval tells them apart; the run id does not. The selection,
+the run closure and the private reply delivery must each bind the approval's
+digest and its exact `before`, `after` and `path`, independently of the run
+id, so that advice is never returned against the wrong request.
+
 ### 5. The approval names one exact subject
 
 The consumer has its own closed record schema; ADR 0026's record cannot hold
-it, because that schema fixes the consumer, the Codex grants and the
-instruction bound (`scripts/ops/m9_owner_approval.py:143-164`), and its
+it. That schema fixes the consumer and the instruction bound
+(`scripts/ops/m9_owner_approval.py:143-164`), the reviewed selection and
+candidate checks fix the Codex grants
+(`scripts/ops/m9_qualification_boundary.py:54`, `:297`), and the record's
 `capability` pin is a constant that does not move with the workspace
 (`change_review_advice.py:104`). The value that does move, the provider
 revision (`claude_provider.py:155-164`), is forbidden in a standing record
@@ -146,7 +185,11 @@ equality:
   (`m9_owner_approval.py:43`, `:162`) it is a statement the owner makes by
   issuing the record. No code infers or checks publication;
 - `exposure`, extended to say that the named file revisions, up to 65,536
-  bytes, are sent to the vendor and may be sent more than once.
+  bytes, are sent to the vendor and may be sent more than once, and that the
+  receiving vendor account is the operator's bound store and is not verified
+  by this system (`0021:73-80`;
+  `src/constructicon/substrate/executors/claude_host.py:222`). ADR 0021's
+  overage approval stays a prerequisite.
 
 `max_runs` is 1. The record carries no host path: the `ReviewSubject` model
 holds the source repository's absolute path
@@ -155,20 +198,42 @@ stay local derivation values.
 
 ADR 0026's two check points apply with these comparisons:
 
-- **(a) Before any process.** After the window holds `active`, the supervisor
-  recomputes the document from `before`, `after` and `path` in memory and
-  refuses unless its digest, length and commit id equal the record's.
-  Nothing is written before `active` is held, so a crash here leaves no
-  untracked state.
-- **(b) After qualification.** The guest's printed pins must show the
-  record's `review_commit` as the provider's expected base, the record's
-  document digest and length from the guest-side check in section 3, and the
-  record's `instruction_sha256` computed from the actual instruction bytes.
+- **(a) Before any guest or transport process.** The existing window takes
+  `active` and then checks the approval without starting a process
+  (`scripts/ops/m9_read_window.py:223-229`). For this consumer a second step
+  follows under `active`: the supervisor recomputes the document from
+  `before`, `after` and `path` and refuses unless its digest, length and
+  commit id equal the record's. That derivation runs local Git processes
+  (`examples/change_review_commit.py:118-126`), so it is not process-free;
+  it is bounded, local and before anything touches the guest. What the
+  window's markers record when the derivation fails is construction to be
+  defined.
+- **(b) After qualification.** The supervisor holds the approved values from
+  the record. The guest reports what its assembled provider actually holds:
+  its expected base and revision, the document digest and length from the
+  guest-side check in section 3, and the SHA-256 of the actual instruction
+  bytes. It never echoes a value it was sent. The supervisor refuses unless
+  each observation equals the record. The provider's own base checks
+  (`claude_provider.py:378-381`, `:638-642`) compare against a value given
+  at assembly (`claude_host.py:255-259`), so they bind the approval only if
+  that value's observation is independent in this way.
 
 The per-run READ permit is minted as today and pins the provider revision,
-which incorporates the base (`0025:107-112`). Its expiry is capped at the
-record's `not_after` minus the turn timeout, so a turn admitted at the last
-moment cannot read after the approval expires.
+which incorporates the base (`0025:107-112`). Its expiry must be no later
+than the record's `not_after` minus the turn timeout. The provider rechecks
+permit expiry through the turn, including before it returns the reply
+(`claude_provider.py:319-332`, `:480-488`). Under consistent clocks this
+reserves a margin of one turn. It does not prove when the vendor received
+the bytes: there is no atomic check-and-disclose step and no bound on clock
+error between machines. Today's mint takes an expiry in hours and nothing
+checks such a cap (`src/constructicon/api/claude_qualification.py:214-225`).
+
+Revocation takes effect at the two approval checks. After the second check
+the window rechecks time, live pins and park requests but does not reread
+the record or its revocation marker (`m9_read_window.py:310-321`,
+`:362-379`), and the guest holds the permit, not the record. A revocation
+made after the second check does not stop a placed permit or a turn in
+progress.
 
 Issuing the record is the owner approving one exact dispatch before the
 window, without a timer. The owner approves digests of revisions named by
@@ -204,18 +269,40 @@ Claude READ profile; ADR 0021's single-operator restriction
 Only for the `change-review-source` consumer:
 
 - **ADR 0025:234-238** and **:447-449**, which leave a Claude route and a
-  second consumer undecided, and **:436-443**, which names the advice graph as
-  the one added use of the READ permit. This record adds one more.
+  second consumer undecided, and **:436-443** and **:316-318**, which name
+  the advice graph as the one added use of the READ permit. This record adds
+  one more.
 - **ADR 0025:104-106**, assembly only through the Codex operator provider,
   and **:189-195**, the summary instruction and its 8,192-byte bound.
-- **ADR 0026:49**, `consumer` only `change-review-advice`; **:58-62** and
-  **:188-190**, the instruction class; **:65**, `max_runs` of at least 1;
-  **:248-249**, "Instruction class, not instruction digest".
-- **ADR 0027:72-74**, "Source text and AST dumps remain local". One derived
-  document leaves through the mediated read. The clause's rule for the
-  instruction is kept.
+- **ADR 0026:49**, **:160-163** and **:248-251**, one consumer,
+  `change-review-advice`; **:58-62**, **:188-190** and **:223-226**, the
+  instruction class and "the owner approves its class, not the text";
+  **:63**, `max_runs` of at least 1, narrowed here to exactly 1;
+  **:65-66**, the exact `exposure` literal, extended here.
+- **ADR 0027:72-74**, "Source text and AST dumps remain local", and
+  **:138-139**, "source/diffs remain excluded". One derived document leaves
+  through the mediated read. Both stay true of the advice consumer and of
+  every instruction.
+
+These clauses describe the advice consumer or the Codex route and stay true
+of them unchanged. They do not describe this consumer, and its own proof
+obligations replace them:
+
+- **ADR 0025:198-202**, the Codex READ profile has no tools and no workspace,
+  and the injection argument built on that;
+- **ADR 0025:369-371**, exactly one `turn/start`, and peer-received bytes
+  that contain no path. For this consumer the instruction still contains no
+  path; the turn shape is Claude's;
+- **ADR 0025:407-409**, the builder takes the bounded summary and nothing
+  else;
+- **ADR 0026:169-174**, issuance from the reviewed advice selection.
 
 ## Guarantees at their real strength
+
+These are the guarantees intended once the construction below is built and
+proved. Today the existing READ machinery supplies only the callback limit
+and the worker's bounds. The one-file workspace, the guest-side byte check,
+the consumer's node and its reply handling do not exist.
 
 - **What the model can read.** One file of at most 65,536 bytes through one
   mediated read. This rests on the spent-before-work call, the provider's
@@ -233,7 +320,16 @@ Only for the `change-review-source` consumer:
 - **Injection.** The document is untrusted text. It cannot obtain a second
   read, and the reply is never parsed for control. It can change the advice
   text, and it can make the turn fail, for example by provoking a second tool
-  call. A failed turn spends the record's one run and suspends it.
+  call. A dispatched turn that fails spends the record's one run and
+  suspends it, as the window does for its supported consumers today
+  (`m9_read_window.py:343-355`, `:467-474`); a refusal before the slot is
+  claimed spends nothing.
+- **Time and revocation.** The permit's capped expiry reserves one turn's
+  margin under consistent clocks and proves nothing about when the vendor
+  received the bytes. Revocation after the second approval check does not
+  stop the turn.
+- **Which account.** The vendor account that receives the document is the
+  operator's bound store and is not verified (`0021:73-80`).
 - **Publication.** That the revisions are published is the owner's statement
   in the record. No mechanism checks it.
 - **After receipt.** Vendor handling of the bytes is outside this system.
@@ -270,22 +366,56 @@ This is the larger assembly ADR 0025 foresaw. All of it is credential-free:
   selection for this consumer (the qualification boundary fixes the advice
   consumer and Codex grants, `scripts/ops/m9_qualification_boundary.py:283-300`,
   `:517-528`);
-- the document transfer and guest-side rebuild of section 3;
+- the document transfer, the guest-side rebuild with its three-object
+  verification, and the per-window authority namespace of section 3;
+- a source-specific workspace and provider assembly. The existing Claude
+  fixture binds its own literal base, custody and workspace
+  (`src/constructicon/api/_claude_read_fixture.py:27-29`, `:155-171`);
+- a mint that takes the capped expiry of section 5 and a candidate check
+  that verifies it;
+- a Claude qualification and withdrawal boundary, a guest command
+  descriptor and an installed entry for this consumer. The existing
+  boundary, command inventory and probes are fixed to the advice consumer
+  and Codex (`m9_qualification_boundary.py:54-57`;
+  `scripts/ops/m9_read_command.py:103-127`);
 - run closure for a Claude attempt. The existing closure requires the Codex
   attempt's fact shape and exactly one capability lease
-  (`scripts/ops/m9_read_closure.py:209-240`); a Claude READ also holds a
-  workspace, so how many leases it closes with is to be established;
+  (`scripts/ops/m9_read_closure.py:209-240`). The Claude assembly leases two
+  bindings, the executor and the contained workspace
+  (`src/constructicon/api/claude_qualification.py:94-97`, `:163-172`), so a
+  two-lease closure is the expected shape and needs its own proof;
+- private reply delivery. The Claude adapter returns a raw reply
+  (`claude_read.py:1320-1322`) while the advice node and the reply tools
+  expect the Codex output and the advice payload
+  (`change_review_advice.py:332`; `scripts/ops/change_review_reply.py:269-278`).
+  This consumer needs a bounded, nonempty raw-reply contract, a private
+  collector bound to the subject as section 4 requires, and stated custody
+  for every capture that holds reply text. Batch handback is either built
+  for it or excluded from the route;
 - moving the derivation out of `examples/` where code under `src/` must
   import it.
 
-Proof would be mutation-checked refusals for every comparison in sections 3
-and 5, and a rehearsal on the fixture lane that counts each substitution.
+Proof would cover ADR 0025's applicable obligations (`0025:365-376`) and
+I7's fault injection at every completion boundary
+(`docs/INVARIANTS.md:28-30`), not only refusals:
+
+- mutation-checked refusals for every comparison in sections 3 and 5,
+  including a swapped object under an expected id and a swapped subject with
+  an identical document;
+- an accepting end-to-end run against a scripted Claude peer in which the
+  bytes delivered at the read callback equal the approved document,
+  including a document of exactly 65,536 bytes;
+- expiry and revocation interleavings, crash recovery, the two-lease closure
+  and private reply collection;
+- a rehearsal on the fixture lane that counts each substitution.
 
 ## Before any dispatch
 
-Acceptance of this record, then separately: construction and its proof, a
-Claude READ lane qualified for this route, an issued record for one named
-subject, a per-run permit, and explicit live authority from the owner.
+Acceptance of this record settles the architecture only. It does not by
+itself authorize construction. Then separately: authority to build,
+construction and its proof, a Claude READ lane qualified for this route, an
+issued record for one named subject, a per-run permit, and explicit live
+authority from the owner.
 
 ## Not decided, not verified
 
@@ -299,6 +429,25 @@ subject, a per-run permit, and explicit live authority from the owner.
   (`scripts/ops/claude_read_session.py:157-199`); its fit is not examined.
 - Whether a Claude reader does as well on the document as the comparison's
   readers did.
-- This record was reviewed once by an independent model against source at
-  `4e194fc`. The claims it challenged were corrected here; the corrected text
-  has not been reviewed again.
+- Whether a model reads the exact v1 serialization well. The document is a
+  byte-count header followed by the before bytes and the after bytes with no
+  delimiter between them (`examples/change_review_commit.py:125-126`). If
+  the before text lacks a final newline its last line joins the first line
+  of the after text, and byte counts differ from character counts for
+  multibyte text. The comparison is not shown to have used this exact
+  serialization. An offline evaluation on the serialized document, with
+  those cases and with misleading embedded headers, is needed before the
+  comparison is cited for this format.
+- An inherited question about launch identity. ADR 0018 says no absolute
+  host path enters the digest (`0018:147`), while the Claude provider's
+  configuration digest includes the workspace authority's repository id,
+  which is the repository path as given
+  (`claude_provider.py:155-164`; `src/constructicon/substrate/git/authority.py:260`,
+  `:281`). This predates this record and is not examined here. It needs a
+  disposition before this route claims to follow ADR 0018's identity rule.
+- The owner delegation, the comparison protocol and its result are recorded
+  only in the linked issue comments. Neither independent review could read
+  them, so neither confirms them.
+- This record was reviewed twice by an independent model against source,
+  at `4e194fc` and at `afb199c`. The second review found the text unfit for
+  a decision; its findings were checked against source and applied here.
