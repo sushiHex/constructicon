@@ -602,3 +602,67 @@ def test_a_failed_manifest_identity_is_never_remembered(
             assert identity("{") is None
         assert calls == Counter({"{": 3})
         assert proofs.manifest_identities == warm
+
+
+def visible_store(connection):
+    """Every manifest row and every schema object, main and TEMP alike."""
+    return (
+        connection.execute("SELECT rowid, * FROM manifests ORDER BY rowid").fetchall(),
+        connection.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name").fetchall(),
+        connection.execute("SELECT type, name FROM sqlite_temp_master ORDER BY name").fetchall(),
+    )
+
+
+def write_through_blob(connection, rowid):
+    with connection.blobopen("manifests", "manifest_json", rowid) as blob:
+        blob.write(b"X")
+
+
+REWRITE = "UPDATE manifests SET manifest_json = 'rewritten' WHERE rowid = ?"
+
+
+@pytest.mark.parametrize("write", [
+    pytest.param(lambda c, rowid: c.execute(REWRITE, (rowid,)), id="update"),
+    # Left undrained: a pending RETURNING write is invisible to the change counter.
+    pytest.param(lambda c, rowid: c.execute(REWRITE + " RETURNING rowid", (rowid,)),
+                 id="returning"),
+    pytest.param(lambda c, _: c.execute("CREATE TEMP TABLE manifests (manifest_json TEXT)"),
+                 id="temp-shadow"),
+    pytest.param(write_through_blob, id="blob"),
+    pytest.param(lambda c, _: c.execute("DROP TABLE manifests"), id="drop"),
+])
+def test_every_write_inside_a_journal_read_is_refused_by_sqlite(
+    manifest_worlds, journal, write,
+) -> None:
+    with journal._read() as connection:
+        rowid = connection.execute("SELECT min(rowid) FROM manifests").fetchone()[0]
+        before = visible_store(connection)
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            write(connection, rowid)
+        assert visible_store(connection) == before
+
+
+def test_the_open_time_audit_runs_on_a_query_only_connection(
+    manifest_worlds, journal, monkeypatch,
+) -> None:
+    seen = []
+    audit = SqliteJournal._validate_v7_fact_inventory
+
+    def recording(connection, **kwargs):
+        seen.append(connection.execute("PRAGMA query_only").fetchone()[0])
+        return audit(connection, **kwargs)
+
+    monkeypatch.setattr(SqliteJournal, "_validate_v7_fact_inventory", staticmethod(recording))
+    SqliteJournal(journal._db_path)
+    assert seen == [1]
+
+
+def test_a_write_transaction_still_writes_after_a_journal_read(manifest_worlds, journal) -> None:
+    with journal._read() as connection:
+        rowid = connection.execute("SELECT min(rowid) FROM manifests").fetchone()[0]
+    with journal._txn() as connection:
+        connection.execute(REWRITE, (rowid,))
+    with journal._read() as connection:
+        assert connection.execute(
+            "SELECT manifest_json FROM manifests WHERE rowid = ?", (rowid,)
+        ).fetchone()[0] == "rewritten"
