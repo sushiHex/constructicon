@@ -172,46 +172,27 @@ def read_snapshot(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection
 
     The transaction is deferred, so the snapshot is taken by the first statement
     and held until the block ends. It is released by rollback rather than commit
-    because a read has nothing to commit.
-
-    SQLite refuses every write for the whole scope: `query_only` is set before
-    BEGIN and its previous value restored after rollback, on every exit. A
-    connection that is already query-only, or whose own authorizer refuses to
-    read `query_only`, is left exactly as it was found.
+    because a read has nothing to commit. The journal's callers run it on a
+    query-only connection, so SQLite refuses a reader's writes.
 
     A caller already inside a write transaction holds a snapshot by definition
     and must not open a second one.
 
     This synchronous scope owns BEGIN and rollback. Consumers must not commit,
-    restart the transaction, clear `query_only`, or retain its proof context
-    beyond this scope.
+    restart the transaction, or retain its proof context beyond this scope.
     """
 
+    connection.execute("BEGIN")
+    proofs = _ReadSnapshotProofs(connection, get_ident(), connection.total_changes)
+    token = _READ_SNAPSHOT_PROOFS.set(proofs)
     try:
-        writable = not connection.execute("PRAGMA query_only").fetchone()[0]
-    except sqlite3.DatabaseError as exc:
-        # The connection's own authorizer refused the read: its policy governs
-        # this connection, so no pragma is issued and it is left as found.
-        if exc.sqlite_errorcode != sqlite3.SQLITE_AUTH or str(exc) != "not authorized":
-            raise
-        writable = False
-    if writable:
-        connection.execute("PRAGMA query_only=ON")
-    try:
-        connection.execute("BEGIN")
-        proofs = _ReadSnapshotProofs(connection, get_ident(), connection.total_changes)
-        token = _READ_SNAPSHOT_PROOFS.set(proofs)
-        try:
-            yield connection
-        finally:
-            proofs.active = False
-            proofs.worlds.clear()
-            proofs.manifest_identities.clear()
-            _READ_SNAPSHOT_PROOFS.reset(token)
-            connection.rollback()
+        yield connection
     finally:
-        if writable:
-            connection.execute("PRAGMA query_only=OFF")
+        proofs.active = False
+        proofs.worlds.clear()
+        proofs.manifest_identities.clear()
+        _READ_SNAPSHOT_PROOFS.reset(token)
+        connection.rollback()
 
 
 @dataclass(frozen=True)
@@ -584,6 +565,7 @@ class _SqliteBase:
 
         conn = self._connect()
         try:
+            conn.execute("PRAGMA query_only=ON")
             with read_snapshot(conn):
                 yield conn
         finally:

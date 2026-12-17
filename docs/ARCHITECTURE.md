@@ -886,14 +886,16 @@ proof; lifecycle, liveness, actor and row-specific provenance checks remain
 outside it. It also remembers successful manifest content identities, keyed by
 a SHA-256 of their exact text, under the same lifetime and invalidation rule.
 The scope is bound to one connection, thread and owned transaction and clears
-before rollback on every exit. Reuse requires read-only consumers, and SQLite
-enforces it: `query_only` is on for the whole scope, so every row, schema, TEMP
-and blob write is refused, and its previous value returns after rollback.
-Outside that guard a consumer could still commit or restart the transaction,
-register functions, ATTACH, or clear `query_only` itself; a connection whose
-own authorizer denies reading `query_only` is left under that authorizer's
-policy. As a defence, reuse is disabled permanently once SQLite's total-change
-counter moves or the transaction is lost.
+before rollback on every exit. Reuse requires read-only consumers. The
+journal's read snapshots run on query-only connections set by the connection's
+owner, so SQLite refuses row, schema and TEMP writes and opening a writable
+blob handle. Outside that guard remain committing or restarting the owned
+transaction, registering functions, ATTACH, clearing `query_only`, a writable
+blob handle opened earlier, and a direct caller of `read_snapshot` on a
+writable connection. As a defence, reuse is disabled permanently once SQLite's
+total-change counter moves or the transaction is lost; that check does not see
+every write, such as an unfinished `RETURNING` statement or incremental blob
+output.
 External commits leave the existing WAL view coherent; the next view proves
 its world afresh. Defensive copies protect nested manifest and input mappings.
 Write transactions and unowned transactions do not use this reuse path. Opening

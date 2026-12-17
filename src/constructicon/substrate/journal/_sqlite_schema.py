@@ -434,6 +434,7 @@ class _SqliteSchemaMixin:
                 # many statements. Without one snapshot a writer committing
                 # between two of them makes a healthy store fail to open, and
                 # ADR 0016 forbids healing on open — so that refusal is final.
+                connection.execute("PRAGMA query_only=ON")
                 with read_snapshot(connection):
                     self._validate_v7_fact_inventory(connection, capability_provenance=True)
         finally:

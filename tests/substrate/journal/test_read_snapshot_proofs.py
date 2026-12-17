@@ -161,7 +161,7 @@ def test_publish_and_hit_copies_protect_nested_inputs_manifest_and_creation_plan
 
 
 @pytest.mark.parametrize("dependency", ["manifest", "command"])
-def test_own_write_is_refused_and_a_cleared_guard_still_ends_reuse(
+def test_own_write_invalidates_even_when_all_seven_world_fields_stay_unchanged(
     created_worlds, journal, monkeypatch, dependency,
 ) -> None:
     run_id, _legacy = created_worlds
@@ -192,16 +192,6 @@ def test_own_write_is_refused_and_a_cleared_guard_still_ends_reuse(
                 ).fetchone()[0]
                 sql = "UPDATE commands SET request_json = ? WHERE command_id = ?"
                 replacement = "{}"
-            # SQLite refuses the write, so the proof stays sound and is reused.
-            with pytest.raises(sqlite3.OperationalError, match="readonly"):
-                connection.execute(sql, (replacement, key))
-            assert snapshots._read_snapshot_proofs(connection) is proofs
-            assert runs.validated_run_world(connection, row).run_id == run_id
-            assert connection_counts(calls, connection) == {run_id: 1}
-
-            # A consumer that clears the guard itself is outside it; the
-            # change counter still ends all reuse in this view.
-            connection.execute("PRAGMA query_only=OFF")
             connection.execute(sql, (replacement, key))
             assert tuple(world_row(connection, run_id)[name] for name in WORLD_FIELDS) == before
             with pytest.raises(JournalDamaged):
@@ -483,25 +473,14 @@ def test_own_dml_and_write_transactions_never_use_remembered_identities(
             runs.validated_run_world(connection, world_row(connection, a))
             warmed = sum(calls.values())
             assert warmed and proofs.manifest_identities
-            dml = (
+            # Same bytes, but connection-local DML ends all reuse in this view.
+            connection.execute(
                 "UPDATE manifests SET manifest_json = manifest_json WHERE manifest_hash ="
-                " (SELECT manifest_hash FROM runs WHERE run_id = ?)"
+                " (SELECT manifest_hash FROM runs WHERE run_id = ?)", (b,),
             )
-            # SQLite refuses the DML, so remembered identities stay in use.
-            with pytest.raises(sqlite3.OperationalError, match="readonly"):
-                connection.execute(dml, (b,))
-            # B evicts A's world, so A is proven again from remembered identities.
-            runs.validated_run_world(connection, world_row(connection, b))
-            base = sum(calls.values())
-            runs.validated_run_world(connection, world_row(connection, a))
-            assert sum(calls.values()) == base and proofs.disabled is False
-            # A consumer that clears the guard itself is outside it: same
-            # bytes, but connection-local DML ends all reuse in this view.
-            connection.execute("PRAGMA query_only=OFF")
-            connection.execute(dml, (b,))
-            for round_ in (1, 2):
+            for round_ in (2, 3):
                 runs.validated_run_world(connection, world_row(connection, a))
-                assert sum(calls.values()) == base + round_ * warmed
+                assert sum(calls.values()) == round_ * warmed
             assert proofs.disabled is True and proofs.manifest_identities == {}
     finally:
         connection.close()
@@ -625,10 +604,6 @@ def test_a_failed_manifest_identity_is_never_remembered(
         assert proofs.manifest_identities == warm
 
 
-def query_only(connection) -> int:
-    return connection.execute("PRAGMA query_only").fetchone()[0]
-
-
 def visible_store(connection):
     """Every manifest row and every schema object, main and TEMP alike."""
     return (
@@ -643,120 +618,51 @@ def write_through_blob(connection, rowid):
         blob.write(b"X")
 
 
-SNAPSHOT_WRITES = {
-    "update": lambda c, rowid: c.execute(
-        "UPDATE manifests SET manifest_json = 'rewritten' WHERE rowid = ?", (rowid,)),
-    # Refused at execute, so no undrained cursor can leave a pending write.
-    "returning": lambda c, rowid: c.execute(
-        "UPDATE manifests SET manifest_json = 'rewritten' WHERE rowid = ? RETURNING rowid",
-        (rowid,)),
-    "temp-shadow": lambda c, _: c.execute("CREATE TEMP TABLE manifests (manifest_json TEXT)"),
-    "blob": write_through_blob,
-    "drop": lambda c, _: c.execute("DROP TABLE manifests"),
-}
+REWRITE = "UPDATE manifests SET manifest_json = 'rewritten' WHERE rowid = ?"
 
 
-@pytest.mark.parametrize("write", SNAPSHOT_WRITES)
-def test_every_write_inside_an_owned_snapshot_is_refused_by_sqlite(
+@pytest.mark.parametrize("write", [
+    pytest.param(lambda c, rowid: c.execute(REWRITE, (rowid,)), id="update"),
+    # Left undrained: a pending RETURNING write is invisible to the change counter.
+    pytest.param(lambda c, rowid: c.execute(REWRITE + " RETURNING rowid", (rowid,)),
+                 id="returning"),
+    pytest.param(lambda c, _: c.execute("CREATE TEMP TABLE manifests (manifest_json TEXT)"),
+                 id="temp-shadow"),
+    pytest.param(write_through_blob, id="blob"),
+    pytest.param(lambda c, _: c.execute("DROP TABLE manifests"), id="drop"),
+])
+def test_every_write_inside_a_journal_read_is_refused_by_sqlite(
     manifest_worlds, journal, write,
 ) -> None:
-    connection = journal._connect()
-    try:
-        with snapshots.read_snapshot(connection):
-            proofs = snapshots._read_snapshot_proofs(connection)
-            assert proofs is not None
-            rowid = connection.execute("SELECT min(rowid) FROM manifests").fetchone()[0]
-            before = visible_store(connection)
-            with pytest.raises(sqlite3.OperationalError, match="readonly"):
-                SNAPSHOT_WRITES[write](connection, rowid)
-            assert visible_store(connection) == before
-            assert snapshots._read_snapshot_proofs(connection) is proofs
-    finally:
-        connection.close()
-
-
-@pytest.mark.parametrize("leave", ["normally", "by-exception"])
-def test_the_snapshot_restores_a_writable_connection_on_every_exit(
-    manifest_worlds, journal, leave,
-) -> None:
-    connection = journal._connect()
-    try:
-        assert query_only(connection) == 0
-        if leave == "normally":
-            with snapshots.read_snapshot(connection):
-                assert query_only(connection) == 1
-        else:
-            with pytest.raises(RuntimeError, match="leave"), snapshots.read_snapshot(connection):
-                assert query_only(connection) == 1
-                raise RuntimeError("leave")
-        assert query_only(connection) == 0 and not connection.in_transaction
-        changes = connection.total_changes
-        connection.execute("UPDATE manifests SET manifest_json = manifest_json")
-        assert connection.total_changes > changes
-        connection.rollback()
-    finally:
-        connection.close()
-
-
-@pytest.mark.parametrize("leave", ["normally", "by-exception"])
-def test_an_already_query_only_connection_stays_query_only(
-    manifest_worlds, journal, leave,
-) -> None:
-    connection = journal._connect()
-    try:
-        connection.execute("PRAGMA query_only=ON")
-        if leave == "normally":
-            with snapshots.read_snapshot(connection):
-                assert query_only(connection) == 1
-        else:
-            with pytest.raises(RuntimeError, match="leave"), snapshots.read_snapshot(connection):
-                raise RuntimeError("leave")
-        assert query_only(connection) == 1
+    with journal._read() as connection:
+        rowid = connection.execute("SELECT min(rowid) FROM manifests").fetchone()[0]
+        before = visible_store(connection)
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
-            connection.execute("UPDATE manifests SET manifest_json = manifest_json")
-    finally:
-        connection.close()
+            write(connection, rowid)
+        assert visible_store(connection) == before
 
 
-def deny_pragmas(action, *_):
-    return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_PRAGMA else sqlite3.SQLITE_OK
-
-
-@pytest.mark.parametrize("leave", ["normally", "by-exception"])
-def test_a_connection_whose_authorizer_denies_the_pragma_is_left_under_its_policy(
-    manifest_worlds, journal, leave,
+def test_the_open_time_audit_runs_on_a_query_only_connection(
+    manifest_worlds, journal, monkeypatch,
 ) -> None:
-    connection = journal._connect()
-    try:
-        connection.execute("PRAGMA query_only=ON")
-        connection.set_authorizer(deny_pragmas)
-        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
-            connection.execute("PRAGMA query_only")
-        if leave == "normally":
-            with snapshots.read_snapshot(connection):
-                assert snapshots._read_snapshot_proofs(connection) is not None
-                assert connection.execute("SELECT count(*) FROM manifests").fetchone()[0] == 3
-        else:
-            with pytest.raises(RuntimeError, match="leave"), snapshots.read_snapshot(connection):
-                raise RuntimeError("leave")
-        assert not connection.in_transaction
-        # The pragma cannot be read here, so a refused write proves query-only.
-        with pytest.raises(sqlite3.OperationalError, match="readonly"):
-            connection.execute("UPDATE manifests SET manifest_json = manifest_json")
-    finally:
-        connection.close()
+    seen = []
+    audit = SqliteJournal._validate_v7_fact_inventory
+
+    def recording(connection, **kwargs):
+        seen.append(connection.execute("PRAGMA query_only").fetchone()[0])
+        return audit(connection, **kwargs)
+
+    monkeypatch.setattr(SqliteJournal, "_validate_v7_fact_inventory", staticmethod(recording))
+    SqliteJournal(journal._db_path)
+    assert seen == [1]
 
 
-def test_any_other_failure_to_read_the_pragma_propagates(manifest_worlds, journal) -> None:
-    connection = journal._connect()
-    try:
-        # Interrupt only the first statement, the pragma read, and nothing after.
-        interrupts = iter([1])
-        connection.set_progress_handler(lambda: next(interrupts, 0), 1)
-        with pytest.raises(sqlite3.OperationalError, match="interrupted"), \
-                snapshots.read_snapshot(connection):
-            pytest.fail("entered a snapshot whose guard state was unknown")
-        connection.set_progress_handler(None, 1)
-        assert query_only(connection) == 0 and not connection.in_transaction
-    finally:
-        connection.close()
+def test_a_write_transaction_still_writes_after_a_journal_read(manifest_worlds, journal) -> None:
+    with journal._read() as connection:
+        rowid = connection.execute("SELECT min(rowid) FROM manifests").fetchone()[0]
+    with journal._txn() as connection:
+        connection.execute(REWRITE, (rowid,))
+    with journal._read() as connection:
+        assert connection.execute(
+            "SELECT manifest_json FROM manifests WHERE rowid = ?", (rowid,)
+        ).fetchone()[0] == "rewritten"
