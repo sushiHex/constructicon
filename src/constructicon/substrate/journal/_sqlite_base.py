@@ -172,8 +172,8 @@ def read_snapshot(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection
 
     The transaction is deferred, so the snapshot is taken by the first statement
     and held until the block ends. It is released by rollback rather than commit
-    because a read has nothing to commit: anything a reader wrote would be a
-    defect, and discarding it is the honest outcome.
+    because a read has nothing to commit. The journal's callers run it on a
+    query-only connection, so SQLite refuses a reader's writes.
 
     A caller already inside a write transaction holds a snapshot by definition
     and must not open a second one.
@@ -565,6 +565,7 @@ class _SqliteBase:
 
         conn = self._connect()
         try:
+            conn.execute("PRAGMA query_only=ON")
             with read_snapshot(conn):
                 yield conn
         finally:
