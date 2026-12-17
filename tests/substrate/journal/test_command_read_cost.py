@@ -14,18 +14,23 @@ absence — that check is wholly in SQL and proves nothing by projecting.
 
 from __future__ import annotations
 
+import re
+import sqlite3
+from contextlib import closing
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from constructicon.core.control import (
     OPERATE_SCOPE,
     AuthenticatedActor,
+    command_id_for,
     command_request_hash,
 )
 from constructicon.core.errors import JournalDamaged
 from constructicon.core.identity import JsonValue
-from constructicon.substrate.journal import _sqlite_commands
+from constructicon.substrate.journal import _sqlite_base, _sqlite_commands
 from constructicon.substrate.journal.sqlite import SqliteJournal
 
 ACTOR = AuthenticatedActor(
@@ -164,3 +169,227 @@ def test_a_bounded_lookup_still_refuses_an_erased_command(
 
     with pytest.raises(JournalDamaged, match="missing or precedes its sealed phase"):
         journal.latest_command_key(operation="runs_cancel")
+
+
+# One lookup by id selects by two keys: the relational `command_id` column and
+# the identity derived from the row's own (actor, operation, key). A row whose
+# identity cannot be derived at all is selected by every lookup, because nothing
+# can say it is not the command asked for. These pin what that selection feeds.
+
+# The selector `command_for_id` used before it asked the derived identity once.
+# Kept verbatim as the reference the current selector must agree with.
+_REFERENCE_SELECTOR = (
+    "SELECT * FROM commands WHERE command_id = ?"
+    " OR constructicon_command_id(actor_id, operation, idempotency_key) = ?"
+    " OR constructicon_command_id(actor_id, operation, idempotency_key) IS NULL"
+)
+
+
+def _make_underivable(database: Path, command_id: str) -> None:
+    """Store the key as a BLOB: TEXT affinity keeps it, the UDF refuses it."""
+
+    with closing(sqlite3.connect(database)) as connection, connection:
+        changed = connection.execute(
+            "UPDATE commands SET idempotency_key = CAST(idempotency_key AS BLOB)"
+            " WHERE command_id = ?",
+            (command_id,),
+        ).rowcount
+    assert changed == 1
+
+
+def _rekey(database: Path, command_id: str, wrong: str) -> None:
+    with closing(sqlite3.connect(database)) as connection, connection:
+        changed = connection.execute(
+            "UPDATE commands SET command_id = ? WHERE command_id = ?",
+            (wrong, command_id),
+        ).rowcount
+    assert changed == 1
+
+
+def _derived_ids(journal: SqliteJournal) -> dict[str, str | None]:
+    """Each stored row's relational key, mapped to its derived identity."""
+
+    with closing(journal._connect()) as connection:
+        return {
+            row["command_id"]: row["derived"]
+            for row in connection.execute(
+                "SELECT command_id, constructicon_command_id("
+                "actor_id, operation, idempotency_key) AS derived FROM commands"
+            )
+        }
+
+
+def test_an_underivable_row_makes_every_lookup_by_id_refuse(
+    tmp_path: Path,
+) -> None:
+    """The healthy row and the unknowable one are both candidates: two rows."""
+
+    database = tmp_path / "command-underivable.db"
+    journal = SqliteJournal(database)
+    healthy = _claim(journal, "healthy")
+    damaged = _claim(journal, "damaged")
+    assert journal.command(healthy) is not None
+
+    _make_underivable(database, damaged)
+    derived = _derived_ids(journal)
+    assert derived == {healthy: healthy, damaged: None}
+
+    with pytest.raises(JournalDamaged, match="has contradictory durable selectors"):
+        journal.command(healthy)
+
+
+def test_a_row_under_a_wrong_relational_key_is_still_found_by_its_identity(
+    tmp_path: Path,
+) -> None:
+    """Rewriting the column hides nothing: the identity still selects the row."""
+
+    database = tmp_path / "command-rekeyed.db"
+    journal = SqliteJournal(database)
+    original = _claim(journal, "rekeyed")
+    wrong = command_id_for(ACTOR.actor_id, "runs_cancel", "never-claimed")
+    _rekey(database, original, wrong)
+    assert _derived_ids(journal) == {wrong: original}
+
+    # Selected, then refused by the row's own proof, naming the stored key.
+    with pytest.raises(
+        JournalDamaged,
+        match=re.escape(f"command row {wrong!r} is not a valid durable record"),
+    ) as refused:
+        journal.command(original)
+    assert str(refused.value.__cause__) == (
+        "command id contradicts its canonical identity"
+    )
+
+
+def test_an_id_no_row_has_is_absent_in_a_healthy_store(
+    tmp_path: Path,
+) -> None:
+    journal = SqliteJournal(tmp_path / "command-absent.db")
+    present = _claim(journal, "present")
+    absent = command_id_for(ACTOR.actor_id, "runs_cancel", "absent")
+    assert _derived_ids(journal) == {present: present}
+
+    assert journal.command(absent) is None
+
+
+def _derivations_for_one_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+    journal: SqliteJournal,
+    command_id: str,
+) -> int:
+    """How often one lookup asks SQLite to derive a command identity.
+
+    The UDF is bound when a connection opens, so the counter replaces the
+    module function `_connect` registers, before the lookup connects.
+    """
+
+    original = _sqlite_base._sqlite_command_id
+    counted = 0
+
+    def counting(*values: object) -> str | None:
+        nonlocal counted
+        counted += 1
+        return original(*values)
+
+    monkeypatch.setattr(_sqlite_base, "_sqlite_command_id", counting)
+    try:
+        journal.command(command_id)
+    finally:
+        monkeypatch.undo()
+    return counted
+
+
+def test_one_lookup_derives_each_non_matching_identity_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row the column does not match costs one derivation, not two."""
+
+    journal = SqliteJournal(tmp_path / "command-derivations.db")
+    ids = [_claim(journal, f"row-{index}") for index in range(12)]
+    absent = command_id_for(ACTOR.actor_id, "runs_cancel", "absent")
+    assert sorted(_derived_ids(journal)) == sorted(ids)
+
+    # Every stored row fails to match an id that no row has.
+    assert _derivations_for_one_lookup(monkeypatch, journal, absent) == len(ids)
+    # And every row but the one the column matches.
+    assert _derivations_for_one_lookup(monkeypatch, journal, ids[5]) == len(ids) - 1
+
+
+class _RecordingConnection:
+    """Delegates to a connection and keeps every statement it was asked."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+        self.statements: list[tuple[str, tuple[object, ...]]] = []
+
+    def execute(
+        self, sql: str, parameters: tuple[object, ...] = ()
+    ) -> sqlite3.Cursor:
+        self.statements.append((sql, tuple(parameters)))
+        return self._connection.execute(sql, parameters)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._connection, name)
+
+
+def _current_selector(journal: SqliteJournal, absent: str) -> tuple[str, int]:
+    """The statement `command_for_id` selects with, and how many binds it takes."""
+
+    with closing(journal._connect()) as connection:
+        recording = _RecordingConnection(connection)
+        found = _sqlite_commands.command_for_id(
+            cast(sqlite3.Connection, recording), absent
+        )
+    assert found is None
+    sql, parameters = recording.statements[0]
+    assert sql.startswith("SELECT * FROM commands WHERE ")
+    assert sql.endswith(" LIMIT 2")
+    assert parameters and all(value == absent for value in parameters)
+    return sql.removesuffix(" LIMIT 2"), len(parameters)
+
+
+def _selected(
+    connection: sqlite3.Connection,
+    sql: str,
+    binds: int,
+    value: str | None,
+) -> set[int]:
+    return {
+        row["rowid"]
+        for row in connection.execute(
+            sql.replace("SELECT *", "SELECT rowid", 1), (value,) * binds
+        )
+    }
+
+
+def test_the_id_selector_selects_what_the_reference_selector_selected(
+    tmp_path: Path,
+) -> None:
+    """Same rows for every parameter, the NULL parameter included."""
+
+    database = tmp_path / "command-selector.db"
+    journal = SqliteJournal(database)
+    healthy = [_claim(journal, f"healthy-{index}") for index in range(3)]
+    damaged = _claim(journal, "damaged")
+    rekeyed = _claim(journal, "rekeyed")
+    absent = command_id_for(ACTOR.actor_id, "runs_cancel", "absent")
+    wrong = command_id_for(ACTOR.actor_id, "runs_cancel", "never-claimed")
+    sql, binds = _current_selector(journal, absent)
+
+    _make_underivable(database, damaged)
+    _rekey(database, rekeyed, wrong)
+    assert _derived_ids(journal) == {
+        **{command_id: command_id for command_id in healthy},
+        damaged: None,
+        wrong: rekeyed,
+    }
+
+    with closing(journal._connect()) as connection:
+        connection.row_factory = sqlite3.Row
+        for value in (healthy[1], absent, None, rekeyed, wrong):
+            reference = _selected(connection, _REFERENCE_SELECTOR, 2, value)
+            current = _selected(connection, sql, binds, value)
+            assert current == reference, value
+            # Never vacuous: the underivable row is in every reference set.
+            assert reference
