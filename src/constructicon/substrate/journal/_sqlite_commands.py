@@ -35,8 +35,8 @@ from constructicon.substrate.journal._sqlite_base import (
 from constructicon.substrate.journal._sqlite_fact_seals import (
     durable_fact_hash,
     durable_fact_seal,
+    keyed_seal_hash,
     require_durable_fact_seal,
-    sealed_fact_hash,
     store_durable_fact_seal,
 )
 
@@ -288,17 +288,6 @@ def command_terminal_fact_hash(row: sqlite3.Row) -> Digest:
     )
 
 
-def _command_seal_hash(family: str, command_id: object, fact: Digest) -> str:
-    """The value the seal row stores, for a family keyed by command identity.
-
-    SQL compares against the stored column, so it must bind the identity the
-    same way the seal layer did on the way in — see `sealed_fact_hash`.
-    """
-
-    key = _durable_text(command_id, fact="command identity")
-    return str(sealed_fact_hash(family=family, fact_key=key, selector=key, fact=fact))
-
-
 def _sqlite_command_claim_fact_hash(
     command_id: object,
     actor_id: object,
@@ -312,7 +301,7 @@ def _sqlite_command_claim_fact_hash(
     """SQLite UDF: hash exact immutable claim scalars or mark them invalid."""
 
     try:
-        return _command_seal_hash(
+        return keyed_seal_hash(
             _COMMAND_FACT_FAMILY,
             command_id,
             _command_claim_fact_hash_from_values(
@@ -325,6 +314,7 @@ def _sqlite_command_claim_fact_hash(
                 request_json,
                 created_at,
             ),
+            identity_fact="command identity",
         )
     except JournalDamaged:
         return None
@@ -335,10 +325,11 @@ def _sqlite_command_plan_fact_hash(
     plan_json: object,
 ) -> str | None:
     try:
-        return _command_seal_hash(
+        return keyed_seal_hash(
             _COMMAND_PLAN_FACT_FAMILY,
             command_id,
             _command_plan_fact_hash_from_values(command_id, plan_json),
+            identity_fact="command identity",
         )
     except JournalDamaged:
         return None
@@ -355,7 +346,7 @@ def _sqlite_command_terminal_fact_hash(
     completed_at: object,
 ) -> str | None:
     try:
-        return _command_seal_hash(
+        return keyed_seal_hash(
             _COMMAND_TERMINAL_FACT_FAMILY,
             command_id,
             _command_terminal_fact_hash_from_values(
@@ -368,6 +359,7 @@ def _sqlite_command_terminal_fact_hash(
                 updated_at,
                 completed_at,
             ),
+            identity_fact="command identity",
         )
     except JournalDamaged:
         return None
@@ -446,22 +438,6 @@ def _require_plan_era(
         fact_hash=_plan_era_fact_hash(era, row, evidence),
     )
     return evidence
-
-
-def require_resume_plan_era(
-    connection: sqlite3.Connection,
-    row: sqlite3.Row,
-    record: CommandRecord,
-) -> HistoricalResumePlanEvidence | None:
-    return _require_plan_era(connection, row, record, _RESUME_PLAN_ERA)
-
-
-def require_domain_plan_era(
-    connection: sqlite3.Connection,
-    row: sqlite3.Row,
-    record: CommandRecord,
-) -> HistoricalDomainPlanEvidence | None:
-    return _require_plan_era(connection, row, record, _DOMAIN_PLAN_ERA)
 
 
 def _seal_plan_eras(connection: sqlite3.Connection, era: _PlanEra[_EvidenceT]) -> None:
@@ -638,14 +614,6 @@ def _validate_plan_era_inventory(
             f"{era.label}-plan era seal inventory has an orphan or missing fact"
         )
     return marker_count
-
-
-def validate_resume_plan_era_inventory(connection: sqlite3.Connection) -> int:
-    return _validate_plan_era_inventory(connection, _RESUME_PLAN_ERA)
-
-
-def validate_domain_plan_era_inventory(connection: sqlite3.Connection) -> int:
-    return _validate_plan_era_inventory(connection, _DOMAIN_PLAN_ERA)
 
 
 def validate_command_claim_inventory(connection: sqlite3.Connection) -> int:

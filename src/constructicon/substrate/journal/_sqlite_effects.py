@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from constructicon.core.address import ExecutionPath, RunId
 from constructicon.core.effect import EffectReceipt, EffectRequest
 from constructicon.core.errors import JournalDamaged
-from constructicon.core.identity import Digest, canonical_json, digest, parse_json_value
-from constructicon.substrate.journal._sqlite_base import _durable_digest, _durable_text
+from constructicon.core.identity import Digest, digest, parse_json_value
+from constructicon.substrate.journal._sqlite_base import (
+    _durable_digest,
+    _durable_text,
+    _lossless_model,
+)
 from constructicon.substrate.journal._sqlite_fact_seals import (
     durable_fact_hash,
     require_durable_fact_seal,
@@ -60,17 +64,6 @@ class StoredEffectRequest:
     era: EffectRequestEra
 
 
-_ModelT = TypeVar("_ModelT", bound=BaseModel)
-
-
-def _exact_model(raw: dict[str, Any], model: type[_ModelT]) -> _ModelT:
-    stored = canonical_json(raw)
-    value = model.model_validate(raw)
-    if stored != canonical_json(value.model_dump(mode="json")):
-        raise ValueError(f"{model.__name__} parsing is not lossless")
-    return value
-
-
 def effect_request_identity_from_json(raw: object) -> Digest:
     """Read the carried identity from an exact request of any known era.
 
@@ -85,11 +78,11 @@ def effect_request_identity_from_json(raw: object) -> Digest:
         raise ValueError("effect request is not an object")
     keys = stored.keys()
     if "run_id" not in keys and "manifest_hash" not in keys and "mode" not in keys:
-        return _exact_model(stored, _EffectRequestV1).idempotency_key
+        return _lossless_model(_EffectRequestV1, stored).idempotency_key
     if "run_id" in keys and "manifest_hash" in keys and "mode" not in keys:
-        return _exact_model(stored, _EffectRequestV3).idempotency_key
+        return _lossless_model(_EffectRequestV3, stored).idempotency_key
     if "run_id" in keys and "manifest_hash" in keys and "mode" in keys:
-        return _exact_model(stored, EffectRequest).idempotency_key
+        return _lossless_model(EffectRequest, stored).idempotency_key
     raise ValueError("effect request mixes fields from different wire eras")
 
 
@@ -101,11 +94,11 @@ def effect_attestation_id_from_json(raw: object) -> str | None:
         raise ValueError("effect request is not an object")
     keys = stored.keys()
     if "run_id" not in keys and "manifest_hash" not in keys and "mode" not in keys:
-        return _exact_model(stored, _EffectRequestV1).attestation_id
+        return _lossless_model(_EffectRequestV1, stored).attestation_id
     if "run_id" in keys and "manifest_hash" in keys and "mode" not in keys:
-        return _exact_model(stored, _EffectRequestV3).attestation_id
+        return _lossless_model(_EffectRequestV3, stored).attestation_id
     if "run_id" in keys and "manifest_hash" in keys and "mode" in keys:
-        return _exact_model(stored, EffectRequest).attestation_id
+        return _lossless_model(EffectRequest, stored).attestation_id
     raise ValueError("effect request mixes fields from different wire eras")
 
 
@@ -122,7 +115,7 @@ def stored_effect_request(
         raise ValueError("effect request is not an object")
     keys = stored.keys()
     if "run_id" not in keys and "manifest_hash" not in keys and "mode" not in keys:
-        v1 = _exact_model(stored, _EffectRequestV1)
+        v1 = _lossless_model(_EffectRequestV1, stored)
         request = EffectRequest(
             run_id=run_id,
             manifest_hash=manifest_hash,
@@ -136,14 +129,14 @@ def stored_effect_request(
         era: EffectRequestEra = "m1-m2"
         persisted_dump = v1.model_dump(mode="json")
     elif "run_id" in keys and "manifest_hash" in keys and "mode" not in keys:
-        v3 = _exact_model(stored, _EffectRequestV3)
+        v3 = _lossless_model(_EffectRequestV3, stored)
         if v3.run_id != run_id or v3.manifest_hash != manifest_hash:
             raise ValueError("effect request contradicts its retained run world")
         request = EffectRequest(**v3.model_dump(mode="python"), mode="live")
         era = "m3-m5"
         persisted_dump = v3.model_dump(mode="json")
     elif "run_id" in keys and "manifest_hash" in keys and "mode" in keys:
-        current = _exact_model(stored, EffectRequest)
+        current = _lossless_model(EffectRequest, stored)
         assert isinstance(current, EffectRequest)
         if current.run_id != run_id or current.manifest_hash != manifest_hash:
             raise ValueError("effect request contradicts its retained run world")
