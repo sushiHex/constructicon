@@ -220,5 +220,15 @@ def test_sibling_objects_in_scratch_refuse(tmp_path):
 
 
 
+def test_long_multibyte_path_derives_and_verifies(tmp_path):
+    # Built with update-index --cacheinfo (see _repo): the path never touches the filesystem.
+    path = "/".join(["あ" * 48] * 4) + ".py"
+    assert len(path) <= 200 < 512 < len(path.encode("utf-8"))
+    args = _pair(tmp_path / "src", BEFORE, AFTER, path=path)
+    subject = rc.derive_review_commit(*args, tmp_path / "s")
+    assert subject.before_ref.paths == subject.after_ref.paths == (path,)
+    assert rc.verify_review_commit(subject, tmp_path / "s") == rc.review_document(*args)
+
+
 def test_document_bound_equals_the_read_worker_bound():
     assert rc.DOCUMENT_MAX_BYTES == READ_BYTES

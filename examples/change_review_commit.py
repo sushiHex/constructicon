@@ -78,13 +78,22 @@ def _entry(repository: Path, commit: str, path: str) -> tuple[Mode, str]:
             raise
         raise ValueError(f"review_subject_invalid: {error}; both sides must be regular "
                          "committed files") from None
-    entry = git(repository, "ls-tree", "--full-tree", "-z", commit, "--", path, max_stdout=512)
+    # Git 67ad42147a7acc2af6074753ebd03d904476118f: builtin/ls-tree.c:199-200 prints
+    # "%06o %s %s\t" (mode, type_name, oid); abbrev is 0 (:347), which gives the full
+    # hex (object-name.c:862-863). With -z, :171-176 writes the name unquoted, then
+    # NUL; --full-tree clears the prefix (:384-386), so relative_path returns the
+    # path as is (path.c:955-956). Both accepted modes name a blob, so the widest
+    # entry is "100644 blob " (12) + 64 hex (SHA-256) + TAB + path + NUL = 78 + path.
+    bound = len("100644 blob ") + 64 + 1 + len(path.encode("utf-8")) + 1
+    entry = git(repository, "ls-tree", "--full-tree", "-z", commit, "--", path, max_stdout=bound)
     mode, _, oid = entry.split(b"\t", 1)[0].decode("ascii").split(" ")
     return mode, oid  # type: ignore[return-value]  # mode checked by _committed_blob_size
 
 
 def _blob(repository: Path, label: str, oid: str) -> bytes:
     """Read one committed blob by id, bounded, and require LF-only UTF-8 text."""
+    # Git 67ad42147a7acc2af6074753ebd03d904476118f: builtin/cat-file.c:218-240
+    # streams the raw blob bytes to stdout (stream_blob, :96-98), nothing added.
     try:
         data = git(repository, "cat-file", "blob", oid, max_stdout=DOCUMENT_MAX_BYTES)
     except ValueError as error:
@@ -144,6 +153,8 @@ def _scratch(repository: Path, scratch: Path) -> None:
         scratch.mkdir(parents=True)
         git(scratch, "init", "--quiet", "--bare", "--object-format=sha1")
     try:
+        # Git 67ad42147a7acc2af6074753ebd03d904476118f: builtin/rev-parse.c:1067-1069
+        # prints "true" or "false" followed by LF for --is-bare-repository.
         bare = git(scratch, "rev-parse", "--is-bare-repository", max_stdout=16) == b"true\n"
         width = validate_review_commits(scratch, max_stdout=16)
     except ValueError:
@@ -159,6 +170,8 @@ def derive_review_commit(
     subject, document = _derive(repository, before_commit, after_commit, path)
     _scratch(repository, scratch)
     ids = []
+    # Git 67ad42147a7acc2af6074753ebd03d904476118f: builtin/hash-object.c:34 prints
+    # the full hex object id followed by LF.
     with tempfile.TemporaryDirectory() as staging:
         for kind, body in zip(("blob", "tree", "commit"), _objects(document), strict=True):
             source = Path(staging) / kind
@@ -183,14 +196,21 @@ def verify_review_commit(subject: ReviewSubject, scratch: Path) -> bytes:
             raise ValueError("recomputed subject differs")
         commit_body = _objects(document)[2]
         commit = subject.review_commit
+        # Git 67ad42147a7acc2af6074753ebd03d904476118f: builtin/cat-file.c:137 prints
+        # the type name (object.c:30, "commit") followed by LF for -t; with a type
+        # argument :249-250 reads the object and :266 writes its raw body unchanged.
         if (git(scratch, "cat-file", "-t", commit, max_stdout=16) != b"commit\n"
                 or git(scratch, "cat-file", "commit", commit,
                        max_stdout=len(commit_body)) != commit_body):
             raise ValueError("commit object differs")
+        # builtin/ls-tree.c:199-200 prints "%06o %s %s\t" (mode, type name from
+        # object.c:32, full hex oid because abbrev is 0: :347, object-name.c:862-863);
+        # with -z, :171-176 writes the name unquoted, then NUL.
         listing = git(scratch, "ls-tree", "-z", commit, max_stdout=512)
         blob = _expected_ids(document)[0]
         if listing != f"100644 blob {blob}\t{DOCUMENT_NAME}\0".encode("ascii"):
             raise ValueError("tree differs")
+        # builtin/cat-file.c:218-240 streams the raw blob bytes (stream_blob, :96-98).
         if git(scratch, "cat-file", "blob", f"{commit}:{DOCUMENT_NAME}",
                max_stdout=DOCUMENT_MAX_BYTES) != document:
             raise ValueError("blob differs")
