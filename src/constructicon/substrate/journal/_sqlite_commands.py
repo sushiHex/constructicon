@@ -801,11 +801,11 @@ def command_for_id(
     """Select by relational or derived identity before deciding absence."""
 
     rows = connection.execute(
-        "SELECT * FROM commands WHERE command_id = ?"
-        " OR constructicon_command_id(actor_id, operation, idempotency_key) = ?"
-        " OR constructicon_command_id(actor_id, operation, idempotency_key) IS NULL"
+        "SELECT * FROM commands WHERE command_id = ?1"
+        " OR coalesce(constructicon_command_id(actor_id, operation, idempotency_key),"
+        " ?1) IS ?1"
         " LIMIT 2",
-        (command_id, command_id),
+        (command_id,),
     ).fetchall()
     if len(rows) > 1:
         raise JournalDamaged(
