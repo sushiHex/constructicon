@@ -130,7 +130,9 @@ def _run_mutation_row(
     return cast(sqlite3.Row, row)
 
 
-_RUNNING_EVENT_KINDS = frozenset(resume_attempt_kind(status) for status in RESUMABLE_RUN_STATUSES)
+_RUNNING_EVENT_KIND_BY_SOURCE = {
+    status: resume_attempt_kind(status) for status in RESUMABLE_RUN_STATUSES
+}
 
 
 class _SqliteExecutionMixin:
@@ -413,7 +415,11 @@ class _SqliteExecutionMixin:
     ) -> None:
         terminal_kind = TERMINAL_STATUS_EVENTS.get(target)
         if target is RunStatus.RUNNING:
-            valid_event_kind = event_kind in _RUNNING_EVENT_KINDS
+            valid_event_kind = event_kind in _RUNNING_EVENT_KIND_BY_SOURCE.values()
+            expected = frozenset(
+                status for status in expected
+                if _RUNNING_EVENT_KIND_BY_SOURCE.get(status) == event_kind
+            )
         else:
             valid_event_kind = terminal_kind is not None and event_kind == terminal_kind
         if not valid_event_kind:

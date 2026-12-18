@@ -233,6 +233,28 @@ def test_transition_rejects_mismatched_event_without_writing(
     ]
 
 
+def test_running_transition_fences_event_kind_against_actual_source(journal: SqliteJournal) -> None:
+    make_run(journal)
+    lease = journal.claim_run(RUN, owner_id="worker-a", ttl_s=LEASE_TTL_S)
+    expected = frozenset({RunStatus.PENDING, RunStatus.FAILED})
+    before = journal.run_state(RUN)
+    assert before is not None and before.status is RunStatus.PENDING
+
+    with pytest.raises(ContractViolation, match=r"event allocation requires status in \[failed\]"):
+        journal.transition_run(
+            lease, expected=expected, target=RunStatus.RUNNING, event_kind="RunResumed",
+        )
+
+    assert journal.run_state(RUN) == before
+    assert list(journal.events(RUN)) == []
+    journal.transition_run(
+        lease, expected=expected, target=RunStatus.RUNNING, event_kind="RunStarted",
+    )
+    result = journal.run_state(RUN)
+    assert result is not None and result.status is RunStatus.RUNNING
+    assert [(event.seq, event.kind) for event in journal.events(RUN)] == [(1, "RunStarted")]
+
+
 def test_create_run_is_write_once(journal: SqliteJournal) -> None:
     make_run(journal)
     make_run(journal)  # identical repetition is idempotent
