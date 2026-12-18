@@ -361,3 +361,31 @@ inventory module lacked a before revision, and both runs replayed. Four live
 closeouts credited no new defect and used different criteria. See the
 [original baseline and closeouts](AGENT_HANDOFF_ARCHIVE_2026-12-09.md#review-coverage-and-advice-baseline-547)
 and the [batch guide](CHANGE_REVIEW.md#inventory-changed-python-paths).
+
+## Offline source review (#589)
+
+Option 1 separates the launch recipe from custody. The source READ revision
+is stable across roots for the same commit and recipe. Both versioned lease
+references name a fresh window. Under a trusted private parent, each exclusive
+window directory records preparation before Git starts. Retain an incomplete
+directory as abandoned. Never resume it or reuse its name. Recovery requires
+the completed registration and matching authority and acquisition directories.
+Keep the authority and closure markers. This assumes a protected parent and
+stable filesystem identities within one boot. If verification fails, retain
+the window in the directory inventory and escalate without claiming closure.
+Reboot recovery and parent ownership checks remain unproved.
+
+The [rehearsal](../examples/source_review_rehearsal.py) rebuilds the one-file
+commit locally, exports the Git snapshot and collects a simulated reply
+privately. Linux tests use the fixed read program. Windows substitutes the
+file read. Separate portable provider tests use real Git closure refs with
+fixture guards, qualification and relay path limits. They rebuild both
+providers in the same process. The snapshot test bypasses both leases.
+No live consumer,
+authorization, metering or qualification is established. Admission and
+materialization remain disabled for this recipe.
+
+Legacy reference formats remain unchanged. Shared source hashes advance
+adapter revisions. Recover existing leases with their pinned release before
+upgrading and requalify before live use. No qualification transfers across
+documents.

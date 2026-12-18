@@ -14,7 +14,7 @@ import re
 import sys
 import weakref
 from contextlib import AbstractAsyncContextManager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -91,6 +91,7 @@ from constructicon.substrate.executors.operator_store import (
     BindingStore,
     HeldStoreLock,
 )
+from constructicon.substrate.git import contained, review_custody
 from constructicon.substrate.git.acquisition import (
     AcquisitionClosure,
     AcquisitionPaths,
@@ -141,27 +142,46 @@ def _recipe_fields(
     vendor = launcher.claude
     if vendor is None:
         raise ContractViolation("Claude READ requires its native vendor recipe")
+    source_review = workspace_provider.source_review_custody is not None
+    configuration = {
+        "command": launcher.claude_recipe.command(vendor), "mode": mode.value,
+        "workspace_capability_id": workspace_capability_id,
+        "workspace_revision": workspace_revision,
+        "workspace_provider_id": workspace_provider.provider_id,
+        "workspace_target_ref": workspace_provider.target_ref,
+        "workspace_base": expected_base,
+        "workspace_posture": workspace_provider.posture,
+    }
+    if source_review:
+        if (workspace_provider.posture is not Posture.READ
+                or launcher.claude_recipe is not ClaudeNativeRecipe.STREAM_JSON
+                or launcher.vendor is not None
+                or worker_launcher.vendor is not None or worker_launcher.claude is not None
+                or workspace_provider.launcher.vendor is not None
+                or workspace_provider.launcher.claude is not None):
+            raise ContractViolation("source review requires the Claude READ recipe")
+        # The legacy Linux identity includes the vendor tree locator. Normalize
+        # that field for hashing only; the original launcher owns artifact checks.
+        identity_launcher = replace(launcher, claude=replace(vendor, tree=Path("claude-vendor")))
+        configuration_digest = digest("claude-source-review-configuration", 1, configuration)
+        isolation_domain = "claude-source-review-isolation"
+    else:
+        identity_launcher = launcher
+        configuration["workspace_repository"] = workspace_provider.authority.repository_id
+        configuration_digest = digest("claude-read-configuration", 1, configuration)
+        isolation_domain = "claude-read-isolation"
     return {
         "runtime_digest": digest("claude-read-runtimes", 1,
                                  (launcher.expected_runtime, worker_launcher.expected_runtime,
                                   workspace_provider.launcher.expected_runtime)),
-        "adapter_revision": ADAPTER_REVISION,
+        "adapter_revision": SOURCE_REVIEW_ADAPTER_REVISION if source_review else ADAPTER_REVISION,
         "decoder_revision": PROTOCOL_REVISION,
         "callback_protocol_revision": PROTOCOL_REVISION,
         "callback_catalog_digest": digest("claude-read-catalog", 1, launcher.claude_recipe.tool),
-        "isolation_revision": digest("claude-read-isolation", 1,
-                                     (launcher.revision, worker_launcher.revision,
+        "isolation_revision": digest(isolation_domain, 1,
+                                     (identity_launcher.revision, worker_launcher.revision,
                                       workspace_provider.launcher.revision)),
-        "configuration_digest": digest("claude-read-configuration", 1, {
-            "command": launcher.claude_recipe.command(vendor), "mode": mode.value,
-            "workspace_capability_id": workspace_capability_id,
-            "workspace_revision": workspace_revision,
-            "workspace_provider_id": workspace_provider.provider_id,
-            "workspace_target_ref": workspace_provider.target_ref,
-            "workspace_base": expected_base,
-            "workspace_posture": workspace_provider.posture,
-            "workspace_repository": workspace_provider.authority.repository_id,
-        }),
+        "configuration_digest": configuration_digest,
         "limits_digest": digest("claude-read-limits", 1,
                                 (asdict(launcher.limits), asdict(worker_launcher.limits),
                                  asdict(workspace_provider.launcher.limits))),
@@ -276,6 +296,8 @@ class ClaudeOperatorProvider:
 
     def authorizes_admission(self, *, source_graph_hash: Digest, capability_id: str) -> bool:
         authorization = self.qualification
+        if self.identity.adapter_revision == SOURCE_REVIEW_ADAPTER_REVISION:
+            return False
         return authorization is not None and authorization.admits(
             source_graph_hash=source_graph_hash, capability_id=capability_id,
             revision=self.identity.revision,
@@ -286,6 +308,7 @@ class ClaudeOperatorProvider:
         return (self.launcher, self.launcher.root, self.worker_launcher, self.worker_launcher.root,
                 self.binding_store, self.binding_store.root, self.closure, self.closure.authority,
                 workspace, workspace.root, workspace.authority, workspace.authority._repo,
+                workspace.source_review_custody,
                 workspace.launcher, self.write, self.recipe,
                 workspace.closure, workspace.closure.authority, self.acquisition_root,
                 self.qualification, self.egress, self.mode, self.expected_base)
@@ -293,6 +316,7 @@ class ClaudeOperatorProvider:
     def _check_sealed(self) -> None:
         if self._custody_facts() != self._custody:
             raise ContractViolation("Claude READ custody changed")
+        self._source_review_window()
         fields = _recipe_fields(
             self.launcher, self.worker_launcher, workspace_provider=self.workspace_provider,
             workspace_capability_id=self.workspace_capability_id,
@@ -340,16 +364,25 @@ class ClaudeOperatorProvider:
             raise ContractViolation("Claude READ requires invocation control")
         context.check_control()
 
+    def _source_review_window(self) -> str | None:
+        return self.workspace_provider.verify_source_review_window(
+            executor_root=self.acquisition_root,
+        )
+
     def _reference(self, context: LeaseContext, *, epoch: int | None = None) -> str:
         logical = lease_id_for(context.run_lease.run_id, context.path, context.binding.binding)
-        return canonical_json({
+        reference: dict[str, object] = {
             "schema_version": 1,
             "acquisition": acquisition_id_for(logical, context.run_lease.epoch if epoch is None
                                                else epoch),
             "binding": self.identity.store.operator_binding_digest,
             "revision": self.identity.revision, "run": context.run_lease.run_id,
             "path": context.path, "manifest": context.manifest_hash,
-        })
+        }
+        window = self._source_review_window()
+        if window is not None:
+            reference.update(schema_version=2, window=window)
+        return canonical_json(reference)
 
     async def acquire(self, context: LeaseContext) -> AcquiredCapability:
         self._check_sealed()
@@ -437,6 +470,7 @@ class ClaudeOperatorProvider:
                 logical, row.acquisition_epoch,
             )), item))
         for paths, item in pending:
+            self._source_review_window()
             await dispose_acquisition(self.closure, paths, disposition=item.disposition)
             self._check_sealed()
         return LeaseReconciliation(reaped=tuple(item.lease.resource_ref for _, item in pending
@@ -515,6 +549,9 @@ class ClaudeOperatorHandle:
         self.provider.closure.require_open(self.paths)
 
     async def materialize(self) -> None:
+        if self.provider.identity.adapter_revision == SOURCE_REVIEW_ADAPTER_REVISION:
+            self.provider._check_sealed()
+            raise ContractViolation("source review dispatch requires a separate authorization")
         if self.closed or self.entered:
             raise ContractViolation("Claude READ materialization is single use")
         self.entered = True
@@ -898,3 +935,8 @@ def _adapter_revision() -> Digest:
 
 
 ADAPTER_REVISION = _adapter_revision()
+SOURCE_REVIEW_ADAPTER_REVISION = digest("claude-source-review-adapter", 1, {
+    "claude": ADAPTER_REVISION,
+    "workspace": inspect.getsource(contained),
+    "window_custody": inspect.getsource(review_custody),
+})
