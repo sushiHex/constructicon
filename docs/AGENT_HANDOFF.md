@@ -88,18 +88,18 @@ runs, in seconds:
 | 1 | 16 | 143.24 | 191.29 | 114.32 |
 
 One profiled one-file reply after six prior batches ran 971 full proofs for
-3 appended events. The attestation creator prefilter ran 125 times and
-checked every retained creator each time. Each proof's manifest lookup scans
-the manifest table and computes a content identity twice for every other
-row, about twelve calls per lookup with seven manifests. Both scans are
-deliberate damage checks. Once the prefilter has succeeded in a read view,
-later guard registrations in that unchanged view skip it. In a one-file reply
-after twelve prior batches that cut full proofs from 2,093 to 1,412, all of it
-in the opening audit. Every later view that registers the guard still proves
-every creator, so the growth with retained history remains and no fix for it
-is selected. Until one is, start each new
-review batch in a new state directory when latency matters, and keep using
-that directory for the batch's status, replies and replay.
+3 appended events. A reply's cost is its guarded read views, times the
+attestation creators the directory retains, times the size of each creator's
+manifest and creation plan. Every such view proves every creator: a
+deliberate damage check. Three trims are merged. Once the prefilter has
+succeeded in a read view, later guard registrations in that unchanged view
+skip it (#602): in a one-file reply after twelve prior batches, full proofs
+fell from 2,093 to 1,412. A lookup by command id derives each identity once
+(#603). The result alias and the event page read the run head in one view
+(#604): five fewer views and 65 fewer creator proofs in that reply. None
+changes the growth with retained history, and no design that does is
+selected. The decision is that a review state directory is short-lived: use
+a new one per batch, and keep it for that batch's status, replies and replay.
 
 Reusing an encoding inside one proof is not worth building. In the nine-file
 profile it would remove an estimated one or two of roughly twelve
