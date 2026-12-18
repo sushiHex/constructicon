@@ -70,6 +70,30 @@ def test_derivation_is_deterministic_and_carries_no_identifiers(tmp_path):
     assert b"parent" not in raw and raw.endswith(b"\n\nconstructicon review document v1\n")
 
 
+def test_compact_framing_preserves_raw_blobs_and_verifies_by_version(tmp_path):
+    separator = b"\n--- AFTER ---\n"
+    before = "# café 😀".encode() + separator + b"return x + 10"
+    after = b"0" + separator + "# λ".encode()
+    args = _pair(tmp_path / "src", before, after)
+    scratch = tmp_path / "scratch"
+    v1 = rc.derive_review_commit(*args, scratch)
+    v2 = rc.derive_review_commit(*args, scratch, framing="v2")
+    document = rc.review_document(*args, framing="v2")
+    header = b"review document/2\nbefore-bytes %d\nafter-bytes %d\n" % (len(before), len(after))
+    assert document == header + before + separator + after
+    assert v1.document_bytes == v2.document_bytes == len(document)
+    assert v1.review_commit != v2.review_commit
+    assert v1.document_sha256 != v2.document_sha256
+    assert rc.subject_digest(v1) != rc.subject_digest(v2)
+    assert v2.derivation == "review-document/v2"
+    assert (v2.review_tree, v2.review_commit) == rc.expected_review_objects(document)
+    assert rc.verify_review_commit(v1, scratch) == rc.review_document(*args, framing="v1")
+    assert rc.verify_review_commit(v2, scratch) == document
+    for version in ("review-document/v1", "review-document/v3"):
+        with pytest.raises(ValueError, match=r"^review_subject_mismatch:"):
+            rc.verify_review_commit(v2.model_copy(update={"derivation": version}), scratch)
+
+
 def _sized(root: Path, total: int) -> tuple[Path, str, str, str]:
     """A change whose document is exactly total bytes (padding only on the after side)."""
     start = total - 100  # keep the header's digit counts equal to the final document's
@@ -77,16 +101,19 @@ def _sized(root: Path, total: int) -> tuple[Path, str, str, str]:
     return _pair(root / "sized", b"x\n", b"y\n" + b"p" * (start + total - len(probe)))
 
 
-def test_document_bound_is_inclusive_and_refusal_writes_nothing(tmp_path):
+@pytest.mark.parametrize("framing", ["v1", "v2"])
+def test_document_bound_is_inclusive_and_refusal_writes_nothing(tmp_path, framing):
     repository, old, new, path = _sized(tmp_path / "ok", rc.DOCUMENT_MAX_BYTES)
-    subject = rc.derive_review_commit(repository, old, new, path, tmp_path / "s-ok")
+    ok_scratch = tmp_path / "s-ok"
+    subject = rc.derive_review_commit(repository, old, new, path, ok_scratch, framing=framing)
     assert subject.document_bytes == rc.DOCUMENT_MAX_BYTES
+    assert len(rc.verify_review_commit(subject, ok_scratch)) == rc.DOCUMENT_MAX_BYTES
     repository, old, new, path = _sized(tmp_path / "big", rc.DOCUMENT_MAX_BYTES + 1)
     scratch = tmp_path / "s-big"
     rc.derive_review_commit(*_pair(tmp_path / "seed", BEFORE, AFTER), scratch)
     present = set(_objects(scratch))
-    with pytest.raises(ValueError, match=r"^review_document_too_large:"):
-        rc.derive_review_commit(repository, old, new, path, scratch)
+    with pytest.raises(ValueError, match=r"^review_document_too_large: 65537 bytes exceeds 65536$"):
+        rc.derive_review_commit(repository, old, new, path, scratch, framing=framing)
     assert set(_objects(scratch)) == present
 
 

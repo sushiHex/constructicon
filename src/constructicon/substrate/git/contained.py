@@ -44,6 +44,7 @@ from constructicon.substrate.git.acquisition import (
 )
 from constructicon.substrate.git.authority import GitAuthority
 from constructicon.substrate.git.process import GitProcess
+from constructicon.substrate.git.review_custody import SourceReviewCustody
 
 _POPULATION_FAILURE = "contained staging initialization failed"
 _SETUP_PHASES = ("init", "index-pack", "update-ref", "checkout")
@@ -93,6 +94,16 @@ class _WorkspaceReference(BaseModel):
     base: str
 
 
+class _SourceReviewWorkspaceReference(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    schema_version: Literal[2] = 2
+    acquisition: str
+    provider: str
+    base: str
+    window: str
+
+
 @dataclass
 class _WorkspacePhase:
     entered: bool = False
@@ -135,6 +146,7 @@ class ContainedWorkspace:
             raise ContractViolation("locally closed workspace cannot materialize")
         if self.entered:
             raise ContractViolation("workspace materialization already entered")
+        self.provider.verify_source_review_window()
         self._phase.entered = True  # Before the first await or persistent operation.
         async with acquisition_guard(self.paths) as guard:
             await finish_owned(asyncio.create_task(asyncio.to_thread(
@@ -143,6 +155,7 @@ class ContainedWorkspace:
             if self.provider.posture is Posture.WRITE:
                 Path(self.path).mkdir(parents=True, exist_ok=False)
             await self.provider.populate(self, guard)
+            self.provider.verify_source_review_window()
             self._phase.ready = True
 
     @asynccontextmanager
@@ -162,6 +175,7 @@ class ContainedWorkspaceProvider:
     def __init__(
         self, authority: GitAuthority, *, root: Path, target_ref: str,
         provider_id: str, posture: Posture, launcher: LinuxLauncher,
+        source_review_custody: SourceReviewCustody | None = None,
     ) -> None:
         self.authority = authority
         self.root = root
@@ -170,7 +184,25 @@ class ContainedWorkspaceProvider:
         self.posture = posture
         self.launcher = launcher
         self.closure = AcquisitionClosure(authority)
+        if source_review_custody is not None and posture is not Posture.READ:
+            raise ContractViolation("source review custody requires a READ workspace")
+        self._source_review_custody = source_review_custody
+        self.verify_source_review_window()
         self._views: weakref.WeakSet[ContainedWorkspace] = weakref.WeakSet()
+
+    @property
+    def source_review_custody(self) -> SourceReviewCustody | None:
+        return self._source_review_custody
+
+    def verify_source_review_window(self, *, executor_root: Path | None = None) -> str | None:
+        custody = self.source_review_custody
+        if custody is None:
+            return None
+        if (self.closure.authority is not self.authority
+                or self.authority.repository_id != str(self.authority._repo)):
+            raise ContractViolation("source review workspace authority changed")
+        return custody.verify(authority=self.authority._repo, workspace_root=self.root,
+                              executor_root=executor_root)
 
     @property
     def git(self) -> str:
@@ -180,6 +212,7 @@ class ContainedWorkspaceProvider:
         return executable
 
     async def acquire(self, context: LeaseContext) -> AcquiredCapability:
+        self.verify_source_review_window()
         if context.binding.effective_grants.posture is not self.posture:
             raise ContractViolation("workspace posture differs from its sealed acquisition")
         lease_id = lease_id_for(context.run_lease.run_id, context.path, context.binding.binding)
@@ -190,9 +223,16 @@ class ContainedWorkspaceProvider:
         )))
         workspace = self._workspace(context, paths, base)
         self._views.add(workspace)
-        reference = _WorkspaceReference(
-            acquisition=acquisition, provider=self.provider_id, base=base,
-        )
+        window = self.verify_source_review_window()
+        reference: _WorkspaceReference | _SourceReviewWorkspaceReference
+        if window is None:
+            reference = _WorkspaceReference(
+                acquisition=acquisition, provider=self.provider_id, base=base,
+            )
+        else:
+            reference = _SourceReviewWorkspaceReference(
+                acquisition=acquisition, provider=self.provider_id, base=base, window=window,
+            )
         return AcquiredCapability(
             resource=workspace, lease_id=lease_id, acquisition_id=acquisition,
             resource_ref=canonical_json(reference.model_dump(mode="json")),
@@ -205,6 +245,7 @@ class ContainedWorkspaceProvider:
         return ContainedWorkspace(self, context, paths, base)
 
     def owned_view(self, view: WorkspaceView | None, context: LeaseContext) -> ContainedWorkspace:
+        self.verify_source_review_window()
         if (
             not isinstance(view, ContainedWorkspace)
             or view.provider is not self or view not in self._views
@@ -228,6 +269,7 @@ class ContainedWorkspaceProvider:
     async def close(
         self, acquisition: AcquiredCapability, disposition: Disposition,
     ) -> LeaseClosure:
+        self.verify_source_review_window()
         workspace = acquisition.resource
         if (
             not isinstance(workspace, ContainedWorkspace)
@@ -237,6 +279,7 @@ class ContainedWorkspaceProvider:
         workspace._phase.closed = True
         if workspace.entered:
             await self._dispose(workspace.paths, workspace.context.run_lease.run_id, disposition)
+        self.verify_source_review_window()
         return LeaseClosure(disposition="released" if disposition == "release" else "discarded")
 
     async def _dispose(
@@ -247,7 +290,9 @@ class ContainedWorkspaceProvider:
     async def reconcile(
         self, context: LeaseContext, stale: tuple[StaleAcquisition, ...],
     ) -> LeaseReconciliation:
-        reaped = []
+        window = self.verify_source_review_window()
+        model = _WorkspaceReference if window is None else _SourceReviewWorkspaceReference
+        pending = []
         for item in stale:
             row = item.lease
             logical = lease_id_for(context.run_lease.run_id, context.path, context.binding.binding)
@@ -257,19 +302,27 @@ class ContainedWorkspaceProvider:
                 or row.acquisition_epoch >= context.run_lease.epoch or row.resource_ref is None
             ):
                 raise ContractViolation("workspace recovery row is not this stale invocation")
-            reference = _WorkspaceReference.model_validate(parse_json_value(row.resource_ref))
+            reference = model.model_validate(parse_json_value(row.resource_ref))
             acquisition = acquisition_id_for(logical, row.acquisition_epoch)
             if (
                 reference.acquisition != acquisition or reference.provider != self.provider_id
+                or (isinstance(reference, _SourceReviewWorkspaceReference)
+                    and reference.window != window)
                 or canonical_json(reference.model_dump(mode="json")) != row.resource_ref
             ):
                 raise ContractViolation("workspace recovery reference contradicts its durable row")
+            pending.append((acquisition, item))
+        reaped = []
+        for acquisition, item in pending:
+            self.verify_source_review_window()
             # No current base lookup: a never-started lease is fully recoverable.
             await self._dispose(
                 AcquisitionPaths(self.root, acquisition), context.run_lease.run_id,
                 item.disposition,
             )
-            reaped.append(row.resource_ref)
+            self.verify_source_review_window()
+            assert item.lease.resource_ref is not None
+            reaped.append(item.lease.resource_ref)
         return LeaseReconciliation(reaped=tuple(reaped))
 
     async def _export(self, *args: str, stdin: bytes = b"") -> bytes:

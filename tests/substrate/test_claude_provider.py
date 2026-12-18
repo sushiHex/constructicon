@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import shutil
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from examples.change_review_commit import expected_review_objects
+from examples.source_review_rehearsal import _prepare
 
+from constructicon.core.address import GitSha
 from constructicon.core.errors import ContractViolation
 from constructicon.core.executor import (
     ExecutorError,
@@ -45,7 +50,8 @@ from constructicon.substrate.executors.egress import (
 from constructicon.substrate.executors.linux import LinuxLauncher, ProcessLimits, ProcessResult
 from constructicon.substrate.executors.operator_store import BindingCheck
 from constructicon.substrate.git import contained
-from constructicon.substrate.git.authority import _remove_tree
+from constructicon.substrate.git.authority import GitAuthority, _remove_tree
+from constructicon.substrate.git.review_custody import SourceReviewCustody
 from tests.gitworld import push_to_main
 from tests.substrate.test_claude_read import NATIVE_UUID, SESSION, Peer, lifecycle
 from tests.substrate.test_claude_write_worker import custody as write_custody  # noqa: F401
@@ -848,3 +854,129 @@ async def test_assembled_provider_preserves_worker_refusal_through_callback_norm
         assert saved["facts"]["callback_started"] == 1
         assert saved["facts"]["callback_completed"] == (0 if fault == "worker-nonzero" else 1)
         assert outcome.raw_reply is None and outcome.output is None
+
+
+async def test_source_review_recovery_requires_original_registered_window(assembled, tmp_path):
+    a = assembled
+    old = a.context
+    ws_old = replace(old, binding=context().binding)
+    new = replace(old, run_lease=old.run_lease.model_copy(update={"epoch": 2}))
+    ws_new = replace(new, binding=ws_old.binding)
+
+    document = b"review document/2\nbefore-bytes 1\nafter-bytes 1\n1\n--- AFTER ---\n2"
+    commit = GitSha(expected_review_objects(document)[1])
+
+    def prepare_window():
+        return _prepare(document, tmp_path, size=len(document),
+                        sha256=hashlib.sha256(document).hexdigest(), commit=commit)
+
+    def restart(custody, *, moved_vendor=False):
+        custody = SourceReviewCustody.recover(custody.parent, custody.window_id)
+        authority = GitAuthority(custody.authority, custody.directory / "legacy")
+        workspace = contained.ContainedWorkspaceProvider(
+            authority, root=custody.workspace_root, target_ref="refs/heads/review",
+            provider_id=a.executor.workspace_provider.provider_id, posture=Posture.READ,
+            launcher=a.executor.workspace_provider.launcher, source_review_custody=custody,
+        )
+        launcher = a.executor.launcher
+        if moved_vendor:
+            tree = custody.directory / "vendor"
+            shutil.copytree(launcher.claude.tree, tree)
+            launcher = replace(launcher, claude=replace(launcher.claude, tree=tree))
+        recipe = {
+            "workspace_provider": workspace, "workspace_capability_id": "owned-workspace",
+            "workspace_revision": "test", "mode": a.executor.mode,
+            "expected_base": commit,
+        }
+        fields = native.identity_fields(launcher, a.executor.worker_launcher, **recipe)
+        for name, change in (
+            ("expected_base", GitSha("f" * 40)), ("workspace_revision", "another-revision"),
+        ):
+            changed = native.identity_fields(
+                launcher, a.executor.worker_launcher, **(recipe | {name: change}),
+            )
+            assert a.executor.identity.model_copy(update=changed).revision != (
+                a.executor.identity.model_copy(update=fields).revision
+            )
+        identity = a.executor.identity.model_copy(update=fields)
+        authorization = a.executor.qualification.model_copy(update={
+            "revision": identity.revision, "attempt_record": str(custody.directory / "attempt"),
+        })
+        executor = native.ClaudeOperatorProvider(**(a.kwargs | recipe | {
+            "launcher": launcher, "identity": identity, "qualification": authorization,
+            "acquisition_root": custody.executor_root, "closure": workspace.closure,
+        }))
+        return executor, workspace
+
+    first = prepare_window()
+    second = prepare_window()
+    executor, workspace = restart(first)
+    sibling_executor, sibling_workspace = restart(second, moved_vendor=True)
+    assert executor.identity.revision == sibling_executor.identity.revision
+    assert executor.identity.revision != a.executor.identity.revision
+    assert not executor.authorizes_admission(
+        source_graph_hash=old.source_graph_hash, capability_id="claude",
+    )
+    old = replace(old, binding=old.binding.model_copy(update={
+        "revision": executor.identity.revision,
+    }))
+    new = replace(new, binding=old.binding)
+    execution = await executor.acquire(old)
+    view = await workspace.acquire(ws_old)
+    assert view.resource.git_ref().repository == str(first.authority)
+    assert json.loads(execution.resource_ref)["window"] == first.window_id
+    assert json.loads(view.resource_ref)["window"] == first.window_id
+    with pytest.raises(ContractViolation, match="separate authorization"):
+        await execution.materialize()
+    assert not a.state.exchanges and not a.state.probes and not a.state.locks
+
+    workspace_row = stale_row(view, ws_old)
+    executor_row = stale_row(execution, old)
+    for recovery_provider, ctx, row, paths in (
+        (sibling_executor, new, executor_row, execution.resource.paths),
+        (sibling_workspace, ws_new, workspace_row, view.resource.paths),
+    ):
+        with pytest.raises(ContractViolation, match="recovery"):
+            await recovery_provider.reconcile(ctx, (row,))
+        assert not recovery_provider.closure.is_closed(paths)
+
+    later_execution = await sibling_executor.acquire(old)
+    later_view = await sibling_workspace.acquire(ws_old)
+    recovered_exec, recovered_ws = restart(first)
+    for recovery_provider, ctx, original_row, sibling_row, paths in (
+        (recovered_exec, new, executor_row, stale_row(later_execution, old),
+         execution.resource.paths),
+        (recovered_ws, ws_new, workspace_row, stale_row(later_view, ws_old),
+         view.resource.paths),
+    ):
+        with pytest.raises(ContractViolation, match="recovery"):
+            await recovery_provider.reconcile(ctx, (original_row, sibling_row))
+        assert not recovery_provider.closure.is_closed(paths)
+
+    registration = first.directory / "registration"
+    saved = registration.rename(registration.with_name("registration.held"))
+    for recovery_provider, ctx, row, paths in (
+        (recovered_exec, new, executor_row, execution.resource.paths),
+        (recovered_ws, ws_new, workspace_row, view.resource.paths),
+    ):
+        with pytest.raises(ContractViolation, match=r"custody|registration"):
+            await recovery_provider.reconcile(ctx, (row,))
+        assert not recovery_provider.closure.is_closed(paths)
+    saved.rename(registration)
+    for recovery_provider, ctx, row, paths in (
+        (recovered_exec, new, executor_row, execution.resource.paths),
+        (recovered_ws, ws_new, workspace_row, view.resource.paths),
+    ):
+        assert (await recovery_provider.reconcile(ctx, (row,))).reaped == (row.lease.resource_ref,)
+        assert recovery_provider.closure.is_closed(paths)
+
+    for recovery_provider, ctx, old_ctx, acquisition, previous in (
+        (sibling_executor, new, old, later_execution, execution),
+        (sibling_workspace, ws_new, ws_old, later_view, view),
+    ):
+        assert acquisition.acquisition_id == previous.acquisition_id
+        assert acquisition.resource_ref != previous.resource_ref
+        assert not recovery_provider.closure.is_closed(acquisition.resource.paths)
+        row = stale_row(acquisition, old_ctx)
+        assert (await recovery_provider.reconcile(ctx, (row,))).reaped == (row.lease.resource_ref,)
+        assert recovery_provider.closure.is_closed(acquisition.resource.paths)
