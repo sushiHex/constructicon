@@ -33,8 +33,20 @@ class SourceReviewCustody:
     def __post_init__(self) -> None:
         if not re.fullmatch("[0-9a-f]{32}", self.window_id):
             raise ContractViolation("invalid source review window")
-        if self.parent != self.parent.resolve(strict=True):
+        self._verify_parent()
+
+    def _verify_parent(self) -> None:
+        try:
+            canonical = self.parent.resolve(strict=True)
+            info = self.parent.lstat()
+        except (OSError, RuntimeError) as exc:
+            raise ContractViolation("source review parent unavailable") from exc
+        if not self.parent.is_absolute() or self.parent != canonical:
             raise ContractViolation("source review parent must be canonical")
+        if not stat.S_ISDIR(info.st_mode):
+            raise ContractViolation("source review parent must be a directory")
+        if os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o022):
+            raise ContractViolation("source review parent must be owned and protected")
 
     @property
     def directory(self) -> Path:
@@ -74,6 +86,7 @@ class SourceReviewCustody:
 
     def bind_authority(self) -> None:
         """Publish once after preparation. Partial records can never authorize recovery."""
+        self._verify_parent()
         data = self._registration()
         with (self.directory / "registration").open("xb") as record:
             record.write(data)
@@ -91,6 +104,7 @@ class SourceReviewCustody:
     def verify(
         self, *, authority: Path, workspace_root: Path, executor_root: Path | None,
     ) -> str:
+        self._verify_parent()
         if (authority != self.authority or workspace_root != self.workspace_root
                 or (executor_root is not None and executor_root != self.executor_root)):
             raise ContractViolation("source review custody mismatch")

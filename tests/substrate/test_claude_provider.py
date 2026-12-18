@@ -6,15 +6,20 @@ import asyncio
 import hashlib
 import json
 import os
-import shutil
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from examples.change_review_commit import expected_review_objects
-from examples.source_review_rehearsal import _prepare
+from examples.source_review_rehearsal import (
+    OfflineApproval,
+    _prepare,
+    instruction_for,
+    leased_window,
+    rehearse_with_lifecycle,
+)
 
 from constructicon.core.address import GitSha
 from constructicon.core.errors import ContractViolation
@@ -50,9 +55,10 @@ from constructicon.substrate.executors.egress import (
 from constructicon.substrate.executors.linux import LinuxLauncher, ProcessLimits, ProcessResult
 from constructicon.substrate.executors.operator_store import BindingCheck
 from constructicon.substrate.git import contained
-from constructicon.substrate.git.authority import GitAuthority, _remove_tree
-from constructicon.substrate.git.review_custody import SourceReviewCustody
+from constructicon.substrate.git.authority import _remove_tree
+from tests.e2e.test_source_review_rehearsal import AFTER, BEFORE, _document, _read_worker, _subject
 from tests.gitworld import push_to_main
+from tests.substrate.source_review_fixture import assemble_source_review
 from tests.substrate.test_claude_read import NATIVE_UUID, SESSION, Peer, lifecycle
 from tests.substrate.test_claude_write_worker import custody as write_custody  # noqa: F401
 from tests.substrate.test_claude_write_worker import read_custody as read_custody
@@ -76,12 +82,12 @@ async def portable_dispose(closure, paths, *, disposition="discard", candidate_r
         return True
 
 
-@pytest.fixture
-async def assembled(provider, monkeypatch, tmp_path, portable_git_guard):
-    expected_base = provider.authority.resolve_ref("refs/heads/main")
+def _fixture_recipe(provider, tmp_path):
+    expected_base = provider.authority.resolve_ref(provider.target_ref)
     vendor = tmp_path / "vendor"
-    vendor.mkdir()
-    (vendor / "claude").write_bytes(b"harmless fixture, never executed")
+    vendor.mkdir(exist_ok=True)
+    if not (vendor / "claude").exists():
+        (vendor / "claude").write_bytes(b"harmless fixture, never executed")
     launcher = LinuxLauncher(
         runtime_root=tmp_path / "runtime", expected_runtime=mark("runtime"),
         bubblewrap=tmp_path / "bwrap", policy=tmp_path / "policy",
@@ -137,6 +143,14 @@ async def assembled(provider, monkeypatch, tmp_path, portable_git_guard):
         not_after=datetime.now(UTC) + timedelta(minutes=5), grants=grants,
         attempt_record=str(tmp_path / "attempt.json"),
     )
+    return (expected_base, launcher, worker, policy, store_identity, profile, identity,
+            grants, base, authorization)
+
+
+@pytest.fixture
+async def assembled(provider, monkeypatch, tmp_path, portable_git_guard):
+    (expected_base, launcher, worker, policy, store_identity, profile, identity,
+     grants, base, authorization) = _fixture_recipe(provider, tmp_path)
     state = SimpleNamespace(guards=0, locks=0, probes=[], workers=[], exchanges=[],
                             binding=True, denied={}, closed=False, block=None,
                             native_joined=False, peer=Peer(), probe_hook=None,
@@ -873,47 +887,23 @@ async def test_source_review_recovery_requires_original_registered_window(
                         sha256=hashlib.sha256(document).hexdigest(), commit=commit)
 
     def restart(custody, *, moved_vendor=False):
-        custody = SourceReviewCustody.recover(custody.parent, custody.window_id)
-        authority = GitAuthority(custody.authority, custody.directory / "legacy")
-        workspace = contained.ContainedWorkspaceProvider(
-            authority, root=custody.workspace_root, target_ref="refs/heads/review",
-            provider_id=a.executor.workspace_provider.provider_id, posture=Posture.READ,
-            launcher=a.executor.workspace_provider.launcher, source_review_custody=custody,
-        )
-        launcher = a.executor.launcher
-        if moved_vendor:
-            tree = custody.directory / "vendor"
-            shutil.copytree(launcher.claude.tree, tree)
-            launcher = replace(launcher, claude=replace(launcher.claude, tree=tree))
-        recipe = {
-            "workspace_provider": workspace, "workspace_capability_id": "owned-workspace",
-            "workspace_revision": "test", "mode": a.executor.mode,
-            "expected_base": commit,
-        }
-        fields = native.identity_fields(launcher, a.executor.worker_launcher, **recipe)
-        for name, change in (
-            ("expected_base", GitSha("f" * 40)), ("workspace_revision", "another-revision"),
-        ):
-            changed = native.identity_fields(
-                launcher, a.executor.worker_launcher, **(recipe | {name: change}),
-            )
-            assert a.executor.identity.model_copy(update=changed).revision != (
-                a.executor.identity.model_copy(update=fields).revision
-            )
-        identity = a.executor.identity.model_copy(update=fields)
-        authorization = a.executor.qualification.model_copy(update={
-            "revision": identity.revision, "attempt_record": str(custody.directory / "attempt"),
-        })
-        executor = native.ClaudeOperatorProvider(**(a.kwargs | recipe | {
-            "launcher": launcher, "identity": identity, "qualification": authorization,
-            "acquisition_root": custody.executor_root, "closure": workspace.closure,
-        }))
-        return executor, workspace
+        return assemble_source_review(a, custody, commit, moved_vendor=moved_vendor)
 
     first = prepare_window()
     second = prepare_window()
     executor, workspace = restart(first)
     sibling_executor, sibling_workspace = restart(second, moved_vendor=True)
+    recipe = {
+        "workspace_provider": workspace, "workspace_capability_id": "owned-workspace",
+        "workspace_revision": "test", "mode": executor.mode, "expected_base": commit,
+    }
+    for name, change in (
+        ("expected_base", GitSha("f" * 40)), ("workspace_revision", "another-revision"),
+    ):
+        changed = native.identity_fields(
+            executor.launcher, executor.worker_launcher, **(recipe | {name: change}),
+        )
+        assert executor.identity.model_copy(update=changed).revision != executor.identity.revision
     assert executor.identity.revision == sibling_executor.identity.revision
     assert executor.identity.revision != a.executor.identity.revision
     assert not executor.authorizes_admission(
@@ -990,3 +980,112 @@ async def test_source_review_recovery_requires_original_registered_window(
         row = stale_row(acquisition, old_ctx)
         assert (await recovery_provider.reconcile(ctx, (row,))).reaped == (row.lease.resource_ref,)
         assert recovery_provider.closure.is_closed(acquisition.resource.paths)
+
+
+@pytest.mark.parametrize("fault", [None, "callback", "workspace", "executor"])
+async def test_source_review_rehearsal_closes_both_leases_before_collection(
+    assembled, tmp_path, fault, monkeypatch,
+):
+    subject = _subject(tmp_path, AFTER)
+    parent = tmp_path / "windows"
+    parent.mkdir(mode=0o700)
+    instruction = instruction_for(subject)
+    approval = OfflineApproval.issue(
+        parent, subject, instruction, expires_at=datetime.now(UTC) + timedelta(minutes=10),
+    )
+    acquired = []
+    private = []
+    metering = []
+    reply = "The change replaces the addition of 2 with 7."
+
+    def assert_closed():
+        assert len(acquired) == 2
+        assert len({item.resource.paths.closure_ref for item in acquired}) == 2
+        for item in acquired:
+            resource = item.resource
+            assert resource.provider.closure.is_closed(resource.paths)
+            assert not resource.paths.payload.exists()
+
+    @asynccontextmanager
+    async def open_window(custody, commit):
+        executor, workspace = assemble_source_review(assembled, custody, GitSha(commit))
+        old = assembled.context
+        old = replace(old, binding=old.binding.model_copy(update={
+            "revision": executor.identity.revision,
+        }))
+        ws_context = replace(old, binding=context().binding)
+        for name, owner in (("executor", executor), ("workspace", workspace)):
+            async def track(ctx, acquire=owner.acquire):
+                item = await acquire(ctx)
+                acquired.append(item)
+                return item
+
+            monkeypatch.setattr(owner, "acquire", track)
+            if fault == name:
+                async def fail(*args):
+                    raise RuntimeError("injected cleanup failure")
+
+                monkeypatch.setattr(owner, "close", fail)
+        async with leased_window(custody, commit, executor, old, ws_context) as path:
+            assert not acquired[0].resource.entered
+            assert all(json.loads(item.resource_ref)["window"] == custody.window_id
+                       for item in acquired)
+            yield path
+
+    def read(snapshot):
+        assert {path.name for path in snapshot.iterdir()} == {"review.txt"}
+        code, output = _read_worker(snapshot, "review.txt")
+        assert code == 0
+        return output
+
+    def review(prompt, document):
+        assert prompt == instruction
+        assert document == _document(BEFORE, AFTER)
+        if fault == "callback":
+            raise RuntimeError("simulated review callback failed")
+        return reply, Usage(input_tokens=11, output_tokens=4)
+
+    def collect(text):
+        assert_closed()
+        private.append(text)
+
+    async def run():
+        return await rehearse_with_lifecycle(
+            subject, parent, approval=approval, open_window=open_window,
+            read=read, review=review, collect=collect, meter=metering.append,
+        )
+
+    if fault in ("workspace", "executor"):
+        with pytest.raises(RuntimeError, match="injected cleanup failure"):
+            await run()
+        assert not private
+        assert len(metering) == 1
+        for name, item in zip(("executor", "workspace"), acquired, strict=True):
+            assert item.resource.provider.closure.is_closed(item.resource.paths) == (name != fault)
+        return
+    if fault == "callback":
+        with pytest.raises(RuntimeError, match="simulated review callback failed"):
+            await run()
+        assert private == []
+    else:
+        receipt = await run()
+        assert receipt.window_id == json.loads(acquired[0].resource_ref)["window"]
+        assert reply not in json.dumps(asdict(receipt))
+        assert private == [reply]
+    assert_closed()
+    assert len(metering) == 1
+    report, = metering
+    directory = parent / report.window_id
+    assert json.loads((directory / "intent.json").read_bytes()) == {
+        "approval": approval.approval_id, "simulated": True,
+    }
+    assert json.loads((directory / "usage.json").read_bytes()) == asdict(report)
+    with pytest.raises(ValueError, match="already_spent"):
+        await run()
+    assert len(metering) == 1 and len(acquired) == 2
+    assert report.simulated and report.cost_usd is None
+    assert report.result == ("failure" if fault == "callback" else "success")
+    expected_usage = (None, None) if fault == "callback" else (11, 4)
+    assert (report.input_tokens, report.output_tokens) == expected_usage
+    assert not assembled.state.probes and not assembled.state.exchanges
+    assert not assembled.state.workers and not assembled.state.locks
