@@ -140,7 +140,13 @@ class Journal(Protocol):
     def run_record(self, run_id: RunId) -> RunRecord | None: ...
 
     def run_head(self, run_id: RunId) -> RunHead | None:
-        """Read a run row and latest event position from one snapshot."""
+        """Read a run row and its latest event from one snapshot.
+
+        `event_seq` and `event_kind` name the run's latest event. While the
+        status is terminal, that event is the terminal event that set it: an
+        implementation never appends an event to a run that is not RUNNING
+        without changing its status in the same write.
+        """
         ...
 
     def run_records(

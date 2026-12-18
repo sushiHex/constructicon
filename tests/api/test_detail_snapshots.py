@@ -394,6 +394,61 @@ def test_result_alias_stays_pinned_when_the_run_resumes_right_after_the_read(
     journal.release_run(resumed[0])
 
 
+@pytest.mark.parametrize("finished", (RunStatus.FAILED, RunStatus.PARKED))
+def test_result_alias_stays_pinned_when_a_resumed_attempt_finishes_right_after_the_read(
+    world,
+    journal: SqliteJournal,
+    monkeypatch: pytest.MonkeyPatch,
+    finished: RunStatus,
+) -> None:
+    """A whole later attempt that lands after the one read neither moves nor refuses the pin."""
+
+    run_id = _prepare(world, f"finish-after-read-{finished.value}")
+    first_lease = _terminalize(journal, run_id, RunStatus.FAILED, owner="attempt-one")
+    first_terminal = journal.latest_terminal_event(run_id)
+    assert first_terminal is not None
+    journal.release_run(first_lease)
+    resolver = _resolver(world, journal)
+    finished_leases: list[RunLease] = []
+    original = journal.run_head
+
+    def head_then_resume_and_finish(observed: RunId) -> RunHead | None:
+        head = original(observed)
+        if not finished_leases:
+            lease = journal.claim_run(run_id, owner_id="attempt-two", ttl_s=30)
+            journal.transition_run(
+                lease,
+                expected=frozenset({RunStatus.FAILED}),
+                target=RunStatus.RUNNING,
+                event_kind="RunResumed",
+            )
+            journal.transition_run(
+                lease,
+                expected=frozenset({RunStatus.RUNNING}),
+                target=finished,
+                event_kind=TERMINAL_KINDS[finished],
+                payload={"attempt": "attempt-two"},
+            )
+            finished_leases.append(lease)
+        return head
+
+    monkeypatch.setattr(journal, "run_head", head_then_resume_and_finish)
+    reference = resolver.reference(ACTOR, DetailAddress.result(run_id))
+
+    assert finished_leases, "the later attempt must have landed inside the alias resolution"
+    now = original(run_id)
+    assert now is not None
+    assert now.record.status is finished
+    assert now.event_kind == TERMINAL_KINDS[finished]
+    assert now.event_seq > first_terminal.seq
+    assert isinstance(reference, DetailRef)
+    assert reference.uri == DetailAddress.result(run_id, first_terminal.seq)
+    payload = json.loads(_read(resolver, reference).text)
+    assert payload["run"]["status"] == "failed"
+    assert payload["terminal_event"]["seq"] == first_terminal.seq
+    journal.release_run(finished_leases[0])
+
+
 def test_result_alias_never_pins_past_a_damaged_latest_attempt(
     world,
     journal: SqliteJournal,
