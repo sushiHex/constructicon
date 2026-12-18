@@ -5,14 +5,22 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 
 def test_offline_comparison_run_and_read_only_report(tmp_path):
     directory = tmp_path / "comparison with spaces"
+    source = Path(__file__).resolve().parents[2] / "src"
+    # Isolated mode ignores PYTHONPATH but still sees editable installs.
+    entry = (
+        "import runpy, sys; "
+        "sys.path.insert(0, sys.argv.pop(1)); "
+        "runpy.run_module('constructicon.api.m9_offline', run_name='__main__', alter_sys=True)"
+    )
 
     def invoke(operation):
         return subprocess.run(
-            [sys.executable, "-I", "-B", "-m", "constructicon.api.m9_offline",
+            [sys.executable, "-I", "-B", "-c", entry, str(source),
              operation, "--directory", str(directory)],
             cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, text=True,
             timeout=30, check=False,
