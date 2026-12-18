@@ -296,7 +296,7 @@ class ClaudeOperatorProvider:
 
     def authorizes_admission(self, *, source_graph_hash: Digest, capability_id: str) -> bool:
         authorization = self.qualification
-        if self.workspace_provider.source_review_custody is not None:
+        if self.identity.adapter_revision == SOURCE_REVIEW_ADAPTER_REVISION:
             return False
         return authorization is not None and authorization.admits(
             source_graph_hash=source_graph_hash, capability_id=capability_id,
@@ -549,7 +549,7 @@ class ClaudeOperatorHandle:
         self.provider.closure.require_open(self.paths)
 
     async def materialize(self) -> None:
-        if self.provider.workspace_provider.source_review_custody is not None:
+        if self.provider.identity.adapter_revision == SOURCE_REVIEW_ADAPTER_REVISION:
             self.provider._check_sealed()
             raise ContractViolation("source review dispatch requires a separate authorization")
         if self.closed or self.entered:

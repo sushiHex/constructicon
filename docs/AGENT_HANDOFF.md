@@ -371,13 +371,17 @@ window directory records preparation before Git starts. Retain an incomplete
 directory as abandoned. Never resume it or reuse its name. Recovery requires
 the completed registration and matching authority and acquisition directories.
 Keep the authority and closure markers. This assumes a protected parent and
-stable filesystem identities across process restart.
+stable filesystem identities within one boot. If verification fails, retain
+the window in the directory inventory and escalate without claiming closure.
+Reboot recovery and parent ownership checks remain unproved.
 
 The [rehearsal](../examples/source_review_rehearsal.py) rebuilds the one-file
 commit locally, exports the Git snapshot and collects a simulated reply
 privately. Linux tests use the fixed read program. Windows substitutes the
 file read. Separate portable provider tests use real Git closure refs with
-fixture guards, qualification and relay path limits. No live consumer,
+fixture guards, qualification and relay path limits. They rebuild both
+providers in the same process. The snapshot test bypasses both leases.
+No live consumer,
 authorization, metering or qualification is established. Admission and
 materialization remain disabled for this recipe.
 

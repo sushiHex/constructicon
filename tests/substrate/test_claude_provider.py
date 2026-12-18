@@ -856,7 +856,9 @@ async def test_assembled_provider_preserves_worker_refusal_through_callback_norm
         assert outcome.raw_reply is None and outcome.output is None
 
 
-async def test_source_review_recovery_requires_original_registered_window(assembled, tmp_path):
+async def test_source_review_recovery_requires_original_registered_window(
+    assembled, tmp_path, monkeypatch,
+):
     a = assembled
     old = a.context
     ws_old = replace(old, binding=context().binding)
@@ -928,6 +930,14 @@ async def test_source_review_recovery_requires_original_registered_window(assemb
     assert json.loads(view.resource_ref)["window"] == first.window_id
     with pytest.raises(ContractViolation, match="separate authorization"):
         await execution.materialize()
+    with monkeypatch.context() as altered:
+        altered.setattr(workspace, "_source_review_custody", None)
+        assert not executor.authorizes_admission(
+            source_graph_hash=old.source_graph_hash, capability_id="claude",
+        )
+        with pytest.raises(ContractViolation, match="custody changed"):
+            await execution.materialize()
+        assert not execution.resource.entered
     assert not a.state.exchanges and not a.state.probes and not a.state.locks
 
     workspace_row = stale_row(view, ws_old)
