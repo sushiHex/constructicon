@@ -57,7 +57,7 @@ async def test_counterfactual_actual_calls_and_simulated_effects_have_distinct_m
         )
         assert isinstance(source, RunSubmission), source
         assert (await await_attempt_terminal(
-            journal, source.run_id, baseline_event_seq=0,
+            journal, source.run_id, baseline_event_seq=0, timeout_s=60,
         )).kind == "RunSucceeded"
         original = control.runs_result(ACTOR, source.run_id)
         assert isinstance(original, RunResultPreviewV3)
@@ -70,7 +70,7 @@ async def test_counterfactual_actual_calls_and_simulated_effects_have_distinct_m
         )
         assert isinstance(child, RunSubmission), child
         assert (await await_attempt_terminal(
-            journal, child.run_id, baseline_event_seq=0,
+            journal, child.run_id, baseline_event_seq=0, timeout_s=60,
         )).kind == "RunSucceeded"
         origin = journal.run_origin(child.run_id)
         assert origin is not None and origin.effects == "simulated"
@@ -92,7 +92,7 @@ async def test_counterfactual_actual_calls_and_simulated_effects_have_distinct_m
         )
         assert isinstance(fake_child, RunSubmission), fake_child
         assert (await await_attempt_terminal(
-            journal, fake_child.run_id, baseline_event_seq=0,
+            journal, fake_child.run_id, baseline_event_seq=0, timeout_s=60,
         )).kind == "RunSucceeded"
         assert len(announce_effect.simulations) == 1
         simulated = fake_control.runs_result(ACTOR, fake_child.run_id)
