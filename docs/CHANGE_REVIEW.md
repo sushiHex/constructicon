@@ -266,6 +266,10 @@ For an existing repository, use the same module with these argument shapes:
 --state <state-directory> reply-many --run-id <returned-run-id> --replies answers.json
 ```
 
+Give each batch its own state directory. Every command re-proves the history
+the directory retains, so commands slow as batches accumulate in one
+directory. Keep using a batch's directory for its status, replies and replay.
+
 Use `reply-many` when several answers are ready. Supply a UTF-8 JSON array
 (1–16 entries, 256 KiB total) with distinct file IDs and distinct command
 keys. Each advice string may contain up to 4,096 UTF-8 bytes.
