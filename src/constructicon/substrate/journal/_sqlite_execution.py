@@ -12,7 +12,11 @@ from pydantic import ValidationError
 
 from constructicon.core.address import ExecutionPath, RunId
 from constructicon.core.channel import CHANNEL_SEND_EFFECT, ChannelSendIntent
-from constructicon.core.control import CapabilityAccountingEra
+from constructicon.core.control import (
+    RESUMABLE_RUN_STATUSES,
+    CapabilityAccountingEra,
+    resume_attempt_kind,
+)
 from constructicon.core.effect import (
     Attestation,
     AttestationDraft,
@@ -124,6 +128,9 @@ def _run_mutation_row(
     if row is None:
         raise JournalDamaged(f"run {run_id!r} disappeared behind its proven world")
     return cast(sqlite3.Row, row)
+
+
+_RUNNING_EVENT_KINDS = frozenset(resume_attempt_kind(status) for status in RESUMABLE_RUN_STATUSES)
 
 
 class _SqliteExecutionMixin:
@@ -404,6 +411,16 @@ class _SqliteExecutionMixin:
         event_kind: str,
         payload: dict[str, Any] | None = None,
     ) -> None:
+        terminal_kind = TERMINAL_STATUS_EVENTS.get(target)
+        if target is RunStatus.RUNNING:
+            valid_event_kind = event_kind in _RUNNING_EVENT_KINDS
+        else:
+            valid_event_kind = terminal_kind is not None and event_kind == terminal_kind
+        if not valid_event_kind:
+            raise ContractViolation(
+                f"run {lease.run_id!r}: transition target {target.value!r}"
+                f" contradicts event_kind {event_kind!r}"
+            )
         with self._txn() as conn:
             seq = self._allocate_seq(conn, lease, expected_statuses=expected)
             if target in TERMINAL_STATUS_EVENTS:

@@ -193,6 +193,46 @@ def test_transition_refuses_unexpected_states(journal: SqliteJournal) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("target", "event_kind"),
+    [
+        (RunStatus.FAILED, "RunSucceeded"),
+        (RunStatus.SUCCEEDED, "NodeCompleted"),
+        (RunStatus.RUNNING, "RunFailed"),
+        (RunStatus.PENDING, "RunStarted"),
+    ],
+)
+def test_transition_rejects_mismatched_event_without_writing(
+    journal: SqliteJournal, target: RunStatus, event_kind: str
+) -> None:
+    make_run(journal)
+    lease = start_test_run(journal, RUN, owner_id="worker-a", ttl_s=LEASE_TTL_S)
+    before = journal.run_state(RUN)
+    assert before is not None and before.status is RunStatus.RUNNING
+    events = tuple(journal.events(RUN))
+    assert [event.kind for event in events] == ["RunStarted"]
+
+    with pytest.raises(ContractViolation, match=r"transition target .* contradicts event_kind"):
+        journal.transition_run(
+            lease, expected=frozenset({RunStatus.RUNNING}), target=target, event_kind=event_kind,
+        )
+
+    assert journal.run_state(RUN) == before
+    assert tuple(journal.events(RUN)) == events
+    journal.transition_run(
+        lease,
+        expected=frozenset({RunStatus.RUNNING}),
+        target=RunStatus.FAILED,
+        event_kind="RunFailed",
+    )
+    result = journal.run_state(RUN)
+    assert result is not None and result.status is RunStatus.FAILED
+    assert [(event.seq, event.kind) for event in journal.events(RUN)] == [
+        (1, "RunStarted"),
+        (2, "RunFailed"),
+    ]
+
+
 def test_create_run_is_write_once(journal: SqliteJournal) -> None:
     make_run(journal)
     make_run(journal)  # identical repetition is idempotent
