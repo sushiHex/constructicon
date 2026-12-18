@@ -126,9 +126,11 @@ lock files and removal of the credential on logout.
 diagnostic comparison for implementation with eight exact one-run permits in one
 supervised window. Live spending requires separate selection of the actual pins.
 
-Proposed [ADR 0030](0030-a-source-review-reads-one-derived-document.md), for
+Accepted [ADR 0030](0030-a-source-review-reads-one-derived-document.md), for
 [#589](https://github.com/sushiHex/constructicon/issues/589), describes a second
 consumer in which a contained Claude READ reads one derived document holding a
 reviewed file's before and after text, under an owner approval that names one
-exact subject. It is proposed, neither accepted nor rejected, and authorizes
-nothing: no code, record, credential, live window or model call.
+exact subject. Acceptance settles the architecture and authorizes nothing: no
+code, record, credential, live window or model call. An offline evaluation of
+the document's serialization and a disposition of the launch-identity question
+come before any authority to build.

@@ -2,7 +2,9 @@
 
 Decision status is recorded in the [ADR index](README.md), for
 [#589](https://github.com/sushiHex/constructicon/issues/589). This document is
-**proposed**. It authorizes nothing: no code, no pin change, no host update, no
+**accepted** as an architecture decision, with the conditions in
+"Conditions of acceptance" below. The owner delegated the decision, which is
+recorded in that issue. It authorizes nothing: no code, no pin change, no host update, no
 approval record, no credential handling, no live window and no model call.
 Source references are to main at `4e194fc` unless stated otherwise. Paths
 start at the repository root.
@@ -52,7 +54,7 @@ the two committed blobs (`:19-20`, `:125-131`) and computes, without Git, the
 ids of a parentless commit whose tree holds that one file as `review.txt`
 (`:48-68`). The commit is a pure function of the document.
 
-## Proposed decision
+## Decision
 
 ### 1. One new consumer on the Claude READ lane
 
@@ -125,6 +127,8 @@ the run id a function of the document. A second approved review of the same
 document would therefore reproduce the same ids, and must not meet an
 earlier window's closed authority. How an interrupted preparation is found
 and recovered without reopening a closure is construction to be designed.
+That design must leave a preparation that never dispatched with a custody
+disposition the owner can find.
 
 The authority is not removed afterwards. Closing a Git-backed acquisition
 writes an empty blob and a closure ref into the authority
@@ -185,7 +189,9 @@ equality:
   (`m9_owner_approval.py:43`, `:162`) it is a statement the owner makes by
   issuing the record. No code infers or checks publication;
 - `exposure`, extended to say that the named file revisions, up to 65,536
-  bytes, are sent to the vendor and may be sent more than once, and that the
+  bytes, are transferred into protected guest custody before the second
+  check and can remain there when no dispatch follows, are sent to the
+  vendor and may be sent more than once, and that the
   operator's login store is bound while the receiving vendor account is not
   verified by this system (`0021:52-53`, `:73-80`;
   `src/constructicon/substrate/executors/claude_host.py:222`). ADR 0021's
@@ -205,9 +211,12 @@ ADR 0026's two check points apply with these comparisons:
   `before`, `after` and `path` and refuses unless its digest, length and
   commit id equal the record's. That derivation runs local Git processes
   (`examples/change_review_commit.py:118-126`), so it is not process-free;
-  it is bounded, local and before anything touches the guest. What the
-  window's markers record when the derivation fails is construction to be
-  defined.
+  it is bounded, local and before anything touches the guest. ADR 0026's
+  process-free check completes first and the window writes its suspension
+  marker before the derivation starts (`0026:87-96`). A failed derivation
+  or a failed preparation is therefore an end that is not accepted and
+  clean: the approval stays suspended (`0026:118-123`), and no slot is
+  spent that was not claimed.
 - **(b) After qualification.** The supervisor holds the approved values from
   the record. The guest reports what its assembled provider actually holds:
   its expected base and revision, the document digest and length from the
@@ -256,7 +265,7 @@ do not hold it (`claude_provider.py:594-603`;
 
 No return shape is added: the reply carries no `GitRef` and no reference
 that code follows. The journal retains the reply and so can retain quoted
-source, which under section 5 is published text.
+source, which under section 5 is text the owner declared published.
 
 ### 7. Unchanged
 
@@ -298,7 +307,30 @@ obligations replace them:
   the turn shape is Claude's;
 - **ADR 0025:407-409**, the builder takes the bounded summary and nothing
   else;
-- **ADR 0026:169-174**, issuance from the reviewed advice selection.
+- **ADR 0026:169-174**, issuance from the reviewed advice selection. The
+  owner still records issuance as the record's digest in an owner issue
+  comment, and the record's authority is still its reviewed digest and
+  private custody.
+
+## Conditions of acceptance
+
+Acceptance settles the architecture and nothing else. Two items listed
+under the open questions below are prerequisites to any authority to build:
+
+- an offline evaluation showing that a model reads the selected
+  serialization well. A versioned change of framing that keeps one bounded
+  document, its derived commit, the exact approval and workspace delivery
+  fits this decision; it rotates the document digest, the review commit and
+  every approval;
+- a disposition of the launch-identity question. The fixture assembly does
+  place an absolute path in the provider's configuration digest, and this
+  route asks for a fresh authority path per window. Acceptance does not
+  permit that; allowing it would need an explicit reconciliation with ADR
+  0018.
+
+An independent review before acceptance asked for the approval check order,
+the guest custody exposure and the retained issuance rule to be stated. They
+are stated above.
 
 ## Guarantees at their real strength
 
@@ -344,7 +376,8 @@ consumer's node and its reply handling do not exist.
 - **Put the document in the instruction.** Rejected: it breaks ADR 0025's
   instruction rule and bound and puts source into the idempotency key's
   preimage and every record that holds the instruction.
-- **Send a bounded patch.** Rejected by the comparison: 2 of 5 against 5 of 5,
+- **Send a bounded patch.** Rejected on the comparison recorded in the issue,
+  which no independent reviewer could read: 2 of 5 against 5 of 5,
   and its header discloses the path and blob ids.
 - **Use the source repository as the authority.** Rejected: the exported tree
   would be the whole repository and the model would choose the file.
