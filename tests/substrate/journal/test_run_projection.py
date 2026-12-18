@@ -191,7 +191,7 @@ def test_every_run_mutation_revalidates_world_and_event_history_before_writing(
                 lease,
                 expected=frozenset({RunStatus.RUNNING}),
                 target=RunStatus.FAILED,
-                event_kind="MustNotBeWritten",
+                event_kind="RunFailed",
             )
         elif mutation == "heartbeat":
             journal.heartbeat(lease, ttl_s=60)

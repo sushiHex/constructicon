@@ -12,7 +12,7 @@ from tests.run_worlds import sealed_test_manifest
 from constructicon.core.address import ExecutionPath, RunId, ScopePath
 from constructicon.core.errors import JournalDamaged
 from constructicon.core.identity import Digest, canonical_json, digest
-from constructicon.core.run import ParkedUnit, RunStatus
+from constructicon.core.run import TERMINAL_STATUS_EVENTS, ParkedUnit, RunStatus
 from constructicon.substrate.journal._sqlite_execution_facts import seal_event
 from constructicon.substrate.journal._sqlite_runs import seal_manifest, seal_run_world
 from constructicon.substrate.journal.sqlite import SqliteJournal
@@ -30,7 +30,7 @@ def _park(
     suffix: str,
     *,
     units: tuple[ParkedUnit, ...],
-    event_kind: str = "RunParked",
+    target: RunStatus = RunStatus.PARKED,
     release: bool = True,
 ) -> RunId:
     inputs = {"issue": {"title": suffix}}
@@ -47,8 +47,8 @@ def _park(
     journal.transition_run(
         lease,
         expected=frozenset({RunStatus.RUNNING}),
-        target=RunStatus.PARKED,
-        event_kind=event_kind,
+        target=target,
+        event_kind=TERMINAL_STATUS_EVENTS[target],
         payload={
             "parked": [unit.model_dump(mode="json") for unit in units],
             "blocked": [],
@@ -290,14 +290,19 @@ def test_a_parked_run_whose_latest_event_is_not_a_park_is_damage(
 ) -> None:
     """Fail closed: a wake that guessed a fence could revive the wrong attempt."""
 
-    _park(
+    run_id = _park(
         world,
         journal,
         "mislabelled",
         units=(ParkedUnit(path=PATH, reason="awaiting_advisor", waiting_on=_request("a")),),
-        event_kind="RunFailed",
+        target=RunStatus.FAILED,
         release=False,
     )
+    with sqlite3.connect(journal._db_path) as connection:
+        connection.execute(
+            "UPDATE runs SET status = ? WHERE run_id = ?",
+            (RunStatus.PARKED.value, str(run_id)),
+        )
     with pytest.raises(JournalDamaged, match="no latest RunParked event"):
         journal.parked_waits()
 

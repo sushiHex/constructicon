@@ -16,6 +16,16 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Run transition event pairing (#609)
+
+SQLite rejects mismatched target status and lifecycle event pairs before
+allocating a sequence number. The transition uses the core terminal and
+resume-attempt event laws, including the fenced source status for attempts.
+The regression checks that refusal preserves the
+run state and journal and that a valid retry commits at the next sequence.
+The projection fence tests retain a valid transition pair when exercising
+corrupt journal evidence.
+
 ## Durable review latency (#573)
 
 On Windows at `653d78d`, first replies for 1, 4 and 9 files took 4.61,
