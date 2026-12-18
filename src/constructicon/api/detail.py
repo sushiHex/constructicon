@@ -434,30 +434,30 @@ class DetailResolver:
             run_id = RunId(parts[0])
         except (ValueError, TypeError, ContractViolation) as exc:
             return self._not_found(uri, f"invalid detail URI: {exc}")
-        run_record = self._journal.run_record(run_id)
-        if run_record is None:
+        # One view: the status and the event it names are read together.
+        head = self._journal.run_head(run_id)
+        if head is None:
             return self._not_found(uri, f"unknown run {run_id!r}")
-        if run_record.status not in IMMUTABLE_RESULT_STATUSES:
+        status = head.record.status
+        if status not in IMMUTABLE_RESULT_STATUSES:
             return self._not_immutable(
                 uri,
-                f"run {run_id!r} is still {run_record.status.value}",
+                f"run {run_id!r} is still {status.value}",
             )
-        terminal_event = self._journal.latest_terminal_event(run_id)
-        if terminal_event is None:
+        if head.event_kind is None:
             return self._not_immutable(
                 uri,
                 f"run {run_id!r} has no terminal event",
             )
-        terminal_status = TERMINAL_EVENT_STATUSES.get(terminal_event.kind)
-        if terminal_status is not run_record.status:
+        if TERMINAL_EVENT_STATUSES.get(head.event_kind) is not status:
             return self._not_immutable(
                 uri,
                 (
-                    f"run {run_id!r} status {run_record.status.value} is not bound "
-                    f"to terminal event {terminal_event.seq} ({terminal_event.kind})"
+                    f"run {run_id!r} status {status.value} is not bound "
+                    f"to terminal event {head.event_seq} ({head.event_kind})"
                 ),
             )
-        return DetailAddress.result(run_id, terminal_event.seq)
+        return DetailAddress.result(run_id, head.event_seq)
 
     def _resolve(
         self,

@@ -209,7 +209,7 @@ class _ControlQueries:
         invalid = self._limit_fault(limit)
         if denied or invalid:
             return denied or cast(ControlRejected, invalid)
-        if self._journal.run_record(run_id) is None:
+        if (head := self._journal.run_head(run_id)) is None:
             return self._fault(
                 ControlCode.RUN_UNKNOWN,
                 f"unknown run {run_id!r}",
@@ -217,7 +217,7 @@ class _ControlQueries:
             )
         query: JsonValue = {"run_id": str(run_id)}
         if cursor is None:
-            through = self._journal.max_event_seq(run_id)
+            through = head.event_seq
             after_seq = 0
         else:
             decoded = self._decode_cursor(
@@ -237,7 +237,7 @@ class _ControlQueries:
                 return self._cursor_shape_fault()
             through = decoded.upper_bound
             after_seq = decoded.last_key
-            if not 0 <= after_seq <= through <= self._journal.max_event_seq(run_id):
+            if not 0 <= after_seq <= through <= head.event_seq:
                 return self._cursor_shape_fault()
         events = [
             event
