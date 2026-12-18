@@ -222,7 +222,7 @@ def _derived_ids(journal: SqliteJournal) -> dict[str, str | None]:
 def test_an_underivable_row_makes_every_lookup_by_id_refuse(
     tmp_path: Path,
 ) -> None:
-    """The healthy row and the unknowable one are both candidates: two rows."""
+    """A healthy id finds two candidates; any other id finds the unknowable row."""
 
     database = tmp_path / "command-underivable.db"
     journal = SqliteJournal(database)
@@ -236,6 +236,12 @@ def test_an_underivable_row_makes_every_lookup_by_id_refuse(
 
     with pytest.raises(JournalDamaged, match="has contradictory durable selectors"):
         journal.command(healthy)
+    # For its own key, and for a key no row has, it is the only candidate. The
+    # lookup may answer neither "found" nor "absent": the row's proof refuses.
+    unprovable = re.escape(f"command row {damaged!r} is not a valid durable record")
+    for command_id in (damaged, command_id_for(ACTOR.actor_id, "runs_cancel", "absent")):
+        with pytest.raises(JournalDamaged, match=unprovable):
+            journal.command(command_id)
 
 
 def test_a_row_under_a_wrong_relational_key_is_still_found_by_its_identity(
@@ -303,7 +309,7 @@ def test_one_lookup_derives_each_non_matching_identity_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A row the column does not match costs one derivation, not two."""
+    """A row that matches neither key costs one derivation, not two."""
 
     journal = SqliteJournal(tmp_path / "command-derivations.db")
     ids = [_claim(journal, f"row-{index}") for index in range(12)]
@@ -366,7 +372,7 @@ def _selected(
 def test_the_id_selector_selects_what_the_reference_selector_selected(
     tmp_path: Path,
 ) -> None:
-    """Same rows for every parameter, the NULL parameter included."""
+    """Same rows for five kinds of parameter, the NULL parameter included."""
 
     database = tmp_path / "command-selector.db"
     journal = SqliteJournal(database)
