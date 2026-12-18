@@ -375,7 +375,7 @@ stable filesystem identities within one boot. If verification fails, retain
 the window in the directory inventory and escalate without claiming closure.
 On POSIX, creation and verification require a canonical parent owned by the
 effective user without group or other write permissions. Reboot recovery
-remains unproved.
+remains unproved. The approval directory and ancestors are trusted inputs.
 
 The [rehearsal](../examples/source_review_rehearsal.py) rebuilds the one-file
 commit locally, exports the Git snapshot and collects a simulated reply
@@ -390,7 +390,8 @@ delivery. The executor stays inert. The test supplies fixture qualification,
 guards and a successor epoch. Linux runs the fixed file reader. A separate
 Linux test exits with the workspace open and again between closures, then
 replays recovery in fresh processes. These files are offline evidence, not
-control-plane journal rows. Direct snapshot tests bypass both leases.
+control-plane journal rows. They do not establish journal-driven run closure.
+Direct snapshot tests bypass both leases.
 No live permit, consumer, billing evidence or qualification is established.
 Source admission and executor materialization remain disabled.
 

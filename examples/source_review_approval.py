@@ -27,7 +27,7 @@ def _instruction_digest(instruction: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class OfflineApproval:
-    """An offline issue record plus a process-local claim that never resumes on restart."""
+    """Local fixture only. Its checkout-specific digest is unsuitable for ADR 0030 issuance."""
 
     parent: Path
     approval_id: str

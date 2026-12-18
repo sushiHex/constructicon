@@ -7,7 +7,7 @@ import json
 import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -62,8 +62,8 @@ class SimulatedUsage:
     result: Literal["success", "failure"]
     input_tokens: int | None
     output_tokens: int | None
-    simulated: Literal[True] = True
-    cost_usd: None = None
+    simulated: Literal[True] = field(default=True, init=False)
+    cost_usd: None = field(default=None, init=False)
 
     @property
     def coverage(self) -> str:

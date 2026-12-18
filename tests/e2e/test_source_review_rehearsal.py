@@ -15,6 +15,7 @@ from examples.change_review import git
 from examples.change_review_commit import DOCUMENT_MAX_BYTES, ReviewSubject, derive_review_commit
 from examples.source_review_rehearsal import (
     OfflineApproval,
+    SimulatedUsage,
     instruction_for,
     rehearse_with_lifecycle,
     snapshot_window,
@@ -28,6 +29,12 @@ UNRELATED_PATH = "outside.txt"
 UNRELATED_BYTES = b"unrelated committed file marker\n"
 BEFORE = "# café\ndef charge(cents):\n    return cents + 2".encode()
 AFTER = b"# --- AFTER ---\ndef charge(cents):\n    return cents + 7\n"
+
+
+@pytest.mark.parametrize("override", [{"simulated": False}, {"cost_usd": 0}])
+def test_simulation_cannot_claim_real_usage_or_cost(override):
+    with pytest.raises(TypeError):
+        SimulatedUsage("window", "success", 1, 2, **override)
 
 
 def _issue(parent, subject):
