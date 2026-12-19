@@ -589,15 +589,16 @@ Read [how we track work](docs/WORK_TRACKING.md) before starting a substantive
 change so contributors and agent sessions share one queue.
 
 Before adding a new concept, read [the invariants](docs/INVARIANTS.md), inspect
-`system.describe()`, and look for an existing contract to compose. The full
-repository gate is one command:
+`system.describe()`, and look for an existing contract to compose. Choose
+local checks using the [delivery policy](docs/WORK_TRACKING.md#delivery-policy).
+The full credential-free code suite runs with this command.
 
 ```bash
 uv run verify
 ```
 
-The expected standard is simple: if a failure can happen between two durable
-facts, test the crash there.
+CI runs mutation checks and [Linux containment proofs](docs/M8_CI.md)
+separately. When a change spans two durable writes, test a crash between them.
 
 ## License
 

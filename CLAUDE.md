@@ -1,10 +1,8 @@
-Follow [AGENTS.md](AGENTS.md) and the shared [delivery policy](docs/WORK_TRACKING.md#delivery-policy).
-Check the current issue and linked PRs for scope and ownership. Read the
-[invariants](docs/INVARIANTS.md) before implementation.
+# Claude Code
 
-Define what the user should observe. Choose the smallest change that delivers
-it, then match verification to risk. Run focused checks locally and let CI
-verify the final revision.
+Read and follow [AGENTS.md](AGENTS.md) for this repository. It links to the
+[shared delivery policy](docs/WORK_TRACKING.md#delivery-policy).
 
-Reproduce findings before acting on them. Report what changed, what you
-verified, and what remains uncertain or blocked.
+When taking over from another session, confirm the issue, branch and exact
+revision against the [handoff checklist](docs/WORK_TRACKING.md#fresh-agent-sessions).
+Keep private coordination out of public GitHub text.
