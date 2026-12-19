@@ -105,6 +105,8 @@ class Peer:
         self.callback_replies = 0
         self.registration = False
         self.reply_text = "file text"
+        self.read_path = "README.md"
+        self.result_text = "task output"
         self.stdout_read_bytes = 0
 
     @property
@@ -151,7 +153,7 @@ class Peer:
                                  "clientInfo": {"name": "claude-code", "version": "2.1.296"}}
         if method == "tools/call":
             message["params"] = {"name": "read_file",
-                                 "arguments": arguments or {"path": "README.md"}}
+                                 "arguments": arguments or {"path": self.read_path}}
         self.emit({"type": "control_request", "request_id": "outer-" + method,
                    "request": {"subtype": "mcp_message", "server_name": "constructicon_read",
                                "message": message}})
@@ -160,7 +162,7 @@ class Peer:
         self.post = True
         self.emit({"type": "result", "subtype": "success", "is_error": False,
                    "session_id": SESSION, "user_message_uuid": self.users[0]["uuid"],
-                   "result": "task output", "uuid": NATIVE_UUID,
+                   "result": self.result_text, "uuid": NATIVE_UUID,
                    "duration_ms": 1, "duration_api_ms": 1, "num_turns": 1,
                    "stop_reason": "end_turn", "total_cost_usd": 0,
                    "usage": {"input_tokens": 1, "output_tokens": 1},
@@ -194,7 +196,7 @@ class Peer:
             if self.callback:
                 content = [{"type": "tool_use", "id": "tool-use-id",
                             "name": "mcp__constructicon_read__read_file",
-                            "input": {"path": "README.md"}}]
+                            "input": {"path": self.read_path}}]
             self.emit({"type": "assistant", "session_id": SESSION, "uuid": NATIVE_UUID,
                        "parent_tool_use_id": None,
                        "message": {"role": "assistant", "content": content}})

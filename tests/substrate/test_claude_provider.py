@@ -12,7 +12,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from examples.change_review_commit import expected_review_objects
+from examples.change_review_commit import DOCUMENT_MAX_BYTES, expected_review_objects
+from examples.source_review_consumer import run_source_review
 from examples.source_review_rehearsal import (
     OfflineApproval,
     _prepare,
@@ -21,6 +22,7 @@ from examples.source_review_rehearsal import (
     rehearse_with_lifecycle,
 )
 
+from constructicon.api.change_review_source import source_run_id
 from constructicon.core.address import GitSha
 from constructicon.core.errors import ContractViolation
 from constructicon.core.executor import (
@@ -46,7 +48,7 @@ from constructicon.substrate._lifetime import finish_owned
 from constructicon.substrate.executors import claude_provider as native
 from constructicon.substrate.executors.claude_native import ClaudeNativeVendor
 from constructicon.substrate.executors.claude_protocol import ClaudeAuthMode
-from constructicon.substrate.executors.claude_read_worker import READ_WORKER_LIMITS
+from constructicon.substrate.executors.claude_read_worker import READ_PROGRAM, READ_WORKER_LIMITS
 from constructicon.substrate.executors.egress import (
     EgressDestination,
     EgressPolicy,
@@ -56,9 +58,10 @@ from constructicon.substrate.executors.linux import LinuxLauncher, ProcessLimits
 from constructicon.substrate.executors.operator_store import BindingCheck
 from constructicon.substrate.git import contained
 from constructicon.substrate.git.authority import _remove_tree
+from constructicon.substrate.journal.sqlite import SqliteJournal
 from tests.e2e.test_source_review_rehearsal import AFTER, BEFORE, _document, _read_worker, _subject
 from tests.gitworld import push_to_main
-from tests.substrate.source_review_fixture import assemble_source_review
+from tests.substrate.source_review_fixture import SCRIPTED_SOURCE_TREE, assemble_source_review
 from tests.substrate.test_claude_read import NATIVE_UUID, SESSION, Peer, lifecycle
 from tests.substrate.test_claude_write_worker import custody as write_custody  # noqa: F401
 from tests.substrate.test_claude_write_worker import read_custody as read_custody
@@ -154,10 +157,14 @@ async def assembled(provider, monkeypatch, tmp_path, portable_git_guard):
     state = SimpleNamespace(guards=0, locks=0, probes=[], workers=[], exchanges=[],
                             binding=True, denied={}, closed=False, block=None,
                             native_joined=False, peer=Peer(), probe_hook=None,
-                            break_terminal_binding=False)
+                            break_terminal_binding=False, source_launcher=None)
 
     @asynccontextmanager
     async def guard(paths):
+        if state.source_launcher is not None:
+            paths.guard.parent.mkdir(parents=True, exist_ok=True)
+            paths.payload.parent.mkdir(parents=True, exist_ok=True)
+            paths.guard.touch()
         state.guards += 1
         try:
             yield 77
@@ -213,10 +220,16 @@ async def assembled(provider, monkeypatch, tmp_path, portable_git_guard):
         if state.block is not None:
             state.block.set()
             await asyncio.Event().wait()
+        if state.source_launcher is not None:
+            assert command == ("/usr/bin/python3", "-I", "-c", READ_PROGRAM, "review.txt")
+            snapshot = kwargs["workspace"]
+            assert {path.name for path in snapshot.iterdir()} == {"review.txt"}
+            code, output = await asyncio.to_thread(_read_worker, snapshot, command[-1])
+            return ProcessResult(code, output, b"", .01, payload_returncode=code)
         return ProcessResult(0, b"file text", b"", .01, payload_returncode=0)
 
     async def exchange(self, command, **kwargs):
-        assert self is launcher and kwargs["workspace"] is None
+        assert (self is launcher or self is state.source_launcher) and kwargs["workspace"] is None
         assert state.locks == 1 and state.guards == 1
         assert kwargs["guard_fds"] == (77, 88)
         assert kwargs["native_store"].lock_fd == 88
@@ -1089,3 +1102,150 @@ async def test_source_review_rehearsal_closes_both_leases_before_collection(
     assert (report.input_tokens, report.output_tokens) == expected_usage
     assert not assembled.state.probes and not assembled.state.exchanges
     assert not assembled.state.workers and not assembled.state.locks
+
+
+@pytest.mark.parametrize("interrupt_collection", [False, True])
+async def test_source_review_consumer_relays_exact_read_bound_and_collects_after_closure(
+    assembled, tmp_path, monkeypatch, interrupt_collection,
+):
+    after = AFTER + b"#" * 60_000
+    after += b"#" * (DOCUMENT_MAX_BYTES - len(_document(BEFORE, after)))
+    expected = _document(BEFORE, after)
+    assert len(expected) == DOCUMENT_MAX_BYTES
+    subject = _subject(tmp_path, after)
+    parent = tmp_path / "windows"
+    parent.mkdir(mode=0o700)
+    instruction = instruction_for(subject)
+    approval = OfflineApproval.issue(
+        parent, subject, instruction, expires_at=datetime.now(UTC) + timedelta(minutes=10),
+    )
+    assert hashlib.sha256(expected).hexdigest() == subject.document_sha256
+
+    peer = assembled.state.peer
+    peer.read_path = "review.txt"
+    peer.reply_text = expected.decode("utf-8")
+    peer.result_text = "The change updates the charge computation. " * 100
+    closed = []
+    private = []
+    windows = []
+    meter_events = []
+
+    def executor_meter(journal, context, *, revision, source, configured_model):
+        assert context.run_lease.run_id == source_run_id(instruction)
+        assert revision == context.binding.revision
+        assert source == "claude_main_loop_v1" and configured_model == "model"
+        return SimpleNamespace(
+            intend=lambda: meter_events.append("intend"),
+            check_dispatch=lambda: meter_events.append("check_dispatch"),
+            settle=lambda outcome: meter_events.append(outcome),
+        )
+
+    monkeypatch.setattr(SqliteJournal, "executor_meter", executor_meter)
+    async def dispose(closure, paths, **kwargs):
+        result = await portable_dispose(closure, paths, **kwargs)
+        assert closure.is_closed(paths)
+        assert not paths.payload.exists()
+        closed.append(paths.closure_ref)
+        return result
+
+    monkeypatch.setattr(native, "dispose_acquisition", dispose)
+    monkeypatch.setattr(contained, "dispose_acquisition", dispose)
+    original_disabled = native.ClaudeOperatorProvider._source_dispatch_disabled
+
+    def disabled(provider):
+        if (provider.launcher is assembled.state.source_launcher
+                and provider.launcher.claude.expected_tree == SCRIPTED_SOURCE_TREE):
+            return False
+        return original_disabled(provider)
+
+    monkeypatch.setattr(native.ClaudeOperatorProvider, "_source_dispatch_disabled", disabled)
+
+    def assemble(custody, commit):
+        executor, _ = assemble_source_review(assembled, custody, GitSha(commit), scripted=True)
+        assert assembled.state.source_launcher is None
+        assert original_disabled(executor)
+        assembled.state.source_launcher = executor.launcher
+        windows.append(custody.directory)
+        return executor
+
+    def collect(delivery):
+        assert len(closed) == len(set(closed)) == 2
+        assert assembled.state.native_joined
+        assert assembled.state.guards == assembled.state.locks == 0
+        assert delivery.simulated and delivery.cost_usd is None
+        assert delivery.subject == subject and delivery.approval_id == approval.approval_id
+        assert delivery.usage.simulated and delivery.usage.cost_usd is None
+        assert (delivery.usage.input_tokens, delivery.usage.output_tokens) == (1, 1)
+        private.append(delivery.reply)
+        if interrupt_collection:
+            raise RuntimeError("private collection interrupted")
+
+    async def run():
+        return await run_source_review(
+            subject, parent, approval=approval, assemble=assemble, collect=collect,
+        )
+
+    run_id = source_run_id(instruction)
+    if interrupt_collection:
+        with pytest.raises(RuntimeError, match="private collection interrupted"):
+            await run()
+    else:
+        assert await run() == run_id
+
+    assert [user["message"]["content"] for user in peer.users] == [instruction]
+    assert peer.callback_replies == len(assembled.state.workers) == 1
+    assert len(assembled.state.exchanges) == 1
+    assert private == [peer.result_text]
+    window, = windows
+    journal = SqliteJournal(window / "review.sqlite", read_only=True)
+    meter = journal.executor_metering_snapshot(
+        run_id, through_event_seq=journal.max_event_seq(run_id), limit=2,
+    )
+    assert meter is not None and meter.attempt_count == 0 and not meter.attempts
+    intent, dispatch, outcome = meter_events
+    assert (intent, dispatch) == ("intend", "check_dispatch")
+    assert isinstance(outcome, ExecutorSuccess) and outcome.usage is not None
+    assert (outcome.usage.input_tokens, outcome.usage.output_tokens) == (1, 1)
+
+    with pytest.raises(ValueError, match="review_approval_already_spent"):
+        await run()
+    assert windows == [window]
+    assert len(assembled.state.exchanges) == peer.callback_replies == 1
+    assert private == [peer.result_text]
+
+
+@pytest.mark.parametrize(
+    "revoke", [False, True], ids=["dispatch-disabled", "revoked-during-assembly"],
+)
+async def test_source_review_consumer_refuses_before_dispatch(assembled, tmp_path, revoke):
+    subject = _subject(tmp_path, AFTER)
+    parent = tmp_path / "windows"
+    parent.mkdir(mode=0o700)
+    approval = OfflineApproval.issue(
+        parent, subject, instruction_for(subject),
+        expires_at=datetime.now(UTC) + timedelta(minutes=10),
+    )
+    windows = []
+    private = []
+
+    def assemble(custody, commit):
+        windows.append(custody.directory)
+        executor, _ = assemble_source_review(assembled, custody, GitSha(commit), scripted=True)
+        if revoke:
+            approval.revoke()
+        return executor
+
+    if revoke:
+        exception, reason = ValueError, "review_approval_revoked"
+    else:
+        exception, reason = ContractViolation, "qualification run was not admitted"
+    with pytest.raises(exception, match=reason):
+        await run_source_review(
+            subject, parent, approval=approval, assemble=assemble, collect=private.append,
+        )
+    window, = windows
+    if revoke:
+        assert not (window / "review.sqlite").exists()
+    assert not (window / "attempt.json").exists()
+    assert not assembled.state.exchanges and not assembled.state.probes
+    assert not assembled.state.workers and not private
