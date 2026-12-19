@@ -208,7 +208,7 @@ def stage(prefix, captures, sequence, name, *, run=None, copy_input=None):
     for suffix, argv in zip(("preflight", "mkdir", "copy"), sequence[:3], strict=True):
         status, out, err = capture(
             prefix + "-" + suffix, captures, argv, 120, run=run,
-            input_bytes=copy_input if suffix == "copy" else None,
+            **({"input_bytes": copy_input} if suffix == "copy" and copy_input is not None else {}),
         )
         if suffix == "preflight" and not (commands.completed_zero(status) and out == err == b""):
             raise StagingPreflightRefused(preflight_reason(status, out, err, name))
