@@ -294,9 +294,12 @@ class ClaudeOperatorProvider:
     def unavailable_reasons(self) -> tuple[str, ...]:
         return UNAVAILABLE
 
+    def _source_dispatch_disabled(self) -> bool:
+        return self.identity.adapter_revision == SOURCE_REVIEW_ADAPTER_REVISION
+
     def authorizes_admission(self, *, source_graph_hash: Digest, capability_id: str) -> bool:
         authorization = self.qualification
-        if self.identity.adapter_revision == SOURCE_REVIEW_ADAPTER_REVISION:
+        if self._source_dispatch_disabled():
             return False
         return authorization is not None and authorization.admits(
             source_graph_hash=source_graph_hash, capability_id=capability_id,
@@ -549,7 +552,7 @@ class ClaudeOperatorHandle:
         self.provider.closure.require_open(self.paths)
 
     async def materialize(self) -> None:
-        if self.provider.identity.adapter_revision == SOURCE_REVIEW_ADAPTER_REVISION:
+        if self.provider._source_dispatch_disabled():
             self.provider._check_sealed()
             raise ContractViolation("source review dispatch requires a separate authorization")
         if self.closed or self.entered:

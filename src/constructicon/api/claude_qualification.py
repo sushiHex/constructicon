@@ -153,12 +153,10 @@ def require_coherent(provider: ClaudeOperatorProvider) -> QualificationAuthoriza
     return authorization
 
 
-async def qualify(provider: ClaudeOperatorProvider) -> RunStatus:
-    authorization = require_coherent(provider)
-    grants = fixed_grants(provider)
-    journal = SqliteJournal(Path(authorization.journal))
-    _require_dedicated(journal, authorization)
-    system = Constructicon(
+def read_system(
+    provider: ClaudeOperatorProvider, journal: SqliteJournal, grants: EffectiveGrants,
+) -> Constructicon:
+    return Constructicon(
         journal=journal, root_grants=grants,
         capabilities={CAPABILITY: provider, WORKSPACE_CAPABILITY: provider.workspace_provider},
         catalog={
@@ -172,6 +170,14 @@ async def qualify(provider: ClaudeOperatorProvider) -> RunStatus:
             ),
         },
     )
+
+
+async def qualify(provider: ClaudeOperatorProvider) -> RunStatus:
+    authorization = require_coherent(provider)
+    grants = fixed_grants(provider)
+    journal = SqliteJournal(Path(authorization.journal))
+    _require_dedicated(journal, authorization)
+    system = read_system(provider, journal, grants)
     actor = AuthenticatedActor(
         actor_id=authorization.actor_id, auth_method="static",
         scopes=frozenset({READ_SCOPE, ADMIN_SCOPE}),

@@ -6,13 +6,16 @@ import shutil
 from dataclasses import replace
 
 from constructicon.core.grants import Posture
+from constructicon.core.identity import digest
 from constructicon.substrate.executors import claude_provider as native
 from constructicon.substrate.git import contained
 from constructicon.substrate.git.authority import GitAuthority
 from constructicon.substrate.git.review_custody import SourceReviewCustody
 
+SCRIPTED_SOURCE_TREE = digest("scripted-source-review", 1, "offline")
 
-def assemble_source_review(a, custody, commit, *, moved_vendor=False):
+
+def assemble_source_review(a, custody, commit, *, moved_vendor=False, scripted=False):
     custody = SourceReviewCustody.recover(custody.parent, custody.window_id)
     authority = GitAuthority(custody.authority, custody.directory / "legacy")
     workspace = contained.ContainedWorkspaceProvider(
@@ -21,12 +24,17 @@ def assemble_source_review(a, custody, commit, *, moved_vendor=False):
         launcher=a.executor.workspace_provider.launcher, source_review_custody=custody,
     )
     launcher = a.executor.launcher
+    if scripted:
+        launcher = replace(
+            launcher, claude=replace(launcher.claude, expected_tree=SCRIPTED_SOURCE_TREE),
+        )
     if moved_vendor:
         tree = custody.directory / "vendor"
         shutil.copytree(launcher.claude.tree, tree)
         launcher = replace(launcher, claude=replace(launcher.claude, tree=tree))
     recipe = {
-        "workspace_provider": workspace, "workspace_capability_id": "owned-workspace",
+        "workspace_provider": workspace,
+        "workspace_capability_id": "claude-read-workspace" if scripted else "owned-workspace",
         "workspace_revision": "test", "mode": a.executor.mode,
         "expected_base": commit,
     }
@@ -36,7 +44,8 @@ def assemble_source_review(a, custody, commit, *, moved_vendor=False):
         "revision": identity.revision, "attempt_record": str(custody.directory / "attempt"),
     })
     executor = native.ClaudeOperatorProvider(**(a.kwargs | recipe | {
-        "launcher": launcher, "identity": identity, "qualification": authorization,
+        "launcher": launcher, "identity": identity,
+        "qualification": None if scripted else authorization,
         "acquisition_root": custody.executor_root, "closure": workspace.closure,
     }))
     return executor, workspace

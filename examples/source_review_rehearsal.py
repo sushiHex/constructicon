@@ -100,6 +100,18 @@ async def snapshot_window(custody: SourceReviewCustody, commit: GitSha) -> Async
             raise RuntimeError("review snapshot cleanup incomplete")
 
 
+def _verified_document(subject: ReviewSubject) -> bytes:
+    before, after = subject.before_ref, subject.after_ref
+    if subject.derivation != COMPACT_DERIVATION or len(before.paths) != 1:
+        raise ValueError("review_subject_invalid")
+    observed, document = _derive(
+        Path(before.repository), before.commit, after.commit, before.paths[0], framing="v2",
+    )
+    if observed != subject:
+        raise ValueError("review_subject_mismatch")
+    return document
+
+
 async def rehearse_with_lifecycle(
     subject: ReviewSubject, parent: Path, *, approval: OfflineApproval,
     open_window: Callable[[SourceReviewCustody, GitSha], AbstractAsyncContextManager[Path]],
@@ -109,14 +121,7 @@ async def rehearse_with_lifecycle(
     """Spend one offline approval. Only successful cleanup permits private delivery."""
     instruction = instruction_for(subject)
     approval.claim(subject, instruction, datetime.now(UTC))
-    before, after = subject.before_ref, subject.after_ref
-    if subject.derivation != COMPACT_DERIVATION or len(before.paths) != 1:
-        raise ValueError("review_subject_invalid")
-    observed, document = _derive(
-        Path(before.repository), before.commit, after.commit, before.paths[0], framing="v2",
-    )
-    if observed != subject:
-        raise ValueError("review_subject_mismatch")
+    document = _verified_document(subject)
     window = _prepare(document, parent, size=subject.document_bytes,
                       sha256=subject.document_sha256, commit=subject.review_commit)
     custody = SourceReviewCustody.recover(parent, window.window_id)
@@ -125,7 +130,7 @@ async def rehearse_with_lifecycle(
         if type(delivered) is not bytes or delivered != document:
             raise ValueError("review_read_mismatch")
         SourceReviewCustody.recover(parent, window.window_id)
-        approval.require_review(observed, instruction, datetime.now(UTC))
+        approval.require_review(subject, instruction, datetime.now(UTC))
         _write(custody, "intent.json", json.dumps({
             "approval": approval.approval_id, "simulated": True,
         }))

@@ -392,8 +392,20 @@ Linux test exits with the workspace open and again between closures, then
 replays recovery in fresh processes. These files are offline evidence, not
 control-plane journal rows. They do not establish journal-driven run closure.
 Direct snapshot tests bypass both leases.
-No live permit, consumer, billing evidence or qualification is established.
-Source admission and executor materialization remain disabled.
+The [offline consumer](../examples/source_review_consumer.py) uses a fresh
+journal per window. The same instruction produces the same run ID, so sharing
+a journal could replay a previous approval's reply. The second approval check
+here precedes admission. The READ permit pins the prepared provider and
+expires one turn before approval expiry. Delivery requires a successful
+terminal event, both released leases, matching Git closures, retained guards
+and absent payloads. A failed collector cannot retry with that approval.
+
+Only the test substitutes the source dispatch refusal for its scripted
+launcher. It also substitutes the meter writer so simulated counters stay
+out of actual usage. The private delivery identifies the subject, approval
+and simulated usage. No price is inferred. Production source admission and
+materialization remain disabled. This does not prove journal recovery after
+process death, live qualification, approval issuance or model quality.
 
 Legacy reference formats remain unchanged. Shared source hashes advance
 adapter revisions. Recover existing leases with their pinned release before
