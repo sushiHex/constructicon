@@ -79,9 +79,11 @@ On Windows set `PYTHONIOENCODING=utf-8` to avoid import-linter encoding errors.
 CI runs mutation checks and [Linux containment proofs](docs/M8_CI.md) separately.
 Only a CI run exercises a changed GitHub workflow.
 
+- **Formatting.** Never run `ruff format` on pre-existing files anywhere in
+  the repository. Keep edits local to the change.
 - **Scripts.** The standard Ruff check covers `src` and `tests`. Mypy covers
   `src/constructicon`. Check changed scripts directly and find the tests that
-  exercise them. Never run `ruff format` on pre-existing files.
+  exercise them.
 - **Mutation inventories.** [Inventory tests](tests/test_mutation_inventories.py)
   check that each inventory runs once in CI, each target matches once and each
   killing test collects. To prove a kill, run the mutation and require an
@@ -123,12 +125,13 @@ comment can leave earlier revisions visible.
 ## Review
 
 1. Reproduce each finding against source and check for other instances.
-   Distinguish introduced defects, existing defects and design preferences.
+   Classify confirmed defects as introduced or pre-existing. Both block
+   merge until resolved. Design preferences alone do not block merge.
    Record the evidence for fixes and for findings you reject. Review the
    changed boundary again after a consequential fix.
 2. Read discussion, reviews and inline comments before marking ready and again
    before merge. Once implementation and selected local checks pass, mark the
-   PR ready so connector review and CI can run together. Use the
+   PR ready to trigger `chatgpt-codex-connector` review alongside CI. Use the
    [review fallback](docs/WORK_TRACKING.md#2-review-once-meaningfully) if needed.
 3. Reply with the verified fix or disposition before resolving each thread.
    Address ordinary comments too. Merge only with authorization, sufficient

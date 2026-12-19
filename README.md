@@ -153,12 +153,9 @@ does not change the package's Python 3.11+ requirement. In PowerShell, use the
 same setup commands, then `$env:PYTHONIOENCODING = "utf-8"` followed by
 `uv run verify`.
 
-`verify` runs the same credential-free gate as CI: Ruff, strict mypy,
-import-linter, and pytest.
-
-The separate [Linux containment lane](docs/M8_CI.md#pr-b-the-separate-containment-gate)
-provisions its physical test boundary on GitHub Actions. Platform skips in a
-local run are not containment evidence.
+`uv run verify` runs Ruff, strict mypy, import-linter, and the credential-free
+pytest suite. CI runs mutation checks and [Linux containment proofs](docs/M8_CI.md#pr-b-the-separate-containment-gate)
+separately. A test skipped locally leaves that behavior unverified.
 
 To follow a proposed change through capture, trusted checks and recorded
 acceptance or refusal, run the existing
@@ -591,14 +588,9 @@ change so contributors and agent sessions share one queue.
 Before adding a new concept, read [the invariants](docs/INVARIANTS.md), inspect
 `system.describe()`, and look for an existing contract to compose. Choose
 local checks using the [delivery policy](docs/WORK_TRACKING.md#delivery-policy).
-The full credential-free code suite runs with this command.
+See the [quick start](#quick-start) for the verification command and its scope.
 
-```bash
-uv run verify
-```
-
-CI runs mutation checks and [Linux containment proofs](docs/M8_CI.md)
-separately. When a change spans two durable writes, test a crash between them.
+When a change spans two durable writes, test a crash between them.
 
 ## License
 
