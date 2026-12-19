@@ -1,0 +1,62 @@
+"""Exercise withdrawal through the production store and a portable OS double."""
+
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+from scripts.ops.source_review_store import DedicatedSourceStore, SourceStoreWithdrawal
+
+from constructicon.core.errors import ContractViolation
+from constructicon.core.identity import digest
+from constructicon.substrate.executors import operator_store
+from constructicon.substrate.executors.operator_store import BindingStore
+from tests.operator_store_world import StoreWorld
+
+
+def test_source_store_withdrawal_disables_bound_provider(tmp_path, monkeypatch):
+    world = StoreWorld(tmp_path)
+    world.install(monkeypatch)
+    store = BindingStore(world.root, world.key, world.sealed)
+    dedicated = DedicatedSourceStore(store, 1)
+    provider = SimpleNamespace(binding_store=store, identity=SimpleNamespace(store=world.sealed))
+    dedicated.verify(provider)
+    with pytest.raises(ContractViolation, match="generation mismatch"):
+        DedicatedSourceStore(store, 2).verify(provider)
+    with pytest.raises(ContractViolation, match="provider store mismatch"):
+        dedicated.verify(SimpleNamespace(binding_store=object()))
+
+    receipt = dedicated.withdraw()
+
+    assert receipt == SourceStoreWithdrawal(
+        1,
+        str(digest("native-operator-maintenance", 1, {"key": world.key, "generation_floor": 1})),
+    )
+    with pytest.raises(ContractViolation, match="selection"):
+        dedicated.verify(provider)
+    assert not world.credential_opens
+
+
+@pytest.mark.parametrize("fault", ["generation", "replacement", "lock"])
+def test_source_store_withdrawal_withholds_receipt_on_drift(tmp_path, monkeypatch, fault):
+    world = StoreWorld(tmp_path)
+    world.install(monkeypatch)
+    if fault == "generation":
+        world.write_descriptor(2)
+    elif fault == "replacement":
+        original_open = world._opened
+
+        def replaced(*args):
+            opened = original_open()
+            if world.events[-2:] == ["replace", "open"]:
+                opened.store_identity = replace(
+                    opened.store_identity, ino=opened.store_identity.ino + 1
+                )
+            return opened
+
+        monkeypatch.setattr(operator_store, "_open_bundle", replaced)
+    else:
+        world.lock_after = 10**9
+
+    with pytest.raises(ContractViolation):
+        DedicatedSourceStore(BindingStore(world.root, world.key, world.sealed), 1).withdraw()
+    assert not world.credential_opens

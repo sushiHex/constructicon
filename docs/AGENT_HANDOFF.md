@@ -437,14 +437,24 @@ document on stdin into a fresh private directory. The
 file, rebuilds and reads back the three Git objects, then removes the
 transport copy. Retain a failed staging directory under private custody.
 Qualification observes the target and document again and binds the exact
-provider revision, graph, journal, attempt and deadline. Offline withdrawal
-prevents another admission through this entry. It neither changes a vendor
-store nor interrupts an in-flight request.
+provider revision, graph, journal, attempt and deadline. The window marker
+prevents local readmission. It cannot withdraw a store.
 
-**Live decision: no-go.** Fixture qualification does not cover this route.
-The installed API has no production dispatch entry. The local approval and
-withdrawal marker do not implement ADR 0030 issuance or live withdrawal.
-Before a live selection, establish the protected supervisor-to-guest handoff
-and source-specific qualification and withdrawal with the actual installed
-operator boundary. Source disclosure and spending require explicit authority
-for the selected published subject.
+The [offline operator window](../scripts/ops/source_review_window.py) checks
+canonical single-use record bytes before derivation and again after guest
+observation. The owner issues a record by placing it in custody and recording
+its digest. Building fixture bytes grants no authority. Revocation after the
+second check cannot stop an in-flight turn. The integrated test uses the
+production binding and maintenance logic over a portable store double.
+Withdrawal precedes private delivery. An uncertain receipt retains custody.
+Use only a dedicated, exclusively reserved store. Maintenance disables the
+selection before reporting the generation floor. No parser or store law
+changed for #601.
+
+**Live decision: no-go.** Transport, controller selection and provider assembly
+remain trusted test inputs. The installed API has no production dispatch
+entry. A live window needs a protected installed command that independently
+observes the controller and boot, source-specific host qualification and
+withdrawal, an owner-issued record naming published revisions and the file,
+and explicit authority for installation, disclosure and subscription overage.
+Rehearsal permits and scripted token counts establish none of these.

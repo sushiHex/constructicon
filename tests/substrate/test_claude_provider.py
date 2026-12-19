@@ -171,7 +171,7 @@ async def assembled(provider, monkeypatch, tmp_path, portable_git_guard):
     (expected_base, launcher, worker, policy, store_identity, profile, identity,
      grants, base, authorization) = _fixture_recipe(provider, tmp_path)
     state = SimpleNamespace(guards=0, locks=0, probes=[], workers=[], exchanges=[],
-                            binding=True, denied={}, closed=False, block=None,
+                            binding=True, denied={}, closed=False, block=None, store_world=None,
                             native_joined=False, peer=Peer(), probe_hook=None,
                             break_terminal_binding=False, source_launcher=None)
 
@@ -228,8 +228,16 @@ async def assembled(provider, monkeypatch, tmp_path, portable_git_guard):
             state.probe_hook()
         await asyncio.sleep(0)
 
+    def held_store_lock():
+        if state.store_world is None:
+            assert state.locks == 1
+            return 88
+        assert state.store_world.holder is not None
+        return state.store_world.holder
+
     async def run(self, command, **kwargs):
-        assert self is worker and state.locks == 1 and state.guards == 2
+        assert self is worker and state.guards == 2
+        held_store_lock()
         assert kwargs["posture"] is Posture.READ and kwargs["input_kind"] == "task"
         assert kwargs["stdin"] == b""
         state.workers.append((command, kwargs))
@@ -246,9 +254,10 @@ async def assembled(provider, monkeypatch, tmp_path, portable_git_guard):
 
     async def exchange(self, command, **kwargs):
         assert (self is launcher or self is state.source_launcher) and kwargs["workspace"] is None
-        assert state.locks == 1 and state.guards == 1
-        assert kwargs["guard_fds"] == (77, 88)
-        assert kwargs["native_store"].lock_fd == 88
+        assert state.guards == 1
+        lock_fd = held_store_lock()
+        assert kwargs["guard_fds"] == (77, lock_fd)
+        assert kwargs["native_store"].lock_fd == lock_fd
         state.exchanges.append(kwargs)
         kwargs["native_store"].before_spawn()
         try:
@@ -1157,15 +1166,149 @@ def scripted_source_transfer(request):
         captures.mkdir(mode=0o700)
         transport = ScriptedSsh(home)
 
-        def stage(document, request):
+        def stage(document, request, alias="source-review-fixture"):
             name = stage_source_document(
                 document, request, captures, "fixture", transport.boot,
-                "review@192.0.2.1", "source-review-fixture", run=transport,
+                "review@192.0.2.1", alias, run=transport,
             )
             assert len(transport.calls) == 3
             return home / name
 
         yield stage
+
+
+@pytest.mark.parametrize("revoked", [False, True], ids=["approved", "revoked-after-transfer"])
+async def test_source_review_consumer_operator_window(
+    assembled, tmp_path, monkeypatch, revoked, scripted_source_transfer,
+):
+    from scripts.ops import m9_owner_approval
+    from scripts.ops.source_review_store import DedicatedSourceStore
+    from scripts.ops.source_review_window import run_window, selection
+
+    from constructicon.api.source_review_record import issue
+    from constructicon.substrate.executors.claude_host import READ_SECONDS
+    from tests.operator_store_world import StoreWorld
+
+    subject = _subject(tmp_path, AFTER)
+    expected = _document(BEFORE, AFTER)
+    request = SourceReviewInput(
+        review_commit=subject.review_commit, document_sha256=subject.document_sha256,
+        document_bytes=subject.document_bytes,
+    )
+    parent = tmp_path / "operator-window"
+    parent.mkdir(mode=0o700)
+    if os.name == "nt":
+        # The Windows pytest temp ancestry can have inherited write ACEs.
+        monkeypatch.setattr(m9_owner_approval, "_check_windows_acl", lambda *a, **kw: None)
+    world = StoreWorld(tmp_path / "operator-store")
+    world.exclusive = True
+    world.install(monkeypatch)
+    binding = world.binding()
+    store = DedicatedSourceStore(binding, 1)
+    assembled.state.store_world = world
+    identity = assembled.executor.identity.model_copy(update={"store": world.sealed})
+    qualification = assembled.executor.qualification.model_copy(update={
+        "revision": identity.revision,
+        "operator_binding_digest": identity.store.operator_binding_digest,
+    })
+    assembled.kwargs.update(
+        identity=identity, binding_store=binding, qualification=qualification,
+    )
+    assembled.executor = native.ClaudeOperatorProvider(**assembled.kwargs)
+
+    selected = selection(
+        subject, assembled.grants.model_copy(update={"timeout_s": READ_SECONDS}),
+        controller="a" * 40, runtime=str(mark("runtime")), host_key_alias="source-review-fixture",
+    )
+    raw = issue(selected, not_after=datetime.now(UTC) + timedelta(minutes=10))
+    record_sha256 = hashlib.sha256(raw).hexdigest()
+    record_path = parent / "approval.json"
+    fd = os.open(record_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(raw)
+
+    peer = assembled.state.peer
+    peer.read_path = "review.txt"
+    peer.reply_text = expected.decode("utf-8")
+    peer.result_text = "The change updates the charge computation."
+    transfers = []
+    windows = []
+    deliveries = []
+    assemble_scripted = _allow_scripted_source_peer(assembled, monkeypatch)
+
+    def transfer(document, observed_request, alias):
+        assert observed_request == request and alias == "source-review-fixture"
+        assert document == expected
+        if scripted_source_transfer is None:
+            stage = parent / "staging"
+            stage.mkdir(mode=0o700)
+            fd = os.open(stage / "review.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(document)
+        else:
+            stage = scripted_source_transfer(document, observed_request, alias)
+        assert (stage / "review.txt").read_bytes() == expected
+        transfers.append(stage)
+        if revoked:
+            (parent / f"revoked-{record_sha256}").touch(mode=0o600)
+        return stage
+
+    def assemble(custody, commit):
+        windows.append(custody.directory)
+        return assemble_scripted(custody, commit)
+
+    receipt = parent / f"withdrawal-{record_sha256}"
+
+    def collect(delivery):
+        assert assembled.state.native_joined
+        assert world.holder is None and assembled.state.guards == 0
+        assert receipt.is_file()
+        assert (windows[0] / "withdrawn").is_file()
+        with pytest.raises(ContractViolation, match="selection"):
+            binding.open_candidate()
+        assert delivery.subject == subject and delivery.approval_id == record_sha256
+        assert delivery.simulated and delivery.cost_usd is None
+        assert delivery.usage.simulated and delivery.usage.cost_usd is None
+        assert (delivery.usage.input_tokens, delivery.usage.output_tokens) == (1, 1)
+        deliveries.append(delivery.reply)
+
+    async def run():
+        return await run_window(
+            subject, parent, record_path=record_path, record_sha256=record_sha256,
+            selected=selected, store=store, assemble=assemble, transfer=transfer,
+            collect=collect,
+        )
+
+    if revoked:
+        with pytest.raises(ValueError, match="approval-revoked"):
+            await run()
+        assert (parent / f"suspended-{record_sha256}").is_file()
+        assert not list(parent.glob("selection-*"))
+        assert not assembled.state.exchanges and not assembled.state.workers
+        assert not world.credential_opens and not deliveries
+        window, = windows
+        assert (window / "withdrawn").is_file()
+        assert not (window / "attempt.json").exists()
+        assert not (window / "review.sqlite").exists()
+    else:
+        assert await run() == source_run_id(instruction_for(subject))
+        assert len(list(parent.glob("selection-*"))) == 1
+        with pytest.raises(ValueError, match="approval-exhausted"):
+            await run()
+        assert len(assembled.state.exchanges) == len(assembled.state.workers) == 1
+        assert len(world.credential_opens) == peer.callback_replies == 1
+        assert deliveries == [peer.result_text]
+    stage, = transfers
+    assert not (stage / "review.txt").exists()
+    assert json.loads(receipt.read_bytes()) == {
+        "generation_floor": 1,
+        "binding_digest": str(digest(
+            "native-operator-maintenance", 1, {"key": world.key, "generation_floor": 1},
+        )),
+    }
+    assert world.holder is None
+    with pytest.raises(ContractViolation, match="selection"):
+        binding.open_candidate()
 
 
 @pytest.mark.parametrize("fault", [None, "collector", "callback"], ids=[
