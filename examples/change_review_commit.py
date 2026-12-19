@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -12,17 +11,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from constructicon.core.address import GitSha
 from constructicon.core.envelope import GitRef
 from constructicon.core.identity import Digest, digest
+from constructicon.substrate.git.review_document import (
+    DOCUMENT_MAX_BYTES as DOCUMENT_MAX_BYTES,
+    DOCUMENT_NAME as DOCUMENT_NAME,
+    expected_review_objects as expected_review_objects,
+    verify_review_objects,
+    write_review_objects,
+)
 from examples.change_review import _committed_blob_size, git, validate_review_commits
 from examples.change_review_patch import BlobOid
 
 DERIVATION = "review-document/v1"
 COMPACT_DERIVATION = "review-document/v2"
 Framing = Literal["v1", "v2"]
-DOCUMENT_NAME = "review.txt"
-DOCUMENT_MAX_BYTES = 64 * 1024  # equals claude_read_worker.READ_BYTES (asserted in tests)
-_IDENTITY = b"constructicon-review <review@constructicon.invalid> 0 +0000"
-# Keep the commit envelope stable. The document carries its framing version.
-_MESSAGE = b"constructicon review document v1\n"
 Mode = Literal["100644", "100755"]
 
 
@@ -46,29 +47,6 @@ def subject_digest(subject: ReviewSubject) -> Digest:
     """The value a later approval binds: every field of the revalidated subject."""
     canonical = ReviewSubject.model_validate(subject.model_dump(mode="json"))
     return digest("review-subject", 1, canonical.model_dump(mode="json"))
-
-
-def _object(kind: bytes, body: bytes) -> bytes:
-    return hashlib.sha1(kind + b" %d\0" % len(body) + body).digest()
-
-
-def _objects(document: bytes) -> tuple[bytes, bytes, bytes]:
-    tree_body = b"100644 " + DOCUMENT_NAME.encode("ascii") + b"\0" + _object(b"blob", document)
-    commit_body = (b"tree " + _object(b"tree", tree_body).hex().encode("ascii") + b"\nauthor "
-                   + _IDENTITY + b"\ncommitter " + _IDENTITY + b"\n\n" + _MESSAGE)
-    return document, tree_body, commit_body
-
-
-def _expected_ids(document: bytes) -> tuple[str, str, str]:
-    """(blob, tree, commit) ids in SHA-1 object format, computed without any git binary."""
-    return tuple(  # type: ignore[return-value]
-        _object(kind, body).hex()
-        for kind, body in zip((b"blob", b"tree", b"commit"), _objects(document), strict=True))
-
-
-def expected_review_objects(document: bytes) -> tuple[str, str]:
-    """(tree id, commit id) in SHA-1 object format, computed without any git binary."""
-    return _expected_ids(document)[1:]  # type: ignore[return-value]
 
 
 def _entry(repository: Path, commit: str, path: str) -> tuple[Mode, str]:
@@ -187,21 +165,6 @@ def derive_review_commit(
     return subject
 
 
-def write_review_objects(scratch: Path, document: bytes) -> None:
-    """Materialize the expected objects in a prepared bare SHA-1 repository."""
-    ids = []
-    # Git 67ad42147a7acc2af6074753ebd03d904476118f: builtin/hash-object.c:34 prints
-    # the full hex object id followed by LF.
-    with tempfile.TemporaryDirectory() as staging:
-        for kind, body in zip(("blob", "tree", "commit"), _objects(document), strict=True):
-            source = Path(staging) / kind
-            source.write_bytes(body)
-            ids.append(git(scratch, "hash-object", "-w", "--no-filters", "-t", kind,
-                           str(source), max_stdout=41).decode("ascii").strip())
-    if tuple(ids) != _expected_ids(document):
-        raise ValueError("review_subject_mismatch: git object ids differ from the derivation")
-
-
 def verify_review_commit(subject: ReviewSubject, scratch: Path) -> bytes:
     """Recompute from the immutable inputs, check the scratch commit, return the document."""
     before, after = subject.before_ref, subject.after_ref
@@ -223,26 +186,3 @@ def verify_review_commit(subject: ReviewSubject, scratch: Path) -> bytes:
     except ValueError as error:
         raise ValueError(f"review_subject_mismatch: {error}") from None
     return document
-
-
-def verify_review_objects(scratch: Path, document: bytes) -> None:
-    """Verify the expected objects in a prepared bare SHA-1 repository."""
-    commit_body = _objects(document)[2]
-    blob, _, commit = _expected_ids(document)
-    # Git 67ad42147a7acc2af6074753ebd03d904476118f: builtin/cat-file.c:137 prints
-    # the type name (object.c:30, "commit") followed by LF for -t; with a type
-    # argument :249-250 reads the object and :266 writes its raw body unchanged.
-    if (git(scratch, "cat-file", "-t", commit, max_stdout=16) != b"commit\n"
-            or git(scratch, "cat-file", "commit", commit,
-                   max_stdout=len(commit_body)) != commit_body):
-        raise ValueError("commit object differs")
-    # builtin/ls-tree.c:199-200 prints "%06o %s %s\t" (mode, type name from
-    # object.c:32, full hex oid because abbrev is 0: :347, object-name.c:862-863);
-    # with -z, :171-176 writes the name unquoted, then NUL.
-    listing = git(scratch, "ls-tree", "-z", commit, max_stdout=512)
-    if listing != f"100644 blob {blob}\t{DOCUMENT_NAME}\0".encode("ascii"):
-        raise ValueError("tree differs")
-    # builtin/cat-file.c:218-240 streams the raw blob bytes (stream_blob, :96-98).
-    if git(scratch, "cat-file", "blob", f"{commit}:{DOCUMENT_NAME}",
-           max_stdout=DOCUMENT_MAX_BYTES) != document:
-        raise ValueError("blob differs")

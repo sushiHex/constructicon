@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +15,8 @@ from pathlib import Path
 # The local operator entry is site-enabled (-I -B), independent of an older
 # editable installation. Guest commands retain their reviewed -I -S -B entry.
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+if __name__ == "__main__":
+    sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 from scripts.ops import claude_read_commands as commands  # noqa: E402 (isolated entry bootstrap)
 
 SSH = "C:/Program Files/Git/usr/bin/ssh.exe" if os.name == "nt" else "/usr/bin/ssh"
@@ -32,7 +34,7 @@ def json_bytes(value):
     return (json.dumps(value, sort_keys=True) + "\n").encode("utf-8")
 
 
-def capture(name, captures, argv, timeout, max_stdout=4096, *, run=None):
+def capture(name, captures, argv, timeout, max_stdout=4096, *, run=None, input_bytes=None):
     """Retain actual completion and bounded streams, including nonzero/timeout.
 
     Bounds are checked after capture; they are not process or disk-write caps.
@@ -48,15 +50,18 @@ def capture(name, captures, argv, timeout, max_stdout=4096, *, run=None):
         (captures / (name + ".status.json")).open("xb") as status,
     ):
         try:
+            input_arg = (
+                {"stdin": subprocess.DEVNULL} if input_bytes is None else {"input": input_bytes}
+            )
             child = (subprocess.run if run is None else run)(
                 argv,
                 cwd=captures.parent,
-                stdin=subprocess.DEVNULL,
                 stdout=stdout,
                 stderr=stderr,
                 timeout=timeout,
                 shell=False,
                 check=False,
+                **input_arg,
             )
             completed, code = True, child.returncode
         except subprocess.TimeoutExpired:
@@ -154,13 +159,8 @@ def preflight_reason(status, out, err, name):
     return "unknown"
 
 
-def staging_commands(package, manifest, name, target, alias):
-    """Existing fixed four-file transport; callers bind the compiled script."""
-    _target(target, alias)
-    commands.require(
-        commands.SHA.fullmatch(manifest) and re.fullmatch(r"[a-z][a-z0-9-]{0,127}", name)
-    )
-    ssh = [SSH, "-T", *ssh_options(alias), target]
+def _staging_prefix(name):
+    commands.require(re.fullmatch(r"[a-z][a-z0-9-]{0,127}", name))
     # Success stays silent. A refusal prints one fixed line naming this
     # destination and the first failed conjunct, then exits 1; an exception
     # still exits 1 with stderr only.
@@ -180,6 +180,15 @@ def staging_commands(package, manifest, name, target, alias):
         f'umask 077;test ! -e "$HOME/{name}" && test ! -L "$HOME/{name}" && '
         f'/usr/bin/mkdir -m 0700 "$HOME/{name}"'
     )
+    return preflight, mkdir
+
+
+def staging_commands(package, manifest, name, target, alias):
+    """Existing fixed four-file transport; callers bind the compiled script."""
+    _target(target, alias)
+    commands.require(commands.SHA.fullmatch(manifest))
+    ssh = [SSH, "-T", *ssh_options(alias), target]
+    preflight, mkdir = _staging_prefix(name)
     copy = [
         SCP,
         "-q",
@@ -199,13 +208,82 @@ def staging_commands(package, manifest, name, target, alias):
     return [*ssh, preflight], [*ssh, mkdir], copy, [*ssh, execute]
 
 
-def stage(prefix, captures, sequence, name, *, run=None):
+def stage(prefix, captures, sequence, name, *, run=None, copy_input=None):
     """Preflight, mkdir and copy; stop at the first that does not complete silently."""
     for suffix, argv in zip(("preflight", "mkdir", "copy"), sequence[:3], strict=True):
-        status, out, err = capture(prefix + "-" + suffix, captures, argv, 120, run=run)
+        status, out, err = capture(
+            prefix + "-" + suffix, captures, argv, 120, run=run,
+            input_bytes=copy_input if suffix == "copy" else None,
+        )
         if suffix == "preflight" and not (commands.completed_zero(status) and out == err == b""):
             raise StagingPreflightRefused(preflight_reason(status, out, err, name))
         commands.require(commands.completed_zero(status) and out == err == b"")
+
+
+def stage_source_document(document, request, captures, namespace, boot, target, alias, *, run):
+    """Rehearse a single document transfer through an injected offline transport."""
+    from constructicon.api.change_review_source import SourceReviewInput
+    from constructicon.substrate.git.review_document import (
+        DOCUMENT_MAX_BYTES,
+        DOCUMENT_NAME,
+        expected_review_objects,
+    )
+
+    _target(target, alias)
+    commands.require(
+        callable(run)
+        and type(namespace) is str
+        and re.fullmatch(r"[a-z][a-z0-9-]{0,29}", namespace)
+        and type(boot) is str
+        and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", boot)
+        and type(request) is SourceReviewInput
+        and type(document) is bytes
+        and 0 < len(document) <= DOCUMENT_MAX_BYTES
+        and type(request.document_bytes) is int
+        and len(document) == request.document_bytes
+        and commands.sha(document) == request.document_sha256
+        and expected_review_objects(document)[1] == request.review_commit
+    )
+    if os.name == "posix":
+        info = captures.lstat()
+        commands.require(
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid == os.geteuid()
+            and stat.S_IMODE(info.st_mode) == 0o700
+        )
+
+    name = "m8-cr-source-" + namespace
+    preflight, mkdir = _staging_prefix(name)
+    upload = shlex.join([
+        "/usr/bin/python3", "-I", "-S", "-B", "-c",
+        """import os, pathlib, stat, sys
+name, leaf, size, limit = sys.argv[1:]
+raw = sys.stdin.buffer.read(int(limit) + 1)
+if len(raw) != int(size):
+    sys.exit(1)
+directory = pathlib.Path(os.environ['HOME']) / name
+fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    info = os.fstat(fd)
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        sys.exit(1)
+    os.umask(0o077)
+    file = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+    with os.fdopen(file, 'wb') as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.fsync(fd)
+finally:
+    os.close(fd)
+""",
+        name, DOCUMENT_NAME, str(request.document_bytes), str(DOCUMENT_MAX_BYTES),
+    ])
+    ssh = [SSH, "-T", *ssh_options(alias), target]
+    guard = 'test "$(/usr/bin/cat /proc/sys/kernel/random/boot_id)" = ' + boot + " || exit 1; "
+    sequence = tuple([*ssh, guard + command] for command in (preflight, mkdir, upload))
+    stage(name, captures, sequence, name, run=run, copy_input=document)
+    return name
 
 
 def grant_checked(path, expected, manifest, revision, pins, bindings, target, alias):
