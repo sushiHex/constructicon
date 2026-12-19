@@ -4,30 +4,20 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**Assemble the plan. Seal the run. Prove what ships.**
+Constructicon runs software engineering workflows that combine agents, human
+decisions, and Git changes. It validates the plan before execution and records
+what ran, who approved it, and what changed. A paused workflow can resume from
+its journal after a restart.
 
-Constructicon is an execution and governance layer for agentic software
-engineering: sealed workflows, durable human collaboration, and proof-carrying
-Git changes.
+**Developer preview** · [Quick start](#quick-start) · [How it works](#how-it-works) · [Implementation status](#what-is-implemented) · [Documentation](#documentation) · [Contributing](#contributing)
 
-Agents propose work and compose its structure. Constructicon validates that
-proposal, pins what will execute, scopes its capabilities, and records the
-evidence for external changes. Humans observe, advise, and approve through the
-same typed control plane.
-
-> Authored intent may be ergonomic. Executed reality must be explicit.
-
-**Developer preview.** You can run a sealed workflow locally, pause it for
-human advice, and resume from its journal after a restart. The
-[change-review walkthrough](docs/CHANGE_REVIEW.md) exercises that lifecycle
-on committed Python changes without credentials.
-
-M8 delivered bounded live executor integrations, including subscription READ
-and WRITE runs with Codex and Claude Code and a durable local-model READ with
-Pi. M9 demonstrated approval, promotion, and rollback of a fixed candidate.
-In a subsequent live quality comparison, both arms passed all four cases.
-See [implementation status](#what-is-implemented) for the evidence and
-[open work](https://github.com/sushiHex/constructicon/issues) for the backlog.
+| I want to… | Start here |
+| --- | --- |
+| Run my first workflow | [Set up Python and uv](#quick-start), then [run and replay the two-file example](#run-a-small-workflow). |
+| Review a Python change without credentials | [Compare two commits and collect scripted advice](docs/CHANGE_REVIEW.md). |
+| Connect an agent | [Use the MCP control plane](#agent-control-through-mcp) to inspect and operate runs. |
+| Build a component or workflow | [Explore the authoring guide](docs/CONTRIBUTING.md#authoring-components-and-graphs-l3l4) and [examples](examples/). |
+| Pick up project work | Check [open issues](https://github.com/sushiHex/constructicon/issues), [milestones](https://github.com/sushiHex/constructicon/milestones), and [active PRs](https://github.com/sushiHex/constructicon/pulls). |
 
 ## Why Constructicon exists
 
@@ -543,13 +533,13 @@ them.
 
 ## Architecture
 
-```text
-L4  api        ControlPlane, RunHost, MCP, system assembly
-L3  sdk        @task, component, flow, harness, loop, panel
-L2  runtime    registry, admission, manifest, walker, resume
-L1  substrate  journal, Git authority, workspaces, gates, executors, effects, channels
-L0  core       every contract in the system, defined once
-```
+| Layer | Source | Responsibility |
+| --- | --- | --- |
+| L4 | [API](src/constructicon/api/) | System assembly, run hosting, [durable commands](docs/ARCHITECTURE.md#durable-control-plane), and MCP |
+| L3 | [SDK](src/constructicon/sdk/) | Tasks, components, flows, harnesses, loops, and panels |
+| L2 | [Runtime](src/constructicon/runtime/) | Registry, admission, manifest, [execution](docs/ARCHITECTURE.md#live-execution), and resume |
+| L1 | [Substrate](src/constructicon/substrate/) | [Journal](docs/ARCHITECTURE.md#journal), Git, workspaces, gates, executors, effects, and channels |
+| L0 | [Core](src/constructicon/core/) | Shared contracts, including the [graph representation](docs/ARCHITECTURE.md#the-graph-ir) |
 
 Dependencies point toward contracts. The runtime never imports concrete
 substrate implementations, and the kernel is limited to the standard library
@@ -557,26 +547,36 @@ plus Pydantic. CI enforces both rules.
 
 ## Documentation
 
-- [Work tracking](docs/WORK_TRACKING.md): GitHub Issues, dependencies, ownership,
-  and evidence-backed completion; plans and ADRs remain design authority
-- [Invariants](docs/INVARIANTS.md): the laws every change must preserve
-- [Architecture](docs/ARCHITECTURE.md): the complete current design and
-  milestone acceptance tests
-- [Contributing](docs/CONTRIBUTING.md): extension guides for agents and humans
-- [M8 implementation record](docs/plans/handoffs/M8-implementation-record.md):
-  shipped foundations, remaining slices, and proof boundaries
-- [Executor authentication](docs/designs/EXECUTOR_AUTHENTICATION.md):
-  accepted route decision and chronological feasibility evidence
-- [Linux CI evidence](docs/M8_CI.md): runner qualification versus containment proof
-- [Historical planning archive](docs/plans/README.md): non-normative plans,
-  recovered records, and implementation handoffs
-- [Self-improvement design](docs/designs/SELF_IMPROVEMENT.md): learning as
-  candidates, never self-authorized mutation
-- [Revision units](docs/designs/REVISION_UNITS.md): proposed source coverage
-  contract; owner decision pending
-- [M9 selector trial guide](docs/plans/handoffs/M9-model-selector-guide.md):
-  the installed fixed trial, its stages, and its live boundary
-- [Architecture decisions](docs/adr/): why the system is shaped this way
+### Understand the design
+
+- Start with the [four core concepts](#the-conceptual-kernel) and [glossary](docs/ARCHITECTURE.md#glossary).
+  The [architecture](docs/ARCHITECTURE.md) describes the current system. The
+  [invariants](docs/INVARIANTS.md) define what every change must preserve.
+- Check the [architecture decision index](docs/adr/README.md) for the status
+  and rationale of each decision. Explore [executor authentication](docs/designs/EXECUTOR_AUTHENTICATION.md),
+  [run permits](docs/designs/RUN_PERMIT.md), [self-improvement](docs/designs/SELF_IMPROVEMENT.md),
+  and [revision units](docs/designs/REVISION_UNITS.md) in the design notes.
+
+### Check evidence and operating limits
+
+| Topic | Guides and evidence |
+| --- | --- |
+| Testing a change | [Delivery policy](docs/WORK_TRACKING.md#delivery-policy) · [Required failure cases](docs/ARCHITECTURE.md#non-negotiable-failure-tests) · [Test suites](tests/) |
+| M8 live executors | [Implementation record](docs/plans/handoffs/M8-implementation-record.md) · [Linux CI qualification](docs/M8_CI.md) |
+| Operator preparation | [Procedures](scripts/ops/README.md) · [Coverage](docs/operator-preparation.md) · [Codex evidence checker](docs/codex-operator-checker.md) |
+| M9 model selection | [Offline comparison](docs/m9-offline-comparison.md) · [Installed trial guide](docs/plans/handoffs/M9-model-selector-guide.md) |
+| Source review | [Offline evidence](docs/AGENT_HANDOFF.md#offline-source-review-589) · [Document framing](docs/SOURCE_REVIEW_FRAMING.md) · [Launch identity](docs/CLAUDE_SOURCE_REVIEW_LAUNCH_IDENTITY.md) · [Live readiness](https://github.com/sushiHex/constructicon/issues/589) |
+
+The [local change review](docs/CHANGE_REVIEW.md) compares Python definitions
+and records scripted advice. The separate source-review rehearsal exercises
+a one-file handoff with a simulated model. Live source review remains disabled.
+
+### Resume project work
+
+Read the [contributor instructions](AGENTS.md) and [session checklist](docs/WORK_TRACKING.md#fresh-agent-sessions)
+before picking up an issue. Use the [latest handoff](docs/AGENT_HANDOFF.md) for
+recent results and known limits. The [planning archive](docs/plans/README.md)
+and [earlier handoff](docs/AGENT_HANDOFF_ARCHIVE_2026-12-09.md) preserve historical context.
 
 ## Contributing
 
