@@ -77,11 +77,15 @@ async def run_source_review(
     reply = await guest.run_qualified(
         route, permit, approval_id=approval.approval_id, expires_at=approval.expires_at,
     )
+    _deliver(subject, custody, approval.approval_id, reply, collect)
+    return permit.run_id
+
+
+def _deliver(subject, custody, approval_id, reply, collect):
     usage = SimulatedUsage(
         custody.window_id, "success",
         _counter(reply.usage.input_tokens) if reply.usage else None,
         _counter(reply.usage.output_tokens) if reply.usage else None,
     )
     _write(custody, "usage.json", json.dumps(asdict(usage)))
-    collect(SimulatedDelivery(subject, approval.approval_id, usage, reply.reply))
-    return permit.run_id
+    collect(SimulatedDelivery(subject, approval_id, usage, reply.reply))
