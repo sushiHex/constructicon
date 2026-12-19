@@ -476,6 +476,15 @@ class Constructicon:
     ) -> None:
         self._walker.prepare(manifest, run_id=run_id, inputs=inputs, origin=origin)
 
+    async def _recover_cancelled_attempt(self, run_id: RunId, *, expected_event_seq: int) -> None:
+        """Finish a recorded cancellation without starting general host recovery."""
+        if not self._journal.cancel_requested(run_id):
+            raise ContractViolation("run cancellation was not recorded")
+        await self._run_prepared(
+            run_id, cancellation="abandon", expected_event_seq=expected_event_seq,
+            expected_statuses=frozenset({RunStatus.RUNNING}),
+        )
+
     async def _run_prepared(
         self,
         run_id: RunId,

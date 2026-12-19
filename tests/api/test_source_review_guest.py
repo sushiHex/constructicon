@@ -8,6 +8,7 @@ import pytest
 
 from constructicon.api import source_review_guest as guest
 from constructicon.api.change_review_source import SourceReviewInput
+from constructicon.core.address import RunId
 from constructicon.core.errors import ContractViolation
 from constructicon.substrate.git.review_document import expected_review_objects
 from tests.substrate.source_review_fixture import assemble_source_review
@@ -78,3 +79,8 @@ async def test_source_review_guest_pins_and_withdrawal(assembled, tmp_path, faul
     assert not (custody.directory / "review.sqlite").exists()
     assert not (custody.directory / "intent.json").exists()
     assert not assembled.state.probes and not assembled.state.exchanges
+
+
+async def test_cleanup_requires_durable_cancellation(system):
+    with pytest.raises(ContractViolation, match="cancellation was not recorded"):
+        await system._recover_cancelled_attempt(RunId("run-absent"), expected_event_seq=1)

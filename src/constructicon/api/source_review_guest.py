@@ -129,12 +129,9 @@ async def recover_source_review(
         result = await _CommandExecutor(system=system, store=journal).runs_cancel(
             actor, run_id=run_id, idempotency_key=f"source-review-cleanup-{window_id}",
         )
-        if not isinstance(result, CancellationResult) or not journal.cancel_requested(run_id):
+        if not isinstance(result, CancellationResult):
             raise ContractViolation("source review cancellation was not recorded")
-        await system._run_prepared(
-            run_id, cancellation="abandon", expected_event_seq=head.event_seq,
-            expected_statuses=frozenset({RunStatus.RUNNING}),
-        )
+        await system._recover_cancelled_attempt(run_id, expected_event_seq=head.event_seq)
         head = require_source_review_recovery(journal, run_id, custody=custody, executor=provider)
     if head.record.status is not RunStatus.CANCELLED:
         raise ContractViolation("incomplete source review recovery")
