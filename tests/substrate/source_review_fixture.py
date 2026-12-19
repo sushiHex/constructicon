@@ -15,7 +15,9 @@ from constructicon.substrate.git.review_custody import SourceReviewCustody
 SCRIPTED_SOURCE_TREE = digest("scripted-source-review", 1, "offline")
 
 
-def assemble_source_review(a, custody, commit, *, moved_vendor=False, scripted=False):
+def assemble_source_review(
+    a, custody, commit, *, moved_vendor=False, scripted=False, workspace_revision="test",
+):
     custody = SourceReviewCustody.recover(custody.parent, custody.window_id)
     authority = GitAuthority(custody.authority, custody.directory / "legacy")
     workspace = contained.ContainedWorkspaceProvider(
@@ -35,7 +37,7 @@ def assemble_source_review(a, custody, commit, *, moved_vendor=False, scripted=F
     recipe = {
         "workspace_provider": workspace,
         "workspace_capability_id": "claude-read-workspace" if scripted else "owned-workspace",
-        "workspace_revision": "test", "mode": a.executor.mode,
+        "workspace_revision": workspace_revision, "mode": a.executor.mode,
         "expected_base": commit,
     }
     fields = native.identity_fields(launcher, a.executor.worker_launcher, **recipe)

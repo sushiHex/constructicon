@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import stat
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -10,15 +11,21 @@ from pathlib import Path
 from typing import Literal
 
 from constructicon.api import change_review_source as source
+from constructicon.api._control_commands import _CommandExecutor
 from constructicon.api.claude_qualification import fixed_grants, read_system
 from constructicon.api.control import ControlPlane
 from constructicon.api.qualification import _drive, _require_dedicated
-from constructicon.api.source_review_closure import require_source_review_closure
+from constructicon.api.source_review_closure import (
+    require_source_review_closure,
+    require_source_review_recovery,
+)
 from constructicon.core.address import GitSha, RunId
 from constructicon.core.control import (
     ADMIN_SCOPE,
+    OPERATE_SCOPE,
     READ_SCOPE,
     AuthenticatedActor,
+    CancellationResult,
     DetailChunk,
     RunResultPreviewV3,
 )
@@ -80,20 +87,17 @@ def _private_reply(
     return reply
 
 
-async def run_source_review(
-    subject: ReviewSubject, parent: Path, *, approval: OfflineApproval,
-    assemble: Callable[[SourceReviewCustody, GitSha], ClaudeOperatorProvider],
-    collect: Callable[[SimulatedDelivery], None],
-) -> RunId:
-    request = source.SourceReviewInput(
+def _request(subject: ReviewSubject) -> source.SourceReviewInput:
+    return source.SourceReviewInput(
         review_commit=subject.review_commit, document_sha256=subject.document_sha256,
         document_bytes=subject.document_bytes,
     )
-    instruction = source.instruction_for(request)
-    approval.claim(subject, instruction, datetime.now(UTC))
-    document = _verified_document(subject)
-    custody = _prepare(document, parent, size=subject.document_bytes,
-                       sha256=subject.document_sha256, commit=subject.review_commit)
+
+
+def _provider(
+    subject: ReviewSubject, custody: SourceReviewCustody,
+    assemble: Callable[[SourceReviewCustody, GitSha], ClaudeOperatorProvider],
+) -> ClaudeOperatorProvider:
     p = assemble(custody, GitSha(subject.review_commit))
     workspace = p.workspace_provider
     if (type(p) is not ClaudeOperatorProvider or p.qualification is not None or p.write
@@ -105,6 +109,65 @@ async def run_source_review(
             or workspace.verify_source_review_window(executor_root=p.acquisition_root)
             != custody.window_id):
         raise ContractViolation("wrong source review provider")
+    return p
+
+
+async def recover_source_review(
+    subject: ReviewSubject, parent: Path, window_id: str, *,
+    assemble: Callable[[SourceReviewCustody, GitSha], ClaudeOperatorProvider],
+) -> RunStatus:
+    """Clean up a lost offline run. Never issue a permit, resume delivery or start a host."""
+    custody = SourceReviewCustody.recover(parent, window_id)
+    path = custody.directory / "review.sqlite"
+    if not path.is_file() or not stat.S_ISREG(path.lstat().st_mode):
+        raise ContractViolation("invalid source review journal")
+    provider = _provider(subject, custody, assemble)
+    grants = fixed_grants(provider)
+    request = _request(subject)
+    run_id = source.source_run_id(source.instruction_for(request))
+    journal = SqliteJournal(path)
+    system = read_system(provider, journal, grants)
+    inputs = {source.REQUEST.name: request.model_dump(mode="json")}
+    if ([row.run_id for row in journal.run_records(limit=2)] != [run_id]
+            or system.inputs_for_run(run_id) != inputs
+            or system.manifest_for_run(run_id).source_graph_hash
+            != source_graph_hash_for(source.source_graph(grants))):
+        raise ContractViolation("unexpected source review journal")
+    head = require_source_review_recovery(journal, run_id, custody=custody, executor=provider)
+    if head.record.status is RunStatus.RUNNING:
+        # The public facade starts background recovery before admitting a mutation.
+        # Commit its same idempotent command first, then claim only the observed run.
+        actor = AuthenticatedActor(
+            actor_id=source.ACTOR_ID, auth_method="static", scopes=frozenset({OPERATE_SCOPE}),
+        )
+        result = await _CommandExecutor(system=system, store=journal).runs_cancel(
+            actor, run_id=run_id, idempotency_key=f"source-review-cleanup-{window_id}",
+        )
+        if not isinstance(result, CancellationResult) or not journal.cancel_requested(run_id):
+            raise ContractViolation("source review cancellation was not recorded")
+        await system._run_prepared(
+            run_id, cancellation="abandon", expected_event_seq=head.event_seq,
+            expected_statuses=frozenset({RunStatus.RUNNING}),
+        )
+        head = require_source_review_recovery(journal, run_id, custody=custody, executor=provider)
+    if head.record.status is not RunStatus.CANCELLED:
+        raise ContractViolation("incomplete source review recovery")
+    return head.record.status
+
+
+async def run_source_review(
+    subject: ReviewSubject, parent: Path, *, approval: OfflineApproval,
+    assemble: Callable[[SourceReviewCustody, GitSha], ClaudeOperatorProvider],
+    collect: Callable[[SimulatedDelivery], None],
+) -> RunId:
+    request = _request(subject)
+    instruction = source.instruction_for(request)
+    approval.claim(subject, instruction, datetime.now(UTC))
+    document = _verified_document(subject)
+    custody = _prepare(document, parent, size=subject.document_bytes,
+                       sha256=subject.document_sha256, commit=subject.review_commit)
+    p = _provider(subject, custody, assemble)
+    workspace = p.workspace_provider
     verify_review_objects(custody.authority, document)
     grants = fixed_grants(p)
     graph = source.source_graph(grants)

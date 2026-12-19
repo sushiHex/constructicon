@@ -6,14 +6,17 @@ import asyncio
 import hashlib
 import json
 import os
+import subprocess
+import sys
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from examples.change_review_commit import DOCUMENT_MAX_BYTES, expected_review_objects
-from examples.source_review_consumer import run_source_review
+from examples.change_review_commit import DOCUMENT_MAX_BYTES, ReviewSubject, expected_review_objects
+from examples.source_review_consumer import recover_source_review, run_source_review
 from examples.source_review_rehearsal import (
     OfflineApproval,
     _prepare,
@@ -22,7 +25,7 @@ from examples.source_review_rehearsal import (
     rehearse_with_lifecycle,
 )
 
-from constructicon.api.change_review_source import source_run_id
+from constructicon.api.change_review_source import EXECUTOR, WORKSPACE, source_run_id
 from constructicon.core.address import GitSha
 from constructicon.core.errors import ContractViolation
 from constructicon.core.executor import (
@@ -44,6 +47,8 @@ from constructicon.core.native_operator import (
     NativeOperatorStoreIdentityV1,
 )
 from constructicon.core.qualification import QualificationAuthorization
+from constructicon.core.run import RunStatus
+from constructicon.core.workspace import acquisition_id_for
 from constructicon.substrate._lifetime import finish_owned
 from constructicon.substrate.executors import claude_provider as native
 from constructicon.substrate.executors.claude_native import ClaudeNativeVendor
@@ -57,7 +62,9 @@ from constructicon.substrate.executors.egress import (
 from constructicon.substrate.executors.linux import LinuxLauncher, ProcessLimits, ProcessResult
 from constructicon.substrate.executors.operator_store import BindingCheck
 from constructicon.substrate.git import contained
+from constructicon.substrate.git.acquisition import AcquisitionPaths
 from constructicon.substrate.git.authority import _remove_tree
+from constructicon.substrate.git.review_custody import SourceReviewCustody
 from constructicon.substrate.journal.sqlite import SqliteJournal
 from tests.e2e.test_source_review_rehearsal import AFTER, BEFORE, _document, _read_worker, _subject
 from tests.gitworld import push_to_main
@@ -1104,6 +1111,27 @@ async def test_source_review_rehearsal_closes_both_leases_before_collection(
     assert not assembled.state.workers and not assembled.state.locks
 
 
+def _allow_scripted_source_peer(assembled, monkeypatch):
+    original_disabled = native.ClaudeOperatorProvider._source_dispatch_disabled
+
+    def disabled(provider):
+        if (provider.launcher is assembled.state.source_launcher
+                and provider.launcher.claude.expected_tree == SCRIPTED_SOURCE_TREE):
+            return False
+        return original_disabled(provider)
+
+    monkeypatch.setattr(native.ClaudeOperatorProvider, "_source_dispatch_disabled", disabled)
+
+    def assemble(custody, commit):
+        executor, _ = assemble_source_review(assembled, custody, commit, scripted=True)
+        assert assembled.state.source_launcher is None
+        assert original_disabled(executor)
+        assembled.state.source_launcher = executor.launcher
+        return executor
+
+    return assemble
+
+
 @pytest.mark.parametrize("interrupt_collection", [False, True])
 async def test_source_review_consumer_relays_exact_read_bound_and_collects_after_closure(
     assembled, tmp_path, monkeypatch, interrupt_collection,
@@ -1150,21 +1178,10 @@ async def test_source_review_consumer_relays_exact_read_bound_and_collects_after
 
     monkeypatch.setattr(native, "dispose_acquisition", dispose)
     monkeypatch.setattr(contained, "dispose_acquisition", dispose)
-    original_disabled = native.ClaudeOperatorProvider._source_dispatch_disabled
-
-    def disabled(provider):
-        if (provider.launcher is assembled.state.source_launcher
-                and provider.launcher.claude.expected_tree == SCRIPTED_SOURCE_TREE):
-            return False
-        return original_disabled(provider)
-
-    monkeypatch.setattr(native.ClaudeOperatorProvider, "_source_dispatch_disabled", disabled)
+    assemble_scripted = _allow_scripted_source_peer(assembled, monkeypatch)
 
     def assemble(custody, commit):
-        executor, _ = assemble_source_review(assembled, custody, GitSha(commit), scripted=True)
-        assert assembled.state.source_launcher is None
-        assert original_disabled(executor)
-        assembled.state.source_launcher = executor.launcher
+        executor = assemble_scripted(custody, commit)
         windows.append(custody.directory)
         return executor
 
@@ -1249,3 +1266,211 @@ async def test_source_review_consumer_refuses_before_dispatch(assembled, tmp_pat
     assert not (window / "attempt.json").exists()
     assert not assembled.state.exchanges and not assembled.state.probes
     assert not assembled.state.workers and not private
+
+
+_CRASH_EXIT = 79
+
+
+def _run_source_review_crash_child():
+    class CrashSubject:
+        def pytest_configure(self, config):
+            config.option.source_review_crash_subject = Path(sys.argv[1])
+
+    raise SystemExit(pytest.main(sys.argv[2:], plugins=[CrashSubject()]))
+
+
+async def _crash_source_review(assembled, monkeypatch, subject, parent, *, between_closures):
+    # Keep the lease valid during the scripted exchange and expired when the
+    # recovering process opens the journal with its regular clock.
+    original_init = SqliteJournal.__init__
+    child_now = datetime.now(UTC) - timedelta(minutes=2)
+
+    def init(self, db_path, **kwargs):
+        original_init(self, db_path, now_fn=lambda: child_now, **kwargs)
+
+    monkeypatch.setattr(SqliteJournal, "__init__", init)
+    instruction = instruction_for(subject)
+    approval = OfflineApproval.issue(
+        parent, subject, instruction, expires_at=datetime.now(UTC) + timedelta(minutes=10),
+    )
+    peer = assembled.state.peer
+    peer.read_path = "review.txt"
+    peer.reply_text = _document(BEFORE, AFTER).decode("utf-8")
+    assemble = _allow_scripted_source_peer(assembled, monkeypatch)
+
+    # Scripted usage must stay outside the durable metering ledger.
+    monkeypatch.setattr(SqliteJournal, "executor_meter", lambda *args, **kwargs: SimpleNamespace(
+        intend=lambda: None, check_dispatch=lambda: None, settle=lambda outcome: None,
+    ))
+
+    def die():
+        assert len(assembled.state.exchanges) == len(assembled.state.workers) == 1
+        assert [user["message"]["content"] for user in peer.users] == [instruction]
+        assert peer.callback_replies == 1
+        os._exit(_CRASH_EXIT)
+
+    if between_closures:
+        original_transition = SqliteJournal.transition_capability_lease
+
+        def transition(self, lease, **kwargs):
+            original_transition(self, lease, **kwargs)
+            assert kwargs["target"] == "closed" and kwargs["disposition"] == "released"
+            die()
+
+        monkeypatch.setattr(SqliteJournal, "transition_capability_lease", transition)
+    else:
+        original_exchange = LinuxLauncher.exchange
+
+        async def exchange(self, command, **kwargs):
+            result = await original_exchange(self, command, **kwargs)
+            assert result.returncode == 0
+            die()
+
+        monkeypatch.setattr(LinuxLauncher, "exchange", exchange)
+
+    def collect(_):
+        pytest.fail("collection ran before the crash point")
+
+    await run_source_review(subject, parent, approval=approval, assemble=assemble, collect=collect)
+    pytest.fail("source review returned before the crash point")
+
+
+@pytest.mark.parametrize(
+    "between_closures", [False, True], ids=["both-leases-open", "between-closures"],
+)
+async def test_source_review_recovers_after_process_death(
+    assembled, tmp_path, monkeypatch, request, between_closures,
+):
+    if subject_path := getattr(request.config.option, "source_review_crash_subject", None):
+        subject = ReviewSubject.model_validate_json(subject_path.read_bytes())
+        await _crash_source_review(
+            assembled, monkeypatch, subject, subject_path.parent / "windows",
+            between_closures=between_closures,
+        )
+        return
+
+    subject = _subject(tmp_path, AFTER)
+    saved = tmp_path / "subject.json"
+    saved.write_text(subject.model_dump_json(), encoding="utf-8")
+    parent = tmp_path / "windows"
+    parent.mkdir(mode=0o700)
+    child = (
+        "from tests.substrate.test_claude_provider import _run_source_review_crash_child; "
+        "_run_source_review_crash_child()"
+    )
+    # The fresh fixture runs with no async finally or pytest teardown at exit.
+    crashed = await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, "-c", child, str(saved), "-q", request.node.nodeid,
+         "--basetemp", str(tmp_path / "crash-child")],
+        cwd=request.config.rootpath, env=os.environ | {"PYTEST_ADDOPTS": ""},
+        capture_output=True, text=True, timeout=120,
+    )
+    assert crashed.returncode == _CRASH_EXIT, (crashed.stdout, crashed.stderr)
+
+    registration, = parent.glob("*/registration")
+    custody = SourceReviewCustody.recover(parent, registration.parent.name)
+    run_id = source_run_id(instruction_for(subject))
+    journal = SqliteJournal(custody.directory / "review.sqlite", read_only=True)
+    before = journal.run_head(run_id)
+    assert before is not None and before.record.status is RunStatus.RUNNING
+    assert before.record.lease_expires_at is not None
+    assert before.record.lease_expires_at < datetime.now(UTC)
+    leases = journal.capability_leases(run_id)
+    assert len(leases) == 2 and {lease.binding_id for lease in leases} == {EXECUTOR, WORKSPACE}
+    assert {lease.acquisition_epoch for lease in leases} == {1}
+    assert sum(lease.state == "closed" for lease in leases) == int(between_closures)
+    assert all(lease.state == "active" or lease.disposition == "released" for lease in leases)
+    assert all(
+        (journal.checkpoint(run_id, lease.path) is not None) == between_closures for lease in leases
+    )
+    paths = {
+        lease.binding_id: AcquisitionPaths(
+            custody.executor_root if lease.binding_id == EXECUTOR else custody.workspace_root,
+            acquisition_id_for(lease.lease_id, lease.acquisition_epoch),
+        )
+        for lease in leases
+    }
+    provider, _ = assemble_source_review(
+        assembled, custody, GitSha(subject.review_commit), scripted=True,
+    )
+    for lease in leases:
+        locator = paths[lease.binding_id]
+        assert locator.guard.is_file()
+        assert provider.closure.is_closed(locator) == (lease.state == "closed")
+        if lease.binding_id == WORKSPACE:
+            assert locator.payload.is_dir() == (lease.state == "active")
+    attempt = custody.directory / "attempt.json"
+    attempt_before = attempt.read_bytes()
+    attempt_record = json.loads(attempt_before)
+    if between_closures:
+        assert attempt_record["phase"] == "outcome"
+        assert attempt_record["dispatch"] == "completed"
+    else:
+        assert attempt_record["phase"] == "intent"
+        assert "dispatch" not in attempt_record
+
+    def forbid(*args, **kwargs):
+        pytest.fail("source review recovery attempted new work")
+
+    monkeypatch.setattr(native.ClaudeOperatorProvider, "acquire", forbid)
+    monkeypatch.setattr(contained.ContainedWorkspaceProvider, "acquire", forbid)
+    monkeypatch.setattr(SqliteJournal, "executor_meter", forbid)
+
+    def assemble(recovered, commit):
+        assert recovered == custody and commit == subject.review_commit
+        restarted, _ = assemble_source_review(assembled, recovered, commit, scripted=True)
+        return restarted
+
+    def wrong_revision(recovered, commit):
+        restarted, _ = assemble_source_review(
+            assembled, recovered, commit, scripted=True, workspace_revision="other",
+        )
+        return restarted
+
+    def assert_untouched():
+        assert journal.run_head(run_id) == before
+        assert journal.capability_leases(run_id) == leases
+        assert attempt.read_bytes() == attempt_before
+        assert all(
+            provider.closure.is_closed(paths[lease.binding_id]) == (lease.state == "closed")
+            for lease in leases
+        )
+
+    with pytest.raises(ContractViolation, match="manifest does not bind the expected providers"):
+        await recover_source_review(subject, parent, custody.window_id, assemble=wrong_revision)
+    assert_untouched()
+
+    held = registration.rename(registration.with_name("registration.held"))
+    try:
+        with pytest.raises(ContractViolation, match=r"custody|registration"):
+            await recover_source_review(subject, parent, custody.window_id, assemble=forbid)
+        assert_untouched()
+    finally:
+        held.rename(registration)
+
+    assert await recover_source_review(subject, parent, custody.window_id, assemble=assemble) is (
+        RunStatus.CANCELLED
+    )
+    recovered = journal.run_head(run_id)
+    assert recovered is not None and recovered.record.status is RunStatus.CANCELLED
+    assert recovered.event_kind == "RunCancelled" and recovered.event_seq > before.event_seq
+    expected_leases = [
+        lease.model_copy(update={
+            "state": "closed", "disposition": "released" if between_closures else "discarded",
+        })
+        for lease in leases
+    ]
+    assert journal.capability_leases(run_id) == expected_leases
+    for locator in paths.values():
+        assert provider.closure.is_closed(locator)
+        assert locator.guard.is_file() and not locator.payload.exists()
+
+    assert await recover_source_review(subject, parent, custody.window_id, assemble=assemble) is (
+        RunStatus.CANCELLED
+    )
+    assert journal.run_head(run_id) == recovered
+    assert journal.capability_leases(run_id) == expected_leases
+    assert attempt.read_bytes() == attempt_before
+    assert not (custody.directory / "usage.json").exists()
+    assert not assembled.state.probes and not assembled.state.exchanges
