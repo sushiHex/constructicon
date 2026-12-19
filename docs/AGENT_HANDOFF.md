@@ -424,31 +424,27 @@ adapter revisions. Recover existing leases with their pinned release before
 upgrading and requalify before live use. No qualification transfers across
 documents.
 
-**Live readiness at `182bdc5`.** The Claude READ qualification entry checks
-the literal fixture graph, provider revision, base, workspace revision and
-target in [its assembly](../src/constructicon/api/claude_qualification.py).
-The source recipe excludes the absolute workspace locator from its identity,
-but still binds the document's base and workspace revision. Use the fixture
-proof for its exact lane only. The minimum route is source-specific
-qualification and withdrawal for the exact prepared provider, with an
-installed source consumer entry. Its admission and materialization currently
-refuse.
+**Installed offline boundary.** Run
+`uv run python -m tests.substrate.source_review_installed` as a nonroot Linux
+user with a protected home and cached build dependencies. The supervisor
+and scripted peers come from the checkout. The guest API, Git reconstruction,
+execution and recovery come from the installed wheel. The scripted SSH
+transport executes the emitted commands locally. No VM or vendor is contacted.
 
-The [stager](../scripts/ops/claude_read_session.py) preflights protected
-custody and copies four fixed phase files. It has no document input. Reuse
-that custody pattern in a reviewed transfer for the bounded document bytes,
-then verify length and digest and rebuild and read back all three Git objects
-in the guest before creating the target ref. The offline derivation exercises
-the rebuild locally. The [offline approval](../examples/source_review_approval.py)
-exercises subject, expiry, revocation and one-use checks. ADR 0030 also
-requires production issuance and custody, the reviewed selection, both
-approval checks and a capped single-run permit.
+The [stager](../scripts/ops/claude_read_session.py) sends only the approved
+document on stdin into a fresh private directory. The
+[guest](../src/constructicon/api/source_review_guest.py) verifies the bounded
+file, rebuilds and reads back the three Git objects, then removes the
+transport copy. Retain a failed staging directory under private custody.
+Qualification observes the target and document again and binds the exact
+provider revision, graph, journal, attempt and deadline. Offline withdrawal
+prevents another admission through this entry. It neither changes a vendor
+store nor interrupts an in-flight request.
 
-The live decision is **no-go**. A go requires an accepting credential-free
-run through the installed entry and transfer boundary, closure and private
-delivery under that entry, fresh exact-route qualification and a reviewed
-withdrawal path, issuance for one intentionally published subject, and
-explicit owner authority for the scoped window and model call. The next
-observable milestone is an installed-entry rehearsal that moves a bounded
-fixture through the actual transfer contract and proves the guest rebuild
-and two-lease closure.
+**Live decision: no-go.** Fixture qualification does not cover this route.
+The installed API has no production dispatch entry. The local approval and
+withdrawal marker do not implement ADR 0030 issuance or live withdrawal.
+Before a live selection, establish the protected supervisor-to-guest handoff
+and source-specific qualification and withdrawal with the actual installed
+operator boundary. Source disclosure and spending require explicit authority
+for the selected published subject.

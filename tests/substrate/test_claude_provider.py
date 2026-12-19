@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import pytest
@@ -25,7 +26,14 @@ from examples.source_review_rehearsal import (
     rehearse_with_lifecycle,
 )
 
-from constructicon.api.change_review_source import EXECUTOR, WORKSPACE, source_run_id
+from constructicon.api import source_review_guest
+from constructicon.api.change_review_source import (
+    EXECUTOR,
+    WORKSPACE,
+    SourceReviewInput,
+    source_run_id,
+)
+from constructicon.api.claude_qualification import require_coherent
 from constructicon.core.address import GitSha
 from constructicon.core.errors import ContractViolation
 from constructicon.core.executor import (
@@ -69,6 +77,7 @@ from constructicon.substrate.journal.sqlite import SqliteJournal
 from tests.e2e.test_source_review_rehearsal import AFTER, BEFORE, _document, _read_worker, _subject
 from tests.gitworld import push_to_main
 from tests.substrate.source_review_fixture import SCRIPTED_SOURCE_TREE, assemble_source_review
+from tests.substrate.source_review_installed import assert_wheel_imports, wheel_command
 from tests.substrate.test_claude_read import NATIVE_UUID, SESSION, Peer, lifecycle
 from tests.substrate.test_claude_write_worker import custody as write_custody  # noqa: F401
 from tests.substrate.test_claude_write_worker import read_custody as read_custody
@@ -1132,9 +1141,38 @@ def _allow_scripted_source_peer(assembled, monkeypatch):
     return assemble
 
 
-@pytest.mark.parametrize("interrupt_collection", [False, True])
+@pytest.fixture
+def scripted_source_transfer(request):
+    if not getattr(request.config.option, "source_review_wheel", None):
+        yield None
+        return
+
+    from scripts.ops.claude_read_session import stage_source_document
+
+    from tests.substrate.source_review_staging import ScriptedSsh
+
+    with TemporaryDirectory(prefix="source-review-home-", dir=Path.home()) as temporary:
+        home = Path(temporary)
+        captures = home / "captures"
+        captures.mkdir(mode=0o700)
+        transport = ScriptedSsh(home)
+
+        def stage(document, request):
+            name = stage_source_document(
+                document, request, captures, "fixture", transport.boot,
+                "review@192.0.2.1", "source-review-fixture", run=transport,
+            )
+            assert len(transport.calls) == 3
+            return home / name
+
+        yield stage
+
+
+@pytest.mark.parametrize("fault", [None, "collector", "callback"], ids=[
+    "success", "collection-interrupted", "dispatched-failure",
+])
 async def test_source_review_consumer_relays_exact_read_bound_and_collects_after_closure(
-    assembled, tmp_path, monkeypatch, interrupt_collection,
+    assembled, tmp_path, monkeypatch, fault, scripted_source_transfer,
 ):
     after = AFTER + b"#" * 60_000
     after += b"#" * (DOCUMENT_MAX_BYTES - len(_document(BEFORE, after)))
@@ -1153,10 +1191,24 @@ async def test_source_review_consumer_relays_exact_read_bound_and_collects_after
     peer.read_path = "review.txt"
     peer.reply_text = expected.decode("utf-8")
     peer.result_text = "The change updates the charge computation. " * 100
+    if fault == "callback":
+        peer.defect = "callback-write"
     closed = []
     private = []
     windows = []
     meter_events = []
+    staged = []
+    routes = []
+
+    def transfer(document):
+        assert document == expected
+        stage_path = scripted_source_transfer(document, SourceReviewInput(
+            review_commit=subject.review_commit, document_sha256=subject.document_sha256,
+            document_bytes=subject.document_bytes,
+        ))
+        assert (stage_path / "review.txt").read_bytes() == expected
+        staged.append(stage_path)
+        return stage_path
 
     def executor_meter(journal, context, *, revision, source, configured_model):
         assert context.run_lease.run_id == source_run_id(instruction)
@@ -1181,30 +1233,55 @@ async def test_source_review_consumer_relays_exact_read_bound_and_collects_after
     assemble_scripted = _allow_scripted_source_peer(assembled, monkeypatch)
 
     def assemble(custody, commit):
+        if scripted_source_transfer is not None:
+            directory, = staged
+            assert list(directory.iterdir()) == []
         executor = assemble_scripted(custody, commit)
         windows.append(custody.directory)
         return executor
+
+    run_qualified = source_review_guest.run_qualified
+
+    async def record_route(route, permit, **approval):
+        routes.append(route)
+        return await run_qualified(route, permit, **approval)
+
+    read_system = source_review_guest.read_system
+
+    def check_qualification(executor, journal, grants):
+        assert executor.qualification is not None
+        with pytest.raises(ContractViolation, match="does not name this exact Claude READ"):
+            require_coherent(executor)
+        return read_system(executor, journal, grants)
+
+    monkeypatch.setattr(source_review_guest, "run_qualified", record_route)
+    monkeypatch.setattr(source_review_guest, "read_system", check_qualification)
 
     def collect(delivery):
         assert len(closed) == len(set(closed)) == 2
         assert assembled.state.native_joined
         assert assembled.state.guards == assembled.state.locks == 0
+        assert (windows[0] / "withdrawn").is_file()
         assert delivery.simulated and delivery.cost_usd is None
         assert delivery.subject == subject and delivery.approval_id == approval.approval_id
         assert delivery.usage.simulated and delivery.usage.cost_usd is None
         assert (delivery.usage.input_tokens, delivery.usage.output_tokens) == (1, 1)
         private.append(delivery.reply)
-        if interrupt_collection:
+        if fault == "collector":
             raise RuntimeError("private collection interrupted")
 
     async def run():
         return await run_source_review(
             subject, parent, approval=approval, assemble=assemble, collect=collect,
+            transfer=transfer if scripted_source_transfer is not None else None,
         )
 
     run_id = source_run_id(instruction)
-    if interrupt_collection:
+    if fault == "collector":
         with pytest.raises(RuntimeError, match="private collection interrupted"):
+            await run()
+    elif fault == "callback":
+        with pytest.raises(ContractViolation, match="source review did not succeed"):
             await run()
     else:
         assert await run() == run_id
@@ -1212,23 +1289,36 @@ async def test_source_review_consumer_relays_exact_read_bound_and_collects_after
     assert [user["message"]["content"] for user in peer.users] == [instruction]
     assert peer.callback_replies == len(assembled.state.workers) == 1
     assert len(assembled.state.exchanges) == 1
-    assert private == [peer.result_text]
     window, = windows
+    route, = routes
+    assert (window / "withdrawn").is_file()
+    with pytest.raises(ContractViolation, match="source review withdrawn"):
+        source_review_guest.rehearsal_permit(route, approval.approval_id, approval.expires_at)
+    assert len(closed) == len(set(closed)) == 2
+    assert private == ([] if fault == "callback" else [peer.result_text])
+    assert (window / "usage.json").exists() == (fault != "callback")
     journal = SqliteJournal(window / "review.sqlite", read_only=True)
+    head = journal.run_head(run_id)
+    assert head is not None
+    status = RunStatus.FAILED if fault == "callback" else RunStatus.SUCCEEDED
+    assert head.record.status is status
     meter = journal.executor_metering_snapshot(
         run_id, through_event_seq=journal.max_event_seq(run_id), limit=2,
     )
     assert meter is not None and meter.attempt_count == 0 and not meter.attempts
     intent, dispatch, outcome = meter_events
     assert (intent, dispatch) == ("intend", "check_dispatch")
-    assert isinstance(outcome, ExecutorSuccess) and outcome.usage is not None
-    assert (outcome.usage.input_tokens, outcome.usage.output_tokens) == (1, 1)
+    if fault == "callback":
+        assert isinstance(outcome, ExecutorFailure)
+    else:
+        assert isinstance(outcome, ExecutorSuccess) and outcome.usage is not None
+        assert (outcome.usage.input_tokens, outcome.usage.output_tokens) == (1, 1)
 
     with pytest.raises(ValueError, match="review_approval_already_spent"):
         await run()
     assert windows == [window]
     assert len(assembled.state.exchanges) == peer.callback_replies == 1
-    assert private == [peer.result_text]
+    assert private == ([] if fault == "callback" else [peer.result_text])
 
 
 @pytest.mark.parametrize(
@@ -1263,6 +1353,7 @@ async def test_source_review_consumer_refuses_before_dispatch(assembled, tmp_pat
     window, = windows
     if revoke:
         assert not (window / "review.sqlite").exists()
+    assert (window / "withdrawn").is_file()
     assert not (window / "attempt.json").exists()
     assert not assembled.state.exchanges and not assembled.state.probes
     assert not assembled.state.workers and not private
@@ -1279,7 +1370,9 @@ def _run_source_review_crash_child():
     raise SystemExit(pytest.main(sys.argv[2:], plugins=[CrashSubject()]))
 
 
-async def _crash_source_review(assembled, monkeypatch, subject, parent, *, between_closures):
+async def _crash_source_review(
+    assembled, monkeypatch, subject, parent, *, between_closures, wheel_site,
+):
     # Keep the lease valid during the scripted exchange and expired when the
     # recovering process opens the journal with its regular clock.
     original_init = SqliteJournal.__init__
@@ -1307,6 +1400,8 @@ async def _crash_source_review(assembled, monkeypatch, subject, parent, *, betwe
         assert len(assembled.state.exchanges) == len(assembled.state.workers) == 1
         assert [user["message"]["content"] for user in peer.users] == [instruction]
         assert peer.callback_replies == 1
+        if wheel_site is not None:
+            assert_wheel_imports(wheel_site[0])
         os._exit(_CRASH_EXIT)
 
     if between_closures:
@@ -1341,11 +1436,12 @@ async def _crash_source_review(assembled, monkeypatch, subject, parent, *, betwe
 async def test_source_review_recovers_after_process_death(
     assembled, tmp_path, monkeypatch, request, between_closures,
 ):
+    wheel_site = getattr(request.config.option, "source_review_wheel", None)
     if subject_path := getattr(request.config.option, "source_review_crash_subject", None):
         subject = ReviewSubject.model_validate_json(subject_path.read_bytes())
         await _crash_source_review(
             assembled, monkeypatch, subject, subject_path.parent / "windows",
-            between_closures=between_closures,
+            between_closures=between_closures, wheel_site=wheel_site,
         )
         return
 
@@ -1354,15 +1450,19 @@ async def test_source_review_recovers_after_process_death(
     saved.write_text(subject.model_dump_json(), encoding="utf-8")
     parent = tmp_path / "windows"
     parent.mkdir(mode=0o700)
-    child = (
-        "from tests.substrate.test_claude_provider import _run_source_review_crash_child; "
-        "_run_source_review_crash_child()"
-    )
+    args = ["-q", request.node.nodeid, "--basetemp", str(tmp_path / "crash-child")]
+    if wheel_site is not None:
+        child = wheel_command(*wheel_site, args, crash_subject=saved)
+    else:
+        runner = (
+            "from tests.substrate.test_claude_provider import _run_source_review_crash_child; "
+            "_run_source_review_crash_child()"
+        )
+        child = [sys.executable, "-c", runner, str(saved), *args]
     # The fresh fixture runs with no async finally or pytest teardown at exit.
     crashed = await asyncio.to_thread(
         subprocess.run,
-        [sys.executable, "-c", child, str(saved), "-q", request.node.nodeid,
-         "--basetemp", str(tmp_path / "crash-child")],
+        child,
         cwd=request.config.rootpath, env=os.environ | {"PYTEST_ADDOPTS": ""},
         capture_output=True, text=True, timeout=120,
     )
@@ -1370,6 +1470,8 @@ async def test_source_review_recovers_after_process_death(
 
     registration, = parent.glob("*/registration")
     custody = SourceReviewCustody.recover(parent, registration.parent.name)
+    withdrawal = custody.directory / "withdrawn"
+    assert not withdrawal.exists()
     run_id = source_run_id(instruction_for(subject))
     journal = SqliteJournal(custody.directory / "review.sqlite", read_only=True)
     before = journal.run_head(run_id)
@@ -1455,6 +1557,8 @@ async def test_source_review_recovers_after_process_death(
     recovered = journal.run_head(run_id)
     assert recovered is not None and recovered.record.status is RunStatus.CANCELLED
     assert recovered.event_kind == "RunCancelled" and recovered.event_seq > before.event_seq
+    assert withdrawal.is_file()
+    withdrawn_before = withdrawal.stat()
     expected_leases = [
         lease.model_copy(update={
             "state": "closed", "disposition": "released" if between_closures else "discarded",
@@ -1472,5 +1576,6 @@ async def test_source_review_recovers_after_process_death(
     assert journal.run_head(run_id) == recovered
     assert journal.capability_leases(run_id) == expected_leases
     assert attempt.read_bytes() == attempt_before
+    assert withdrawal.stat() == withdrawn_before
     assert not (custody.directory / "usage.json").exists()
     assert not assembled.state.probes and not assembled.state.exchanges

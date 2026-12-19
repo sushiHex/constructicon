@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from collections.abc import AsyncIterator, Callable
@@ -18,15 +17,11 @@ from constructicon.core.manifest import CapabilityLease
 from constructicon.core.workspace import StaleAcquisition
 from constructicon.substrate.git.authority import GitAuthority
 from constructicon.substrate.git.review_custody import SourceReviewCustody, _sync_directory
-from examples.change_review import git
+from constructicon.substrate.git.review_document import prepare_document as _prepare
 from examples.change_review_commit import (
     COMPACT_DERIVATION,
-    DOCUMENT_MAX_BYTES,
     ReviewSubject,
     _derive,
-    expected_review_objects,
-    verify_review_objects,
-    write_review_objects,
 )
 from examples.source_review_approval import OfflineApproval
 
@@ -37,23 +32,6 @@ class Receipt:
     document_bytes: int
     document_sha256: str
     review_commit: str
-
-
-def _prepare(document: bytes, parent: Path, *, size: int, sha256: str,
-             commit: str) -> SourceReviewCustody:
-    """Simulate the guest with only the transferred document and approved pins."""
-    if (not 0 < size <= DOCUMENT_MAX_BYTES or len(document) != size
-            or hashlib.sha256(document).hexdigest() != sha256
-            or expected_review_objects(document)[1] != commit):
-        raise ValueError("review_subject_mismatch")
-    window = SourceReviewCustody.create(parent)
-    window.authority.mkdir(mode=0o700)
-    git(window.authority, "init", "--quiet", "--bare", "--object-format=sha1")
-    write_review_objects(window.authority, document)
-    verify_review_objects(window.authority, document)
-    git(window.authority, "update-ref", "refs/heads/review", commit, "0" * 40)
-    window.bind_authority()
-    return window
 
 
 @dataclass(frozen=True)
