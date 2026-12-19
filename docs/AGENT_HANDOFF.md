@@ -373,17 +373,27 @@ the completed registration and matching authority and acquisition directories.
 Keep the authority and closure markers. This assumes a protected parent and
 stable filesystem identities within one boot. If verification fails, retain
 the window in the directory inventory and escalate without claiming closure.
-Reboot recovery and parent ownership checks remain unproved.
+On POSIX, creation and verification require a canonical parent owned by the
+effective user without group or other write permissions. Reboot recovery
+remains unproved. The approval directory and ancestors are trusted inputs.
 
 The [rehearsal](../examples/source_review_rehearsal.py) rebuilds the one-file
 commit locally, exports the Git snapshot and collects a simulated reply
-privately. Linux tests use the fixed read program. Windows substitutes the
-file read. Separate portable provider tests use real Git closure refs with
-fixture guards, qualification and relay path limits. They rebuild both
-providers in the same process. The snapshot test bypasses both leases.
-No live consumer,
-authorization, metering or qualification is established. Admission and
-materialization remain disabled for this recipe.
+privately. An offline approval binds the local subject and instruction.
+The first exclusive marker suspends reuse before derivation. The second
+spends the simulated review after the verified read. A missing usage record
+after intent leaves usage unknown. Scripted tokens never establish cost.
+
+The leased test acquires both providers, records their recovery inputs,
+materializes only the workspace and checks both Git closure refs before
+delivery. The executor stays inert. The test supplies fixture qualification,
+guards and a successor epoch. Linux runs the fixed file reader. A separate
+Linux test exits with the workspace open and again between closures, then
+replays recovery in fresh processes. These files are offline evidence, not
+control-plane journal rows. They do not establish journal-driven run closure.
+Direct snapshot tests bypass both leases.
+No live permit, consumer, billing evidence or qualification is established.
+Source admission and executor materialization remain disabled.
 
 Legacy reference formats remain unchanged. Shared source hashes advance
 adapter revisions. Recover existing leases with their pinned release before

@@ -7,13 +7,21 @@ import json
 import subprocess
 import sys
 from dataclasses import asdict
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from examples.change_review import git
 from examples.change_review_commit import DOCUMENT_MAX_BYTES, ReviewSubject, derive_review_commit
-from examples.source_review_rehearsal import rehearse
+from examples.source_review_rehearsal import (
+    OfflineApproval,
+    SimulatedUsage,
+    instruction_for,
+    rehearse_with_lifecycle,
+    snapshot_window,
+)
 
+from constructicon.core.executor import Usage
 from constructicon.substrate.executors.claude_read_worker import READ_PROGRAM
 
 REVIEWED_PATH = "reviewed/charge.py"
@@ -21,6 +29,17 @@ UNRELATED_PATH = "outside.txt"
 UNRELATED_BYTES = b"unrelated committed file marker\n"
 BEFORE = "# café\ndef charge(cents):\n    return cents + 2".encode()
 AFTER = b"# --- AFTER ---\ndef charge(cents):\n    return cents + 7\n"
+
+
+@pytest.mark.parametrize("override", [{"simulated": False}, {"cost_usd": 0}])
+def test_simulation_cannot_claim_real_usage_or_cost(override):
+    with pytest.raises(TypeError):
+        SimulatedUsage("window", "success", 1, 2, **override)
+
+
+def _issue(parent, subject):
+    return OfflineApproval.issue(parent, subject, instruction_for(subject),
+                                 expires_at=datetime.now(UTC) + timedelta(minutes=10))
 
 
 def _document(before: bytes, after: bytes) -> bytes:
@@ -60,7 +79,7 @@ def _read_worker(snapshot: Path, path: str) -> tuple[int, bytes]:
 
 
 @pytest.mark.parametrize("maximum_size", [False, True], ids=["fresh-windows", "exact-read-bound"])
-def test_rehearsal_reads_one_git_document_and_delivers_reply_privately(tmp_path, maximum_size):
+async def test_rehearsal_delivers_one_git_document_privately(tmp_path, maximum_size):
     after = AFTER
     if maximum_size:
         after += b"#" * 60_000
@@ -70,7 +89,7 @@ def test_rehearsal_reads_one_git_document_and_delivers_reply_privately(tmp_path,
         assert len(expected) == DOCUMENT_MAX_BYTES
     subject = _subject(tmp_path, after)
     parent = tmp_path / "windows"
-    parent.mkdir()
+    parent.mkdir(mode=0o700)
     snapshots: list[Path] = []
     messages: list[tuple[str, bytes]] = []
     private_replies: list[str] = []
@@ -85,15 +104,16 @@ def test_rehearsal_reads_one_git_document_and_delivers_reply_privately(tmp_path,
         assert code == 0
         return data
 
-    def review(instruction: str, data: bytes) -> str:
+    def review(instruction: str, data: bytes) -> tuple[str, Usage]:
         messages.append((instruction, data))
-        return quoted_reply
+        return quoted_reply, Usage()
 
     window_ids = set()
     count = 1 if maximum_size else 2
     for _ in range(count):
-        receipt = rehearse(
-            subject, parent, read=read, review=review, collect=private_replies.append,
+        receipt = await rehearse_with_lifecycle(
+            subject, parent, approval=_issue(parent, subject), open_window=snapshot_window,
+            meter=lambda _: None, read=read, review=review, collect=private_replies.append,
         )
         assert asdict(receipt) == {
             "window_id": receipt.window_id,
@@ -124,14 +144,14 @@ def test_rehearsal_reads_one_git_document_and_delivers_reply_privately(tmp_path,
 
 
 @pytest.mark.parametrize("fault", ["subject", "read"])
-def test_rehearsal_refuses_mismatch_before_the_simulated_review(tmp_path, fault):
+async def test_rehearsal_refuses_mismatch_before_the_simulated_review(tmp_path, fault):
     subject = _subject(tmp_path, AFTER)
     if fault == "subject":
         subject = subject.model_copy(
             update={"document_sha256": "0" * 64},
         )
     parent = tmp_path / "windows"
-    parent.mkdir()
+    parent.mkdir(mode=0o700)
     reads = []
 
     def read(snapshot: Path) -> bytes:
@@ -147,6 +167,61 @@ def test_rehearsal_refuses_mismatch_before_the_simulated_review(tmp_path, fault)
         pytest.fail("a mismatched subject or document reached private collection")
 
     with pytest.raises(ValueError, match=fault):
-        rehearse(subject, parent, read=read, review=review, collect=collect)
+        await rehearse_with_lifecycle(
+            subject, parent, approval=_issue(parent, subject), open_window=snapshot_window,
+            meter=lambda _: None, read=read, review=review, collect=collect)
     assert len(reads) == (1 if fault == "read" else 0)
     assert all(not snapshot.exists() for snapshot in reads)
+
+
+@pytest.mark.parametrize("fault", ["revoked", "collector", "partial", "missing"])
+async def test_single_review_and_truthful_usage_even_if_delivery_fails(tmp_path, fault):
+    subject = _subject(tmp_path, AFTER)
+    approval = _issue(tmp_path, subject)
+    observations = []
+    deliveries = []
+    reads = []
+
+    def read(snapshot):
+        reads.append(snapshot)
+        if fault == "revoked":
+            approval.revoke()
+        return (snapshot / "review.txt").read_bytes()
+
+    def review(instruction, document):
+        assert fault != "revoked"
+        if fault == "partial":
+            return "private", Usage(input_tokens=0, output_tokens=-1)
+        return "private", Usage()
+
+    def collect(text):
+        assert not reads[0].exists()
+        deliveries.append(text)
+        if fault == "collector":
+            raise RuntimeError("delivery interrupted")
+
+    async def run():
+        return await rehearse_with_lifecycle(
+            subject, tmp_path, approval=approval, open_window=snapshot_window,
+            read=read, review=review, collect=collect, meter=observations.append,
+        )
+
+    if fault == "revoked":
+        with pytest.raises(ValueError, match="revoked"):
+            await run()
+        assert not observations and not deliveries
+    else:
+        if fault == "collector":
+            with pytest.raises(RuntimeError, match="delivery interrupted"):
+                await run()
+        else:
+            await run()
+        with pytest.raises(ValueError, match="already_spent"):
+            await run()
+        assert deliveries == ["private"]
+        observation, = observations
+        assert observation.simulated and observation.cost_usd is None
+        assert observation.coverage == ("partial" if fault == "partial" else "unavailable")
+        assert observation.input_tokens == (0 if fault == "partial" else None)
+        assert observation.output_tokens is None
+    assert len(reads) == 1 and not reads[0].exists()
