@@ -12,7 +12,10 @@ from examples.source_review_rehearsal import _prepare
 
 from constructicon.api.change_review_source import SCOPE
 from constructicon.api.claude_qualification import CAPABILITY, EXECUTOR, WORKSPACE
-from constructicon.api.source_review_closure import require_source_review_closure
+from constructicon.api.source_review_closure import (
+    require_source_review_closure,
+    require_source_review_recovery,
+)
 from constructicon.core.address import ExecutionPath, RunId
 from constructicon.core.errors import ContractViolation
 from constructicon.core.grants import Posture
@@ -46,6 +49,8 @@ RUN = RunId("source-review-closure-fixture")
     ("foreign provider", "reference differs"),
     ("missing Git ref", "no Git closure"),
     ("missing guard", "guard is unavailable"),
+    ("extra payload", "unaccounted"),
+    ("extra guard", "unaccounted"),
     ("dangling payload", "payload remains"),
 ])
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux custody and Git authority")
@@ -121,12 +126,19 @@ def test_source_review_requires_exact_closure(tmp_path, defect, message):
             paths.guard.touch()
         if injected != "missing Git ref":
             workspace.closure.commit(paths)
+        paths.payload.parent.mkdir(exist_ok=True)
+        if injected == "extra payload":
+            (paths.payload.parent / "unrecorded").mkdir()
+        if injected == "extra guard":
+            (paths.guard.parent / "unrecorded").touch()
         if injected == "dangling payload":
-            paths.payload.parent.mkdir()
             paths.payload.symlink_to("missing")
     if defect != "running":
         journal.transition_run(worker, expected=frozenset({RunStatus.RUNNING}),
                                target=RunStatus.SUCCEEDED, event_kind="RunSucceeded")
+    if defect in (None, "running"):
+        with pytest.raises(ContractViolation, match="not abandoned"):
+            require_source_review_recovery(journal, RUN, custody=window, executor=executor)
     if message is None:
         require_source_review_closure(journal, RUN, custody=window, executor=executor)
     else:

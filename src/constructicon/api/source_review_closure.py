@@ -6,6 +6,7 @@ import stat
 
 from constructicon.api.claude_qualification import CAPABILITY, EXECUTOR, WORKSPACE
 from constructicon.core.address import ExecutionPath, RunId
+from constructicon.core.control import RunHead
 from constructicon.core.errors import ContractViolation
 from constructicon.core.identity import canonical_json
 from constructicon.core.manifest import SELF_BINDING, SELF_CAPABILITY, parse_manifest_json
@@ -22,12 +23,35 @@ def require_source_review_closure(
     executor: ClaudeOperatorProvider,
 ) -> None:
     """Require affirmative release of both first-epoch acquisitions in this window."""
-    from constructicon.api.change_review_source import SCOPE
-
     head = journal.run_head(run_id)
     if (head is None or head.record.status is not RunStatus.SUCCEEDED
             or head.event_kind != "RunSucceeded"):
         raise ContractViolation("source review has no successful terminal event")
+    _verify_leases(journal, head, custody, executor)
+
+
+def require_source_review_recovery(
+    journal: SqliteJournal, run_id: RunId, *, custody: SourceReviewCustody,
+    executor: ClaudeOperatorProvider,
+) -> RunHead:
+    """Validate the full inventory before cleanup or prove completed cancellation."""
+    head = journal.run_head(run_id)
+    if head is None or not (
+        (head.record.status is RunStatus.RUNNING and head.record.liveness == "lost")
+        or (head.record.status is RunStatus.CANCELLED and head.event_kind == "RunCancelled")
+    ):
+        raise ContractViolation("source review is not abandoned or already cancelled")
+    _verify_leases(journal, head, custody, executor)
+    return head
+
+
+def _verify_leases(
+    journal: SqliteJournal, head: RunHead, custody: SourceReviewCustody,
+    executor: ClaudeOperatorProvider,
+) -> None:
+    from constructicon.api.change_review_source import SCOPE
+
+    run_id = head.record.run_id
     manifest_hash = head.record.manifest_hash
     raw = journal.load_manifest_json(manifest_hash)
     if raw is None:
@@ -54,12 +78,17 @@ def require_source_review_closure(
     leases = journal.capability_leases(run_id)
     if len(leases) != 2 or {lease.binding_id for lease in leases} != {EXECUTOR, WORKSPACE}:
         raise ContractViolation("source review does not have exactly two expected leases")
+    disposition = "released"
+    if head.record.status is not RunStatus.SUCCEEDED and journal.checkpoint(run_id, path) is None:
+        disposition = "discarded"
     for lease in leases:
+        pending = (head.record.status is RunStatus.RUNNING
+                   and lease.state == "active" and lease.disposition is None)
         logical = lease_id_for(run_id, path, lease.binding_id)
         acquisition = acquisition_id_for(logical, 1)
         if (lease.run_id != run_id or lease.path != path or lease.lease_id != logical
                 or lease.acquisition_epoch != 1 or lease.lifetime != "invocation"
-                or lease.state != "closed" or lease.disposition != "released"):
+                or (not pending and (lease.state != "closed" or lease.disposition != disposition))):
             raise ContractViolation("source review lease has no expected release")
         reference: dict[str, object] = {
             "schema_version": 2, "acquisition": acquisition, "window": custody.window_id,
@@ -77,7 +106,7 @@ def require_source_review_closure(
         if lease.resource_ref != canonical_json(reference):
             raise ContractViolation("source review lease reference differs from the window")
         paths = AcquisitionPaths(root, acquisition)
-        if not closure.is_closed(paths):
+        if not pending and not closure.is_closed(paths):
             raise ContractViolation("source review acquisition has no Git closure")
         try:
             if (not stat.S_ISDIR(paths.guard.parent.lstat().st_mode)
@@ -86,8 +115,16 @@ def require_source_review_closure(
         except OSError as error:
             raise ContractViolation("source review acquisition guard is unavailable") from error
         try:
-            if not stat.S_ISDIR(paths.payload.parent.lstat().st_mode):
-                raise ContractViolation("source review acquisition payload namespace is invalid")
+            namespace = paths.payload.parent
+            if (not stat.S_ISDIR(namespace.lstat().st_mode)
+                    or any(item != paths.payload for item in namespace.iterdir())
+                    or any(item != paths.guard for item in paths.guard.parent.iterdir())):
+                raise ContractViolation("unaccounted source review acquisition")
+        except OSError as error:
+            raise ContractViolation("source review inventory is unreadable") from error
+        if pending:
+            continue
+        try:
             paths.payload.lstat()
         except FileNotFoundError:
             continue
