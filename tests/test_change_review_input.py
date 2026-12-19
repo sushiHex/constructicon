@@ -16,6 +16,7 @@ from scripts.ops.change_review_input import main, prepare
 
 from constructicon.api import change_review_advice as advice
 from constructicon.core import control, identity
+from constructicon.substrate.git import review_process
 
 
 @pytest.fixture
@@ -247,7 +248,12 @@ class _FakeProcess:
         return self.killed_code
 
 
-def _bounded_git(tmp_path, monkeypatch, *, data=b"", exited=None, killed_code=-9, fires):
+@pytest.fixture(params=[change_review, review_process])
+def impl(request):
+    return request.param
+
+
+def _bounded_git(impl, tmp_path, monkeypatch, *, data=b"", exited=None, killed_code=-9, fires):
     process = _FakeProcess(data, exited=exited, killed_code=killed_code)
 
     class FakeTimer:
@@ -276,9 +282,9 @@ def _bounded_git(tmp_path, monkeypatch, *, data=b"", exited=None, killed_code=-9
                 self.thread.join(10)
                 assert not self.thread.is_alive()
 
-    monkeypatch.setattr(change_review.subprocess, "Popen", lambda *a, **k: process)
-    monkeypatch.setattr(change_review, "Timer", FakeTimer)
-    return process, lambda: change_review.git(tmp_path, "cat-file", "-t", "x", max_stdout=64)
+    monkeypatch.setattr(impl.subprocess, "Popen", lambda *a, **k: process)
+    monkeypatch.setattr(impl, "Timer", FakeTimer)
+    return process, lambda: impl.git(tmp_path, "cat-file", "-t", "x", max_stdout=64)
 
 
 def _refusal(call):
@@ -288,35 +294,35 @@ def _refusal(call):
 
 
 @pytest.mark.parametrize("killed_code", [-9, 1, 0])
-def test_bounded_git_killed_by_its_deadline_is_a_timeout(tmp_path, monkeypatch, killed_code):
+def test_bounded_git_killed_by_its_deadline_is_a_timeout(impl, tmp_path, monkeypatch, killed_code):
     # POSIX reports the signal, Windows reports 1, and a host that ignores
     # SIGCHLD can report 0: a killed read is never returned as output.
     process, call = _bounded_git(
-        tmp_path, monkeypatch, data=b"prefix", killed_code=killed_code, fires=True,
+        impl, tmp_path, monkeypatch, data=b"prefix", killed_code=killed_code, fires=True,
     )
     assert _refusal(call) == "review_git_timeout: cat-file timed out"
     assert process.killed.is_set()
 
 
-def test_bounded_git_that_failed_before_its_deadline_is_a_failure(tmp_path, monkeypatch):
-    process, call = _bounded_git(tmp_path, monkeypatch, exited=128, fires=True)
+def test_bounded_git_that_failed_before_its_deadline_is_a_failure(impl, tmp_path, monkeypatch):
+    process, call = _bounded_git(impl, tmp_path, monkeypatch, exited=128, fires=True)
     assert _refusal(call) == "review_git_failed: cat-file exited 128"
     assert not process.killed.is_set()
 
 
-def test_bounded_git_nonzero_exit_without_deadline_is_a_failure(tmp_path, monkeypatch):
-    _, call = _bounded_git(tmp_path, monkeypatch, exited=128, fires=False)
+def test_bounded_git_nonzero_exit_without_deadline_is_a_failure(impl, tmp_path, monkeypatch):
+    _, call = _bounded_git(impl, tmp_path, monkeypatch, exited=128, fires=False)
     assert _refusal(call) == "review_git_failed: cat-file exited 128"
 
 
-def test_bounded_git_that_finished_before_its_deadline_returns_output(tmp_path, monkeypatch):
-    process, call = _bounded_git(tmp_path, monkeypatch, data=b"blob\n", exited=0, fires=True)
+def test_bounded_git_that_finished_before_its_deadline_returns_output(impl, tmp_path, monkeypatch):
+    process, call = _bounded_git(impl, tmp_path, monkeypatch, data=b"blob\n", exited=0, fires=True)
     assert call() == b"blob\n"
     assert not process.killed.is_set()
 
 
-def test_bounded_git_oversize_output_refuses_before_deadline(tmp_path, monkeypatch):
-    _, call = _bounded_git(tmp_path, monkeypatch, data=b"x" * 65, fires=True)
+def test_bounded_git_oversize_output_refuses_before_deadline(impl, tmp_path, monkeypatch):
+    _, call = _bounded_git(impl, tmp_path, monkeypatch, data=b"x" * 65, fires=True)
     assert _refusal(call) == "review_git_output_exceeded: bounded Git output exceeded"
 
 

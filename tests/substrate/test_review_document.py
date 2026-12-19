@@ -28,7 +28,9 @@ def test_preparation_registers_only_the_verified_review_ref(
     )
 
     assert SourceReviewCustody.recover(tmp_path, custody.window_id) == custody
-    assert git(custody.authority, "for-each-ref", "--format=%(refname) %(objectname)") == (
+    assert git(
+        custody.authority, "for-each-ref", "--format=%(refname) %(objectname)", max_stdout=128,
+    ) == (
         f"refs/heads/review {commit}\n".encode("ascii")
     )
     assert review_document.read_review_document(custody.authority, commit) == document
@@ -68,6 +70,6 @@ def test_unequal_readback_has_no_target_ref_or_registration(
         )
 
     [partial] = tmp_path.iterdir()
-    assert git(partial / "git", "for-each-ref") == b""
+    assert git(partial / "git", "for-each-ref", max_stdout=0) == b""
     with pytest.raises(ContractViolation, match="source review custody unavailable"):
         SourceReviewCustody.recover(tmp_path, partial.name)

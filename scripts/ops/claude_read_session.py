@@ -12,8 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# The local operator entry is site-enabled (-I -B), independent of an older
-# editable installation. Guest commands retain their reviewed -I -S -B entry.
+# Bootstrap only the operator CLI. Imported supervisors keep their installed package.
 ROOT = Path(__file__).resolve().parents[2]
 if __name__ == "__main__":
     sys.path[:0] = [str(ROOT), str(ROOT / "src")]
@@ -50,18 +49,14 @@ def capture(name, captures, argv, timeout, max_stdout=4096, *, run=None, input_b
         (captures / (name + ".status.json")).open("xb") as status,
     ):
         try:
-            input_arg = (
-                {"stdin": subprocess.DEVNULL} if input_bytes is None else {"input": input_bytes}
-            )
             child = (subprocess.run if run is None else run)(
                 argv,
                 cwd=captures.parent,
                 stdout=stdout,
                 stderr=stderr,
                 timeout=timeout,
-                shell=False,
-                check=False,
-                **input_arg,
+                shell=False, check=False,
+                **({"stdin": subprocess.DEVNULL} if input_bytes is None else {"input": input_bytes}),
             )
             completed, code = True, child.returncode
         except subprocess.TimeoutExpired:

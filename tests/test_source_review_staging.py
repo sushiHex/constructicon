@@ -171,3 +171,22 @@ def test_source_stage_rejects_wrong_transport_length(scripted_ssh, captures, rep
     assert json.loads((captures / f"{STAGE}-copy.status.json").read_bytes()) == {
         "completed": True, "returncode": 1, "timed_out": False,
     }
+
+
+def test_source_upload_does_not_replace_or_follow_existing_leaf(scripted_ssh, captures):
+    prior = scripted_ssh.home / "prior.txt"
+    prior.write_bytes(b"earlier data")
+    leaf = scripted_ssh.home / STAGE / "review.txt"
+
+    def insert_leaf(argv, **kwargs):
+        if "input" in kwargs:
+            leaf.symlink_to(prior)
+        return scripted_ssh(argv, **kwargs)
+
+    with pytest.raises(commands.Refused):
+        session.stage_source_document(
+            SENTINEL, _request(SENTINEL), captures, NAMESPACE, scripted_ssh.boot, TARGET, ALIAS,
+            run=insert_leaf,
+        )
+    assert len(scripted_ssh.calls) == 3
+    assert leaf.is_symlink() and prior.read_bytes() == b"earlier data"
