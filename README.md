@@ -557,6 +557,9 @@ plus Pydantic. CI enforces both rules.
 
 ## Documentation
 
+[Browse the documentation hub](docs/README.md) for walkthroughs, a guide to the
+codebase, and links to project decisions and verification evidence.
+
 - [Work tracking](docs/WORK_TRACKING.md): GitHub Issues, dependencies, ownership,
   and evidence-backed completion; plans and ADRs remain design authority
 - [Invariants](docs/INVARIANTS.md): the laws every change must preserve
