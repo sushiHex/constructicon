@@ -1177,29 +1177,11 @@ def scripted_source_transfer(request):
         yield stage
 
 
-@pytest.mark.parametrize("revoked", [False, True], ids=["approved", "revoked-after-transfer"])
-async def test_source_review_consumer_operator_window(
-    assembled, tmp_path, monkeypatch, revoked, scripted_source_transfer,
-):
-    from scripts.ops import m9_owner_approval
+def _reserved_store(assembled, tmp_path, monkeypatch):
     from scripts.ops.source_review_store import DedicatedSourceStore
-    from scripts.ops.source_review_window import run_window, selection
 
-    from constructicon.api.source_review_record import issue
-    from constructicon.substrate.executors.claude_host import READ_SECONDS
     from tests.operator_store_world import StoreWorld
 
-    subject = _subject(tmp_path, AFTER)
-    expected = _document(BEFORE, AFTER)
-    request = SourceReviewInput(
-        review_commit=subject.review_commit, document_sha256=subject.document_sha256,
-        document_bytes=subject.document_bytes,
-    )
-    parent = tmp_path / "operator-window"
-    parent.mkdir(mode=0o700)
-    if os.name == "nt":
-        # The Windows pytest temp ancestry can have inherited write ACEs.
-        monkeypatch.setattr(m9_owner_approval, "_check_windows_acl", lambda *a, **kw: None)
     world = StoreWorld(tmp_path / "operator-store")
     world.exclusive = True
     world.install(monkeypatch)
@@ -1215,6 +1197,40 @@ async def test_source_review_consumer_operator_window(
         identity=identity, binding_store=binding, qualification=qualification,
     )
     assembled.executor = native.ClaudeOperatorProvider(**assembled.kwargs)
+    return world, store
+
+
+def _simulate_meter(monkeypatch):
+    # Scripted usage must stay outside the durable metering ledger.
+    monkeypatch.setattr(SqliteJournal, "executor_meter", lambda *args, **kwargs: SimpleNamespace(
+        intend=lambda: None, check_dispatch=lambda: None, settle=lambda outcome: None,
+    ))
+
+
+@pytest.mark.parametrize("revoked", [False, True], ids=["approved", "revoked-after-transfer"])
+async def test_source_review_consumer_operator_window(
+    assembled, tmp_path, monkeypatch, revoked, scripted_source_transfer,
+):
+    from scripts.ops import m9_owner_approval
+    from scripts.ops.source_review_window import run_window, selection
+
+    from constructicon.api.source_review_record import issue
+    from constructicon.substrate.executors.claude_host import READ_SECONDS
+
+    subject = _subject(tmp_path, AFTER)
+    expected = _document(BEFORE, AFTER)
+    request = SourceReviewInput(
+        review_commit=subject.review_commit, document_sha256=subject.document_sha256,
+        document_bytes=subject.document_bytes,
+    )
+    parent = tmp_path / "operator-window"
+    parent.mkdir(mode=0o700)
+    if os.name == "nt":
+        # The Windows pytest temp ancestry can have inherited write ACEs.
+        monkeypatch.setattr(m9_owner_approval, "_check_windows_acl", lambda *a, **kw: None)
+    world, store = _reserved_store(assembled, tmp_path, monkeypatch)
+    binding = store.binding
+    _simulate_meter(monkeypatch)
 
     selected = selection(
         subject, assembled.grants.model_copy(update={"timeout_s": READ_SECONDS}),
@@ -1534,10 +1550,7 @@ async def _crash_source_review(
     peer.reply_text = _document(BEFORE, AFTER).decode("utf-8")
     assemble = _allow_scripted_source_peer(assembled, monkeypatch)
 
-    # Scripted usage must stay outside the durable metering ledger.
-    monkeypatch.setattr(SqliteJournal, "executor_meter", lambda *args, **kwargs: SimpleNamespace(
-        intend=lambda: None, check_dispatch=lambda: None, settle=lambda outcome: None,
-    ))
+    _simulate_meter(monkeypatch)
 
     def die():
         assert len(assembled.state.exchanges) == len(assembled.state.workers) == 1
@@ -1580,6 +1593,7 @@ async def test_source_review_recovers_after_process_death(
     assembled, tmp_path, monkeypatch, request, between_closures,
 ):
     wheel_site = getattr(request.config.option, "source_review_wheel", None)
+    world, store = _reserved_store(assembled, tmp_path, monkeypatch)
     if subject_path := getattr(request.config.option, "source_review_crash_subject", None):
         subject = ReviewSubject.model_validate_json(subject_path.read_bytes())
         await _crash_source_review(
@@ -1655,6 +1669,12 @@ async def test_source_review_recovers_after_process_death(
         assert attempt_record["phase"] == "intent"
         assert "dispatch" not in attempt_record
 
+    # Rebuild the same sealed fixture identity in the fresh process. Withdrawal
+    # blocks new acquisition but must leave both stale leases recoverable.
+    store.withdraw()
+    with pytest.raises(ContractViolation, match="selection"):
+        store.binding.open_candidate()
+
     def forbid(*args, **kwargs):
         pytest.fail("source review recovery attempted new work")
 
@@ -1722,3 +1742,4 @@ async def test_source_review_recovers_after_process_death(
     assert withdrawal.stat() == withdrawn_before
     assert not (custody.directory / "usage.json").exists()
     assert not assembled.state.probes and not assembled.state.exchanges
+    assert not world.credential_opens

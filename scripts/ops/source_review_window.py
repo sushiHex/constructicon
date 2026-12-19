@@ -51,7 +51,11 @@ async def run_window(
     subject, parent: Path, *, record_path: Path, record_sha256: str, selected,
     store: DedicatedSourceStore, assemble, transfer, collect,
 ):
-    """The caller owns exclusive store custody and the scripted transport."""
+    """Use a dedicated test store and scripted transport only.
+
+    Maintenance is real. Every admitted window disables the reserved store,
+    including failures before transfer. The caller excludes other operators.
+    """
     private_directory(parent)
     if record_path.parent != parent:
         raise ValueError("approval-location")

@@ -446,13 +446,17 @@ observation. The owner issues a record by placing it in custody and recording
 its digest. Building fixture bytes grants no authority. Revocation after the
 second check cannot stop an in-flight turn. The integrated test uses the
 production binding and maintenance logic over a portable store double.
-Withdrawal precedes private delivery. An uncertain receipt retains custody.
+Every admitted window withdraws, even on failed derivation. The receipt
+records a fresh read under the writer's lock before private delivery. A live
+operator still needs a separate locked observation after release. An uncertain
+receipt retains custody.
 Use only a dedicated, exclusively reserved store. Maintenance disables the
 selection before reporting the generation floor. No parser or store law
 changed for #601.
 
 **Live decision: no-go.** Transport, controller selection and provider assembly
-remain trusted test inputs. The installed API has no production dispatch
+remain trusted test inputs. The permit and provider revision are compared
+in one process, without independent remote observation. The installed API has no production dispatch
 entry. A live window needs a protected installed command that independently
 observes the controller and boot, source-specific host qualification and
 withdrawal, an owner-issued record naming published revisions and the file,
