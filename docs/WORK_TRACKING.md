@@ -15,11 +15,11 @@ An issue, label, assignment, or milestone never overrides
 
 [Software factory v11](plans/milestones/software-factory-v11.md) starts with a
 solo developer reviewing a real change. Can they see what remains unchecked,
-choose the next action and explain their decision? Measure that from first use.
+choose the next action and explain their decision?
 
 | Outcome | Evidence that matters |
 | --- | --- |
-| [M10 · See the work](https://github.com/sushiHex/constructicon/milestone/2) | Release the report and private decision together. Close after proving added-file review, recovery and recording the first real-use result. |
+| [M10 · See the work](https://github.com/sushiHex/constructicon/milestone/2) | Release the report and private decision together. Prove coverage, added-file review and recovery on real changes. |
 | [M11 · Build the crew](https://github.com/sushiHex/constructicon/milestone/3) | Independently test agent construction, repair and reuse with another crew. Separate reference runs from agent success. |
 | [M12 · Work together](https://github.com/sushiHex/constructicon/milestone/4) | Measure what one challenge round adds over blind answers and what the pair gains over one reviewer at equal budget. |
 | [M13 · Run the factory](https://github.com/sushiHex/constructicon/milestone/5) | Identify the same stalled role and intervention in both live views. Prove restart without duplicate effects. |
@@ -27,8 +27,10 @@ choose the next action and explain their decision? Measure that from first use.
 | [M15 · Close the loop](https://github.com/sushiHex/constructicon/milestone/7) | Trace review and checks to the installed revision offline. Detect stale or missing evidence. |
 
 M11 can run alongside M10. Choose among M12–M15 by the measured obstacle
-to repeat use, in any order. Two bypasses of the report call for fixing the
-friction before expanding. [Live source review](https://github.com/sushiHex/constructicon/issues/589)
+to completing real work, in any order. Verify report behavior in the existing
+checks. The [M10 scope update](https://github.com/sushiHex/constructicon/issues/627#issuecomment-7886895977)
+retires report trials and repeat-use tracking.
+[Live source review](https://github.com/sushiHex/constructicon/issues/589)
 is separate. Routine dispatch needs its own decision.
 
 ## One work item, one issue

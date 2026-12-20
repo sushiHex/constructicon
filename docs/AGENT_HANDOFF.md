@@ -30,8 +30,8 @@ and 12 requests. Worker time still dominates submission.
 [Private inspection](CHANGE_REVIEW.md#inspect-a-gap-locally) displayed all
 19 oversized patches beyond the submission limit in the 60 changes ending
 at `18dc3f7`, plus the batch adapter in #631. Viewing them adds no review
-credit. The offline trial uses four matched historical changes. Browser
-checks establish the mechanics only. Human benefit and repeat use are open.
+credit. On #631 the report exposed that omitted adapter and prompted
+direct inspection. No defect was attributed to the observation.
 
 In the [two-change pilot](https://github.com/sushiHex/constructicon/issues/634#issuecomment-7886738764),
 both blind reviewers found all three seeded regressions and cleared five
