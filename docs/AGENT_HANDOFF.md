@@ -16,6 +16,29 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Local review and paired recipe (#626–629)
+
+[Open a change](CHANGE_REVIEW.md#open-a-change) projects one inventory and
+at most one run. The private decision references that inventory and the
+observed request and reply identities. Partial state or changed evidence
+leaves history only. Refresh the snapshot after replies. The report never
+dispatches a reviewer, runs tests or grants approval.
+
+On the original commit pairs, the four-file selection for #624 left six
+additions outside. A fresh full selection yielded ten requests and #593
+yielded two. Scripted replies, reopening and replay retained a single run
+per selection. In a two-file selection on #558 the second answer left the
+first request outstanding. A process exit after reply storage exposed a
+recorded answer awaiting recovery. Replaying the same input and key settled it.
+
+A fresh author built the paired graph from the brief and discovered contracts.
+Removing one binding produced a validator path and capability hint sufficient
+to repair it. The scripted test compares a change with a no-change control,
+restarts between operations, and exercises alternate compatible mailboxes.
+Bindings, graph and manifest hashes changed while connections, input and
+scripted answer text agreed. These are two paths under a fixed operator.
+Independent reviewer identity, quality gains and repeat use remain unproved.
+
 ## Software factory direction (#625)
 
 The [outcome map](WORK_TRACKING.md#product-direction) links the adopted plan

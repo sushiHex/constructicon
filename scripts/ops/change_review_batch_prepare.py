@@ -18,6 +18,7 @@ if __name__ == "__main__":
 
 from examples import change_review as source
 from examples import change_review_batch as batch
+from examples.change_review_added import AddedReviewInput
 from examples.change_review_patch import PatchReviewInput
 from scripts.ops import change_review_input as consumer
 
@@ -42,7 +43,7 @@ def _require_unique_source(files: dict[str, batch.BatchInput], file_id: str) -> 
     # Even an answered sibling could have produced the supplied window.
     change = files[file_id]
     for other_id, other in files.items():
-        if other_id == file_id or isinstance(other, PatchReviewInput):
+        if other_id == file_id or isinstance(other, (PatchReviewInput, AddedReviewInput)):
             continue
         if (change.before_hash, change.after_hash) == (other.before_hash, other.after_hash):
             raise ValueError("batch_native_ambiguous_source: use a per-file operator reply")
@@ -63,6 +64,8 @@ def select_binding(
     change = files[file_id]
     if isinstance(change, PatchReviewInput):
         raise ValueError("batch_patch_human_only: native preparation requires full source facts")
+    if isinstance(change, AddedReviewInput):
+        raise ValueError("batch_added_human_only: native preparation requires two committed files")
     if len(change.before_ref.repository.encode("utf-8")) > 4_096:
         raise ValueError("batch_repository_unbounded: retained locator exceeds 4096 bytes")
     requests, partial = batch.requests_for(control, run_id, {file_id: change}, manifest)

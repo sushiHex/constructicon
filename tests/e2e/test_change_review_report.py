@@ -1,0 +1,178 @@
+"""Exercise the same retained state through the operator and redacted report."""
+
+import json
+from pathlib import Path
+
+import pytest
+from examples import change_review_report as report
+from examples.change_review import SOURCE_BYTES
+from examples.change_review_html import ACTIONS, render
+
+from tests.e2e.test_change_review_batch_example import entry, output, source_commits
+
+
+def run(capsys, state, *args, code=0):
+    assert report.main(["--state", str(state), *map(str, args)]) == code
+    captured = capsys.readouterr()
+    if code == 1:
+        assert not captured.out
+        return json.loads(captured.err)["error"]
+    assert not captured.err
+    if "html" in args:
+        return captured.out
+    assert len(captured.out.encode()) <= report.batch.MAX_RESPONSE_BYTES
+    return json.loads(captured.out)
+
+
+def start(capsys, state, pair, code=0):
+    repository, before, after = pair
+    return run(capsys, state, "open", "--repository", repository, "--before-commit",
+               before, "--after-commit", after, code=code)
+
+
+def decide(draft: Path) -> dict:
+    doc = json.loads(draft.read_text(encoding="utf-8"))
+    doc.update(decision="hold", reason="<script>private()</script>")
+    doc["usage"]["input_tokens"] = 11
+    draft.write_text(json.dumps(doc))
+    return doc
+
+
+def test_added_only_private_decision_reopens_without_a_run(tmp_path, capsys):
+    pair = source_commits(tmp_path, {}, {"secret.py": b"def private(): pass\n", "b.py": b""})
+    state = tmp_path / "case"
+    opened = start(capsys, state, pair)
+    assert opened["status"] == "no_run"
+    assert (opened["changed"], opened["selected"], opened["outside"]) == (2, 0, 2)
+    assert opened["next_action"] == "edit_selection"
+    assert json.loads((state / "selection.json").read_bytes()) == ["b.py", "secret.py"]
+    assert all(t["evidence"] == "after_only" for t in opened["tracks"])
+    assert not (state / "review.db").exists()
+    draft = state / "decision.json"
+    run(capsys, state, "status", "--no-run", "--template", draft)
+    doc = decide(draft)
+    assert run(capsys, state, "status", "--no-run", "--template", draft, code=1) == "file_exists"
+    args = ("status", "--no-run", "--assessment", draft)
+    view = run(capsys, state, *args)
+    assert view["assessment"]["status"] == "current"
+    assert view["assessment"]["decision"]["usage"]["input_tokens"] == 11
+    assert view["assessment"]["decision"]["usage"]["output_tokens"] is None
+    assert doc["binding"]["requests"] == []
+    page = run(capsys, state, "--format", "html", *args)
+    assert ACTIONS[view["next_action"]] in page and "2 new files" in page
+    for text in [page, json.dumps(view)]:
+        assert all(token not in text for token in ["secret.py", "private()", str(tmp_path)])
+    local = run(capsys, state, "--format", "html", "--private", *args)
+    assert "secret.py" in local and "&lt;script&gt;" in local and "<script" not in local
+    assert not (state / "review.db").exists()
+    doc["reason"] = None
+    draft.write_text(json.dumps(doc))
+    assert run(capsys, state, *args, code=1) == "assessment_invalid"
+
+
+def test_waiting_recovery_replay_and_exact_observation(tmp_path, capsys, monkeypatch):
+    pair = source_commits(tmp_path, {"one.py": b"", "two.py": b""}, {
+        "one.py": b"# one", "two.py": b"# two", "new.py": b"# three",
+    })
+    state = tmp_path / "case"
+    start(capsys, state, pair)
+    selection = state / "selection.json"
+    selection.write_text('["one.py", "unknown.py"]')
+    assert run(capsys, state, "submit", "--key", "original", code=1) == "selection_invalid"
+    assert not (state / "review.db").exists()
+    selection.write_text('["one.py", "two.py"]')
+    submitted = run(capsys, state, "submit", "--key", "original")
+    run_id = submitted["run_id"]
+    assert run(capsys, state, "submit", "--key", "original")["run_id"] == run_id
+    selection.write_text('["one.py"]')
+    assert run(capsys, state, "submit", "--key", "original", code=1) == (
+        "control.idempotency.conflict"
+    )
+    first, second = [t["file_id"] for t in submitted["tracks"] if t["coverage"] == "selected"]
+    args = ("status", "--run-id", run_id)
+    reply = ("reply", "--run-id", run_id, "--advice", "<img src=x>", "--file-id")
+    output(entry(state, *reply, second, "--key", "second"))
+    draft = state / "waiting.json"
+    waiting = run(capsys, state, *args, "--template", draft)
+    assert waiting["next_action"] == "answer_request"
+    assert waiting["selected"] == 2 and waiting["outside"] == 1
+    doc = decide(draft)
+    assert len(doc["binding"]["requests"]) == 2
+    assert sum(bool(r["reply_digest"]) for r in doc["binding"]["requests"]) == 1
+    died = entry(state, *reply, first, "--key", "first",
+                 crash_at="channels_reply.after_domain_mutation")
+    assert died.returncode == 19
+    interrupted = run(capsys, state, *args, "--assessment", draft)
+    assert interrupted["next_action"] == "resume_original"
+    assert interrupted["assessment"]["status"] == "history"
+    output(entry(state, *reply, first, "--key", "first"))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("refresh attempted Git or worker recovery")
+
+    monkeypatch.setattr("examples.change_review.git", forbidden)
+    monkeypatch.setattr("examples.change_review_inventory.git", forbidden)
+    monkeypatch.setattr("constructicon.api.run_host.RunHost.recover", forbidden)
+    complete = run(capsys, state, *args, "--assessment", draft)
+    assert complete["status"] == "succeeded" and complete["next_action"] == "inspect_pinned_files"
+    assert complete["assessment"]["status"] == "history"
+    assert "img src" not in json.dumps(complete)
+    local = run(capsys, state, "--format", "html", "--private", *args)
+    assert "&lt;img src=x&gt;" in local and "<img" not in local
+    final = state / "final.json"
+    run(capsys, state, *args, "--template", final)
+    doc = decide(final)
+    assert doc["binding"]["complete"] is True
+    current = run(capsys, state, *args, "--assessment", final)
+    assert current["assessment"]["status"] == "current"
+    assert current["usage"] == "unmeasured"
+    doc["binding"]["requests"][0]["reply_digest"] = "sha256:" + "0" * 64
+    final.write_text(json.dumps(doc))
+    assert run(capsys, state, *args, "--assessment", final)["assessment"]["status"] == "history"
+    inventory = state / "inventory.json"
+    original = json.loads(inventory.read_bytes())
+    for field in ("repository", "before_commit", "after_commit", "path"):
+        snapshot = json.loads(json.dumps(original["snapshot"]))
+        if field == "repository":
+            snapshot["repository"] += "-other"
+        elif field == "path":
+            snapshot["inventory"]["files"][-1]["path"] = "xyz.py"
+        else:
+            snapshot["inventory"][field] = "f" * 40
+        inventory.write_text(json.dumps({"snapshot": snapshot, "sha256": report._sha(snapshot)}))
+        unknown = run(capsys, state, *args, code=2)
+        assert unknown["scope"] == "mismatch" and unknown["selected"] == 2
+        assert unknown["outside"] is unknown["changed"] is None
+        assert unknown["next_action"] == "restore_inventory"
+    inventory.unlink()
+    assert run(capsys, state, *args, code=2)["scope"] == "missing"
+
+
+def test_no_python_changes_are_distinct_from_refusal(tmp_path, capsys):
+    pair = source_commits(tmp_path, {}, {f"n{i}.py": b"" for i in range(17)})
+    state = tmp_path / "case"
+    opened = start(capsys, state, pair, code=2)
+    for view in [opened, run(capsys, state, "status", "--no-run", code=2)]:
+        assert view["scope"] == "too_many_paths" and view["next_action"] == "split_change"
+        assert view["changed"] is None and view["after_commit"] == pair[2]
+    empty = start(capsys, tmp_path / "empty", (pair[0], pair[1], pair[1]))
+    assert empty["changed"] == 0 and empty["next_action"] == "no_python_changes"
+    (state / "inventory.json").write_text('{"bad":')
+    assert run(capsys, state, "status", "--no-run", code=2)["scope"] == "unavailable"
+
+
+def test_partial_patch_requires_opt_in_and_remains_limited(tmp_path, capsys):
+    large = b"#" * SOURCE_BYTES + b"\n"
+    pair = source_commits(tmp_path, {"big.py": large, "old.py": b""},
+                          {"big.py": large + b"# end\n"})
+    state = tmp_path / "case"
+    case = start(capsys, state, pair)
+    assert [t["coverage"] for t in case["tracks"]] == ["uncertain", "excluded"]
+    selection = state / "selection.json"
+    assert json.loads(selection.read_bytes()) == []
+    selection.write_text('["big.py"]')
+    assert run(capsys, state, "submit", "--key", "patch", code=1) == "source_bytes_exceeded"
+    submitted = run(capsys, state, "submit", "--key", "patch", "--allow-local-patch")
+    assert submitted["tracks"][0]["limited"] is True
+    assert submitted["tracks"][0]["evidence"] == "partial_patch"
+    assert "Limited" in render(report.Report.model_validate(submitted), {}, None)
