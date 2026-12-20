@@ -17,6 +17,7 @@ its journal after a restart.
 | Review a Python change without credentials | [Compare two commits and collect scripted advice](docs/CHANGE_REVIEW.md). |
 | Connect an agent | [Use the MCP control plane](#agent-control-through-mcp) to inspect and operate runs. |
 | Build a component or workflow | [Explore the authoring guide](docs/CONTRIBUTING.md#authoring-components-and-graphs-l3l4) and [examples](examples/). |
+| See where the product is going | [Product direction and milestone outcomes](docs/WORK_TRACKING.md#product-direction) |
 | Pick up project work | Check [open issues](https://github.com/sushiHex/constructicon/issues), [milestones](https://github.com/sushiHex/constructicon/milestones), and [active PRs](https://github.com/sushiHex/constructicon/pulls). |
 
 ## Why Constructicon exists

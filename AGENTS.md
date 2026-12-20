@@ -5,7 +5,8 @@
 1. Read the [invariants](docs/INVARIANTS.md) first. Use the
    [architecture](docs/ARCHITECTURE.md) for current behavior and the
    [decision index](docs/adr/README.md) for accepted constraints.
-2. Check the [issue](https://github.com/sushiHex/constructicon/issues) and
+2. Match work to the [product direction](docs/WORK_TRACKING.md#product-direction).
+   Check the [issue](https://github.com/sushiHex/constructicon/issues) and
    [linked PRs](https://github.com/sushiHex/constructicon/pulls) for scope,
    ownership and dependencies. When joining midstream, read the
    [handoff](docs/AGENT_HANDOFF.md) for evidence and limits. Keep the backlog
