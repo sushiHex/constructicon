@@ -13,12 +13,11 @@ from scripts.ops.m9_owner_approval import StandingApproval, private_directory
 from scripts.ops.m9_read_window import _claim_slot, _retain
 from scripts.ops.source_review_store import DedicatedSourceStore
 
-from constructicon.api import change_review_source as source
 from constructicon.api import source_review_guest as guest
 from constructicon.api.claude_qualification import fixed_grants
+from constructicon.api.source_review_operator import observed_pins, review_pins
 from constructicon.api.source_review_record import RECORD_LIMIT, SourceReviewRecord, issue
 from constructicon.core.grants import EffectiveGrants
-from constructicon.core.manifest import source_graph_hash_for
 
 
 def selection(subject, grants, *, controller, runtime, host_key_alias):
@@ -27,17 +26,10 @@ def selection(subject, grants, *, controller, runtime, host_key_alias):
     if len(before.paths) != 1 or before.paths != after.paths:
         raise ValueError("approval-path")
     request = _request(subject)
-    instruction = source.instruction_for(request)
     return {
-        "controller": controller, "runtime": runtime, "host_key_alias": host_key_alias,
+        "controller": controller, "host_key_alias": host_key_alias,
         "before": str(before.commit), "after": str(after.commit), "path": before.paths[0],
-        **request.model_dump(mode="json"),
-        "instruction_sha256": str(source.instruction_digest(instruction)).removeprefix("sha256:"),
-        "source_graph": str(source_graph_hash_for(source.source_graph(grants))),
-        "component": str(source.source_definition().content_hash()),
-        "guard": str(source.guard_revision()), "actor": source.ACTOR_ID,
-        "scope": source.SCOPE.render(), "capability": source.CAPABILITY,
-        "grants": grants.model_dump(mode="json"),
+        **review_pins(request, grants, runtime),
     }
 
 
@@ -92,12 +84,7 @@ async def run_window(
         try:
             route = guest.qualify_source(custody, request, assemble)
             store.verify(route.provider)
-            observed = route.request
-            instruction = source.instruction_for(observed)
-            observed_digest = str(source.instruction_digest(instruction))
-            if (str(route.provider.launcher.expected_runtime) != pins["runtime"]
-                    or observed != request
-                    or observed_digest != "sha256:" + pins["instruction_sha256"]):
+            if any(pins[key] != value for key, value in observed_pins(route).items()):
                 raise ValueError("approval-observation")
             check_subject(fixed_grants(route.provider))
             permit = guest.rehearsal_permit(route, record.sha256, record.not_after)

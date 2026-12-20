@@ -447,18 +447,27 @@ its digest. Building fixture bytes grants no authority. Revocation after the
 second check cannot stop an in-flight turn. The integrated test uses the
 production binding and maintenance logic over a portable store double.
 Every admitted window withdraws, even on failed derivation. The receipt
-records a fresh read under the writer's lock before private delivery. A live
-operator still needs a separate locked observation after release. An uncertain
-receipt retains custody.
+requires a second lock after maintenance exits. It checks the same store,
+lock and bundle, the current anchor, withdrawal and generation floor.
+An uncertain receipt retains custody.
 Use only a dedicated, exclusively reserved store. Maintenance disables the
 selection before reporting the generation floor. No parser or store law
 changed for #601.
 
-**Live decision: no-go.** Transport, controller selection and provider assembly
-remain trusted test inputs. The permit and provider revision are compared
-in one process, without independent remote observation. The installed API has no production dispatch
-entry. A live window needs a protected installed command that independently
-observes the controller and boot, source-specific host qualification and
-withdrawal, an owner-issued record naming published revisions and the file,
-and explicit authority for installation, disclosure and subscription overage.
+The installed [operator API](../src/constructicon/api/source_review_operator.py)
+assembles a sealed READ provider afresh for qualification and execution.
+It reports observed document, instruction, graph, grants, runtime and
+provider revision. In-process boot and controller checks detect drift on
+a trusted host. They cannot independently attest the running installation.
+The real provider refuses source materialization. Scripted success exercises
+a test-only peer. A reboot or controller change blocks recovery through
+this API. Retain custody and escalate both leases to the operator for
+reconciliation before any new attempt.
+
+**Live decision: no-go.** A protected supervisor must independently check
+the installed bytes, boot and qualification, place and read back the permit,
+and establish physical withdrawal. No production command or dispatch
+authority ships here. A live window also requires a source-specific seal,
+an owner-issued record naming published revisions and the file, and
+explicit authority for installation, disclosure and subscription overage.
 Rehearsal permits and scripted token counts establish none of these.

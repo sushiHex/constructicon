@@ -75,13 +75,15 @@ def _build_and_run() -> int:
         )
         tests = (
             "source_review_consumer or source_review_recovers_after_process_death "
-            "or source_review_guest_pins_and_withdrawal"
+            "or source_review_guest_pins_and_withdrawal or test_source_review_operator "
+            "or test_source_review_assembly or test_source_review_observation"
         )
         return subprocess.run(
             wheel_command(install, Path(sysconfig.get_path("purelib")), [
                 "-q", "-ra", "--basetemp", str(root / "pytest"), "-k", tests,
                 str(ROOT / "tests/substrate/test_claude_provider.py"),
-                str(ROOT / "tests/api/test_source_review_guest.py"),
+                *(str(ROOT / f"tests/api/test_source_review_{name}.py")
+                  for name in ("guest", "operator", "assembly", "observation")),
             ]),
             cwd=root, env=os.environ | {"PYTEST_ADDOPTS": ""}, check=False,
         ).returncode
