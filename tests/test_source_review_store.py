@@ -15,6 +15,7 @@ from tests.operator_store_world import StoreWorld
 
 def test_source_store_withdrawal_disables_bound_provider(tmp_path, monkeypatch):
     world = StoreWorld(tmp_path)
+    world.exclusive = True
     world.install(monkeypatch)
     store = BindingStore(world.root, world.key, world.sealed)
     dedicated = DedicatedSourceStore(store, 1)
@@ -31,8 +32,41 @@ def test_source_store_withdrawal_disables_bound_provider(tmp_path, monkeypatch):
         1,
         str(digest("native-operator-maintenance", 1, {"key": world.key, "generation_floor": 1})),
     )
+    assert world.events.count("lock") == 2
+    assert world.events.count("replace") == 1
+    assert world.holder is None
     with pytest.raises(ContractViolation, match="selection"):
         dedicated.verify(provider)
+    assert not world.credential_opens
+
+
+@pytest.mark.parametrize("fault", ["activation", "floor", "publication", "replacement", "lock"])
+def test_source_store_readback_refuses_drift_after_release(tmp_path, monkeypatch, fault):
+    world = StoreWorld(tmp_path)
+    world.exclusive = True
+    world.install(monkeypatch)
+    original_open = world._opened
+
+    def opened_after_release(*args):
+        if world.events.count("lock") == 1 and world.holder is None:
+            if fault == "activation":
+                world.activate(1)
+            elif fault == "floor":
+                world.withdraw(2)
+            elif fault == "publication":
+                world.write_descriptor(2)
+            elif fault == "replacement":
+                world.store = replace(world.store, ino=world.store.ino + 1)
+            else:
+                world.lock_after = 10**9
+        return original_open()
+
+    monkeypatch.setattr(operator_store, "_open_bundle", opened_after_release)
+    with pytest.raises(ContractViolation):
+        DedicatedSourceStore(world.binding(), 1).withdraw()
+    assert world.events.count("replace") == 1
+    assert world.lock_attempts == 2
+    assert world.holder is None
     assert not world.credential_opens
 
 
