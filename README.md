@@ -14,7 +14,7 @@ its journal after a restart.
 | I want to… | Start here |
 | --- | --- |
 | Run my first workflow | [Set up Python and uv](#quick-start), then [run and replay the two-file example](#run-a-small-workflow). |
-| Review a Python change without credentials | [Compare two commits and collect scripted advice](docs/CHANGE_REVIEW.md). |
+| Review a Python change without credentials | [See coverage and record a decision](docs/CHANGE_REVIEW.md#open-a-change). |
 | Connect an agent | [Use the MCP control plane](#agent-control-through-mcp) to inspect and operate runs. |
 | Build a component or workflow | [Explore the authoring guide](docs/CONTRIBUTING.md#authoring-components-and-graphs-l3l4) and [examples](examples/). |
 | See where the product is going | [Product direction and milestone outcomes](docs/WORK_TRACKING.md#product-direction) |
@@ -170,10 +170,10 @@ operator advice and completes after a process restart, follow the
 login and reports the existing metering fields without inventing usage or cost.
 The same guide includes a [bounded multi-file workflow](docs/CHANGE_REVIEW.md#review-a-bounded-file-batch)
 with one durable batch run, per-file replies and read-only status across restarts.
-Before submitting a batch, use the [local inventory](docs/CHANGE_REVIEW.md#inventory-changed-python-paths)
-to see up to 16 changed Python paths, including additions and deletions. It
-reports what it could inspect and why a file was skipped. Durable submission
-requires a source file at both revisions.
+[Open two commits](docs/CHANGE_REVIEW.md#open-a-change) to see up to 16 changed
+Python paths, edit one selection and review new or modified files. A local
+HTML snapshot and versioned JSON show outstanding requests, uncovered paths
+and the next action. Record a private decision even without a run.
 
 Run results retain observed usage by source. A known token subtotal can coexist
 with unknown charges or incomplete usage. See the

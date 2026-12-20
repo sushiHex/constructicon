@@ -192,6 +192,8 @@ def render_inventory_text(report: dict[str, Any]) -> str:
         if coverage:
             lines.append(f"  two-sided batch input excluded: {coverage}")
             reasons = {item[side]["reason"] for side in ("before", "after")}
+            if item["change"] == "added" and not reasons - {None, "syntax_error", "parser_error"}:
+                lines.append("  submit --allow-added: local after-only review")
             if "unsupported_mode" not in reasons and item["change"] != "two_sided":
                 lines.append(
                     "  --format text inventory --local-diff <path>: inspect locally "

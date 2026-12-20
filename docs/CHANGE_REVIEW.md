@@ -10,6 +10,99 @@ runs no tests and calls no model, provider or VM. The `demo` response is explici
 scripted operator advice. A successful run means the packet and advice were
 recorded, not that the code is correct or approved for merge.
 
+## Open a change
+
+Use a trusted checkout with Git and `uv sync --dev --python 3.11`. In Bash,
+choose a **private** directory outside the repository for this commit pair.
+This example starts with the most recent change. Use full commit IDs for
+a different pair.
+
+```bash
+case_dir=$(mktemp -d)
+review() { uv run --offline python -m examples.change_review_report --state "$case_dir" "$@"; }
+review open --repository . --before-commit "$(git rev-parse HEAD^)" \
+  --after-commit "$(git rev-parse HEAD)"
+review --format html --private status --no-run > "$case_dir/change.html"
+```
+
+Open `change.html` locally. Start with the gap count and next action.
+This is a snapshot. Refresh it after each reply. Check the commit pair,
+event number and time before acting. Omit `--private` for a page without
+file paths, advice or notes. JSON is always redacted. Identifiers and commit
+hashes remain visible. Treat even redacted reports as local evidence.
+
+1. **Choose.** `inventory.json` retains the checkout, commits and changed
+   Python paths. Edit only `selection.json`, a JSON list of exact paths.
+   It starts with eligible modified and added files. Remove paths to narrow
+   the request. For an oversized two-sided file, add its path and opt into
+   `submit --allow-local-patch`. An uncertain patch can still fail preflight.
+   The command refuses an invalid selection as a whole. For excluded paths
+   inspect the pinned files directly, e.g. `git show COMMIT:path`.
+2. **Submit.** Use `review submit --key change-1`. Copy the returned
+   `run_id` and one selected track's `file_id` into the commands below.
+   A new key deliberately starts another run. Keep the original selection,
+   arguments and keys for recovery. Each report reads exactly one run.
+3. **Answer.** Use the existing batch operator. Keep its raw output private.
+   Repeat with a distinct key for each file or use [reply-many](#review-a-bounded-file-batch).
+   After an interruption replay the original command with the same inputs and
+   key. A changed submission under a used key conflicts.
+4. **Decide.** Generate a new draft at any point. Substitute `--no-run`
+   for `--run-id "$run"` to assess the inventory alone. No journal is needed.
+
+```bash
+uv run --offline python -m examples.change_review_batch --state "$case_dir" \
+  reply --run-id "$run" --file-id "$file" --key answer-1 --advice 'Check the empty input.'
+review status --run-id "$run" --template "$case_dir/decision.json"
+# Edit decision.json before reopening it.
+review --format html --private status --run-id "$run" \
+  --assessment "$case_dir/decision.json" > "$case_dir/change.html"
+```
+
+Leave `binding` unchanged. Set `decision` to `hold`, `revise` or `continue`
+and supply a `reason`. Add claims as needed. One example row is
+`{"claim":"Empty input is accepted","disposition":"open","check":null,"result":null,"dissent":null}`.
+A `confirmed` or `refuted` claim requires a check and result. Record any
+dissent alongside it. A 1–10 rating needs a reason. Record reported usage once
+for the assessment. Leave unknown values null. The journal's metering stays
+separate. Nobody receives approval from an assessment.
+
+The draft belongs to the exact checkout, commits, inventory and optional
+run with its request IDs and reply digests. An incomplete run or a mismatch
+puts a decision in history. Start a fresh draft after a late reply. A current
+decision can still have open claims or uncovered files. The inventory checksum
+detects accidental edits. Keep all files under trusted local control.
+
+`status` reads retained facts without Git, the network or workers. A missing
+or inconsistent inventory preserves selected progress with unknown coverage.
+To attach an inventory to an existing batch, run `open` in its state directory
+with the original checkout and commits. Existing inventories and drafts are
+never overwritten. Above 16 paths, split the change or inspect it manually.
+Exit 0 means the report is available, 1 a refusal or failed run, 2 incomplete
+observation or unknown scope. Check `status`, `scope` and `next_action` even
+on exit 0. Use `review schema report` and `review schema assessment` for the
+versioned JSON contracts. Reports are bounded to 256 KiB and decisions to 64 KiB.
+
+### Try two advisers on one file
+
+Keep a single modified whole file in the selection. Use
+`review submit --crew --key pair-1`. For each adviser use its full request ID
+from `tracks[0].advisers` with a separate reply key.
+
+```bash
+review crew-reply --run-id "$run" --request-id "$request" --key first-1 --advice 'Test empty input.'
+review status --run-id "$run"
+```
+
+One inspection feeds two mailboxes or two paths on the same mailbox.
+The private view reveals the advice together once both replies arrive.
+Record who supplied each answer and group duplicate claims when assessing.
+The transport identifies the local operator. This exercise establishes
+neither reviewer identity nor isolation between people using the same store.
+See the [recipe](../examples/change_review_crew.py) and
+[compatible binding experiment](../tests/e2e/test_change_review_crew.py).
+
+## Try the single-file demo
+
 From a checkout with Git and its own `uv sync --dev --python 3.11` environment, run this in
 Bash/Git Bash. The Python child receives no interactive input:
 
@@ -134,8 +227,8 @@ The command reads the two committed trees from the repository root. It needs
 no state directory or key, opens no journal, and creates no review request.
 
 In text mode, each path shows which revision is absent, unsupported, too
-large or undecodable for a two-sided batch. For ordinary additions and
-deletions it suggests local inspection. For oversized pairs it suggests
+large or undecodable for a two-sided batch. For additions and deletions it
+suggests local inspection. For oversized pairs it suggests
 partial review. Both hints are conditional. Only the requested operation
 checks whether the patch fits. A syntax error limits comparison
 but still permits a reply. Submission checks the path and batch separately.
@@ -160,8 +253,11 @@ facts are null. Exit code 0 means the inventory was produced, including any
 per-side limitations. The command refuses invalid inputs and refuses a set
 beyond 16 paths, a path longer than 200 characters, a changed-path listing
 beyond 64 KiB, or a report beyond 256 KiB. It does not execute source, run
-tests or follow imports. The durable `submit` command still requires an
-explicit path backed by an ordinary file at both commits.
+tests or follow imports. By default batch submission needs an ordinary
+file at both commits. Use `submit --allow-added` for new Python files of
+up to 32,768 bytes. This records explicit baseline absence, the new blob
+and bounded after-only facts. An empty baseline is still a two-sided input.
+Added files and partial patches are local-only. Neither can use native handback.
 
 ### Run the durable batch
 

@@ -39,7 +39,7 @@ from constructicon.core.control import (
 from constructicon.core.errors import ContractViolation
 from constructicon.core.graph import Graph, GraphNode
 from constructicon.core.identity import Digest, canonical_json, digest, parse_json_value
-from constructicon.core.manifest import ExecutionManifest
+from constructicon.core.manifest import CapabilityBinding, ExecutionManifest
 from constructicon.core.run import TERMINAL_STATUS_EVENTS, RunStatus
 from examples.change_review import (
     ADVICE_REPLY,
@@ -57,6 +57,14 @@ from examples.change_review import (
     register,
     review_graph,
     validate_review_commits,
+)
+from examples.change_review_added import (
+    ADDED_COMPONENT,
+    ADDED_SCOPE,
+    AddedReviewInput,
+    added_inspection,
+    added_request,
+    read_added,
 )
 from examples.change_review_batch_text import render_batch_text
 from examples.change_review_handback_status import read_handback
@@ -79,7 +87,8 @@ WAIT_SECONDS = 180.0
 POLL_SECONDS = 1.0
 ROOT_NAME = "python-change-review-batch"
 PREPARE_COMPONENT = "example/prepare-python-review"
-BatchInput = ReviewInput | PatchReviewInput
+BatchInput = ReviewInput | PatchReviewInput | AddedReviewInput
+EXTRA_PREPARERS = {PATCH_COMPONENT: patch_inspection, ADDED_COMPONENT: added_inspection}
 
 
 def file_identity(repository: str, path: str) -> str:
@@ -103,6 +112,7 @@ def prepare_batch(
     paths: Sequence[str],
     *,
     allow_local_patch: bool = False,
+    allow_added: bool = False,
 ) -> dict[str, BatchInput]:
     """Validate every immutable blob before opening any application state."""
     if not 1 <= len(paths) <= MAX_FILES:
@@ -115,15 +125,19 @@ def prepare_batch(
     ordered_paths = sorted(paths)
     exclusions = []
     patch_paths = set()
+    added_paths = set()
     refusal_code = "source_bytes_exceeded"
     for path in ordered_paths:
         for side, commit in (("before", before_commit), ("after", after_commit)):
             size = _committed_blob_size(repository, commit, path)
             if size is None:
+                if side == "before" and allow_added and path.endswith(".py"):
+                    added_paths.add(path)
+                    continue
                 refusal_code = "review_source_invalid"
                 exclusions.append(f"{json.dumps(path)} at {side} revision {commit} is absent")
             elif size > SOURCE_BYTES:
-                if allow_local_patch and path.endswith(".py"):
+                if allow_local_patch and path.endswith(".py") and path not in added_paths:
                     patch_paths.add(path)
                 else:
                     exclusions.append(oversized_blob_detail(path, side, commit, size))
@@ -134,7 +148,9 @@ def prepare_batch(
     changes: dict[str, BatchInput] = {}
     for path in ordered_paths:
         change: BatchInput
-        if path in patch_paths:
+        if path in added_paths:
+            change = read_added(repository, before_commit, after_commit, path)
+        elif path in patch_paths:
             change, _ = read_patch(repository, before_commit, after_commit, path)
         else:
             before_ref, before = _read_committed_blob(repository, before_commit, path)
@@ -151,14 +167,22 @@ def prepare_batch(
     return changes
 
 
+def _prepare_component(change: BatchInput) -> str:
+    if isinstance(change, AddedReviewInput):
+        return ADDED_COMPONENT
+    if isinstance(change, PatchReviewInput):
+        return PATCH_COMPONENT
+    return PREPARE_COMPONENT
+
+
 def batch_graph(versions: Mapping[str, Digest], files: Mapping[str, BatchInput]) -> Graph:
     """Rename boundaries only; each child remains the existing review_graph."""
     nodes = []
     inputs = []
     outputs = []
     for identity in sorted(files, key=lambda key: files[key].after_ref.paths[0]):
-        prepare = patch_inspection() if isinstance(files[identity], PatchReviewInput) else None
-        graph = review_graph(versions, prepare=prepare)
+        prepare = EXTRA_PREPARERS.get(_prepare_component(files[identity]))
+        graph = review_graph(versions, prepare=prepare() if prepare is not None else None)
         incoming = graph.inputs[0].model_copy(update={"name": f"change_{identity}"})
         analysis = graph.outputs[0].model_copy(update={"name": f"analysis_{identity}"})
         advice = ADVICE_REPLY.model_copy(update={"name": f"advice_{identity}"})
@@ -241,7 +265,10 @@ def retained_batch(
     files: dict[str, BatchInput] = {}
     subject = None
     for name, raw in inputs.items():
-        if isinstance(raw, Mapping) and "patch_sha256" in raw:
+        change: BatchInput
+        if isinstance(raw, Mapping) and raw.get("scope") == ADDED_SCOPE:
+            change = AddedReviewInput.model_validate(raw)
+        elif isinstance(raw, Mapping) and "patch_sha256" in raw:
             change = PatchReviewInput.model_validate(raw)
         else:
             change = ReviewInput.model_validate(raw)
@@ -255,6 +282,7 @@ def retained_batch(
                 "batch_membership_invalid: each review must select one consistent file"
             )
         path = before.paths[0]
+        special_input = isinstance(change, (PatchReviewInput, AddedReviewInput))
         # Enforce the same path boundary without reading the repository again.
         if (
             not path
@@ -263,7 +291,7 @@ def retained_batch(
             or ":" in path
             or "\\" in path
             or any(part in {"", ".", ".."} for part in path.split("/"))
-            or (isinstance(change, PatchReviewInput) and not path.endswith(".py"))
+            or (special_input and not path.endswith(".py"))
         ):
             raise ValueError("batch_membership_invalid: retained path is not canonical")
         current = (before.repository, before.commit, after.commit)
@@ -279,10 +307,7 @@ def retained_batch(
         previous = versions.setdefault(resolution.component, resolution.resolved_version)
         if previous != resolution.resolved_version:
             raise ValueError("batch_membership_invalid: review children use inconsistent pins")
-    preparers = {
-        PATCH_COMPONENT if isinstance(change, PatchReviewInput) else PREPARE_COMPONENT
-        for change in files.values()
-    }
+    preparers = {_prepare_component(change) for change in files.values()}
     if set(versions) != preparers | {ADVISOR_COMPONENT}:
         raise ValueError(
             "batch_membership_invalid: run contains components outside the review batch"
@@ -325,45 +350,57 @@ def requests_for(
         ]
         if len(bindings) != 1:
             raise ValueError("batch_request_invalid: file has no unique sealed advisor channel")
-        binding = bindings[0]
-        channel = binding.channel
-        assert channel is not None
-        path = ExecutionPath(scope=binding.scope)
-        # This is the same identity function the producer uses in
-        # runtime/walker.py:208 (_intent), never a second ID law.
-        message_id = request_message_id(
-            run_id=run_id,
-            path=path,
-            channel_id=binding.capability_id,
-            channel_revision=binding.revision,
-            lane=channel.endpoint.lane,
-            interaction=channel.endpoint.interaction,
-            port=channel.port,
-        )
-        item = control.channels_message(OPERATOR, message_id)
-        if isinstance(item, ControlRejected):
-            if len(item.faults) == 1 and item.faults[0].code is ControlCode.CHANNEL_MESSAGE_UNKNOWN:
-                continue
-            checked(item)
-        message = ChannelMessage.model_validate(read_detail(control, item.detail))
-        expected = (
-            patch_request(change) if isinstance(change, PatchReviewInput) else {
-                "question": "What tests or follow-up does this change need?",
-                "analysis": change.model_dump(mode="json"),
-            }
-        )
-        if (
-            message.envelope.run_id != run_id
-            or message.envelope.path != path
-            or message.kind != "request"
-            or message.channel_id != CHANNEL_ID
-            or canonical_json(message.envelope.payload) != canonical_json(expected)
-        ):
-            raise ValueError(
-                "batch_request_invalid: request does not match its retained file input"
-            )
-        requests[identity] = (item, message)
+        pair = retained_request(control, run_id, bindings[0], change)
+        if pair:
+            requests[identity] = pair
     return requests, False
+
+
+def retained_request(
+    control: ControlPlane, run_id: RunId, binding: CapabilityBinding, change: BatchInput,
+) -> tuple[ChannelMessageSummary, ChannelMessage] | None:
+    """Read one exact addressed request after the caller verifies its recipe."""
+    channel = binding.channel
+    assert channel is not None
+    path = ExecutionPath(scope=binding.scope)
+    # This is the same identity function the producer uses in
+    # runtime/walker.py:208 (_intent), never a second ID law.
+    message_id = request_message_id(
+        run_id=run_id,
+        path=path,
+        channel_id=binding.capability_id,
+        channel_revision=binding.revision,
+        lane=channel.endpoint.lane,
+        interaction=channel.endpoint.interaction,
+        port=channel.port,
+    )
+    item = control.channels_message(OPERATOR, message_id)
+    if isinstance(item, ControlRejected):
+        if len(item.faults) == 1 and item.faults[0].code is ControlCode.CHANNEL_MESSAGE_UNKNOWN:
+            return None
+        checked(item)
+    message = ChannelMessage.model_validate(read_detail(control, item.detail))
+    if isinstance(change, AddedReviewInput):
+        expected = added_request(change)
+    elif isinstance(change, PatchReviewInput):
+        expected = patch_request(change)
+    else:
+        expected = {
+            "question": "What tests or follow-up does this change need?",
+            "analysis": change.model_dump(mode="json"),
+        }
+    if (
+        message.message_id != message_id
+        or message.envelope.run_id != run_id
+        or message.envelope.path != path
+        or message.kind != "request"
+        or message.channel_id != binding.capability_id
+        or canonical_json(message.envelope.payload) != canonical_json(expected)
+    ):
+        raise ValueError(
+            "batch_request_invalid: request does not match its retained file input"
+        )
+    return item, message
 
 
 def _reply_for(
@@ -521,6 +558,8 @@ def observe(system: Constructicon, control: ControlPlane, run_id: RunId) -> dict
             # Keep evidence scope visible even if the bounded response omits analysis.
             response["files"][-1]["evidence_partial"] = change.evidence_partial
             response["files"][-1]["evidence_scope"] = change.scope
+        elif isinstance(change, AddedReviewInput):
+            response["files"][-1]["evidence_scope"] = change.scope
     return bounded_response(response)
 
 
@@ -533,6 +572,8 @@ def observe_handback(
     file = next((item for item in response["files"] if item["file_id"] == report.file_id), None)
     if file is not None and file.get("evidence_partial") is True:
         raise ValueError("batch_patch_human_only: native handback requires full source facts")
+    if file is not None and file.get("evidence_scope") == ADDED_SCOPE:
+        raise ValueError("batch_added_human_only: native handback requires two committed files")
     # Handback copies its checked selection and reply in
     # scripts/ops/change_review_batch_reply.py:183-189. The command ID format
     # comes from src/constructicon/core/control.py:1435-1442.
@@ -585,6 +626,7 @@ async def wait_for_settlement(
     run_id: RunId,
     *,
     file_ids: Sequence[str] = (),
+    targets: Sequence[str] = (),
 ) -> bool:
     """Observe bounded settlement without repeatedly rendering manifest details.
 
@@ -593,7 +635,7 @@ async def wait_for_settlement(
     coarse polling gives the existing worker time between observations.
     """
     deadline = asyncio.get_running_loop().time() + WAIT_SECONDS
-    targets = {f"{ROOT_NAME}/{identity}/review" for identity in file_ids}
+    target_paths = set(targets) | {f"{ROOT_NAME}/{identity}/review" for identity in file_ids}
     while True:
         state = system.run_state(run_id)
         if state is None:
@@ -601,7 +643,7 @@ async def wait_for_settlement(
         if state.status in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
             return True
         if state.status is RunStatus.PARKED:
-            if not targets:
+            if not target_paths:
                 return True
             # Read target evidence only after parking. A reply may initially
             # observe the old PARKED state before its worker starts; it must
@@ -611,7 +653,7 @@ async def wait_for_settlement(
                 event.path for event in events
                 if event.kind in {"NodeCompleted", "NodeRestored", "NodeFailed"}
             }
-            if targets <= completed:
+            if target_paths <= completed:
                 # Join the current root transition after the event read, as a
                 # node checkpoint itself precedes terminal/parking closure.
                 current = system.run_state(run_id)
@@ -665,6 +707,7 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
         files = prepare_batch(
             args.repository, args.before_commit, args.after_commit, args.path,
             allow_local_patch=getattr(args, "allow_local_patch", False),
+            allow_added=getattr(args, "allow_added", False),
         )
     elif args.command == "reply":
         rows = [dict(file_id=args.file_id, advice=args.advice, key=args.key)]
@@ -690,10 +733,9 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
             # Discover the assembled vocabulary; exact retained refs need no
             # stable promotion.
             system.describe()
-            preparers = (
-                (patch_inspection(),)
-                if any(isinstance(change, PatchReviewInput) for change in files.values())
-                else ()
+            required = {_prepare_component(change) for change in files.values()}
+            preparers = tuple(
+                prepare() for name, prepare in EXTRA_PREPARERS.items() if name in required
             )
             versions = await register(control, *preparers)
             submission = checked(
@@ -719,7 +761,8 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
             if not retained.keys() >= set(identities):
                 raise ValueError("batch_file_unknown: select a file_id returned by this batch")
             requests, partial = requests_for(
-                control, run_id, {identity: retained[identity] for identity in identities}, manifest,
+                control, run_id,
+                {identity: retained[identity] for identity in identities}, manifest,
             )
             if len(requests) != len(rows):
                 code = "batch_inbox_partial" if partial else "batch_request_missing"
@@ -783,7 +826,7 @@ async def retained_local_diff(state: Path, run_id: RunId, file_id: str) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state", type=Path, help="required for submit, status, reply and reply-many")
+    parser.add_argument("--state", type=Path, help="required for all run commands")
     parser.add_argument("--format", choices=("json", "text"), default="json")
     commands = parser.add_subparsers(dest="command", required=True)
     submit = commands.add_parser(
@@ -796,6 +839,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     submit.add_argument("--key", required=True)
     submit.add_argument("--allow-local-patch", action="store_true",
                         help="allow bounded local patch evidence for oversized two-sided files")
+    submit.add_argument("--allow-added", action="store_true",
+                        help="allow after-only evidence for added Python files in local review")
     status = commands.add_parser("status", help="read retained state without starting recovery")
     status.add_argument("--run-id", required=True)
     status.add_argument("--handback", type=Path, help="one retained operator handback JSON")
@@ -810,7 +855,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     reply.add_argument("--key", required=True)
     many = commands.add_parser("reply-many", help="deliver independently keyed replies in order")
     many.add_argument("--run-id", required=True)
-    many.add_argument("--replies", type=Path, required=True, help="JSON array of file_id, advice, key")
+    many.add_argument("--replies", type=Path, required=True,
+                      help="JSON array of file_id, advice, key")
     inspect = commands.add_parser("inventory", help="list changed committed Python paths locally")
     inspect.add_argument("--local-diff", metavar="PATH", help="show one local patch in text mode")
     inspect.add_argument("--repository", type=Path, required=True)

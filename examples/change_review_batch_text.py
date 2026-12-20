@@ -6,6 +6,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from examples.change_review_added import ADDED_SCOPE
+
 MAX_REPORT_BYTES = 256 * 1024
 MAX_FIELD_BYTES = 4 * 1024
 MAX_FILE_BLOCK_BYTES = 12 * 1024
@@ -149,14 +151,16 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
     # not fit. Paths and identities are producer-bounded, not interpreted here.
     for item in response["files"]:
         patch_only = item.get("evidence_partial", False)
+        added = item.get("evidence_scope") == ADDED_SCOPE
         analysis = None if patch_only else item["analysis"]
+        comparison = analysis["comparison_available"] if analysis and not added else None
         lines.extend([
             "",
             f"file_id: {data(item['file_id'])}",
             f"path: {data(item['path'])}",
             f"status: {data(item['status'])}",
             f"analysis_provenance: {data(item['analysis_provenance'])}",
-            f"comparison_available: {data(analysis['comparison_available'] if analysis else None)}",
+            f"comparison_available: {data(comparison)}",
             f"symbols_partial: {data(analysis['symbols_partial'] if analysis else None)}",
             f"omitted_in_machine_response: {data(item.get('omitted', []))}",
         ])
@@ -166,6 +170,8 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
                 f"evidence_scope: {data(item['evidence_scope'])}",
                 "Inspect the digest-checked patch with text status --local-diff FILE_ID.",
             ])
+        elif added:
+            lines.append(f"evidence_scope: {data(item['evidence_scope'])}")
 
     blocks = []
     for item in response["files"]:
@@ -174,10 +180,16 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
         analysis = item["analysis"]
         facts = ["analysis: null (not available in the machine response)"]
         patch_only = item.get("evidence_partial", False)
+        added = item.get("evidence_scope") == ADDED_SCOPE
         if analysis is not None and patch_only:
             facts = [f"{field}: {_json(analysis[field])}" for field in (
                 "before_blob", "after_blob", "before_bytes", "after_bytes",
                 "patch_sha256", "patch_bytes", "tests_executed",
+            )]
+        elif analysis is not None and added:
+            facts = [f"{field}: {_json(analysis[field])}" for field in (
+                "before_status", "after_blob", "after_bytes", "symbol_count", "symbols",
+                "syntax_error", "tests_executed",
             )]
         elif analysis is not None:
             facts = [f"{field}: {_json(analysis[field])}" for field in (
@@ -192,7 +204,7 @@ def render_batch_text(response: Mapping[str, Any]) -> str:
             "",
             f"Details for file_id: {data(item['file_id'])}",
             *facts,
-            *([] if patch_only else [
+            *([] if patch_only or added else [
                 "Parser errors make symbol comparison unavailable; symbols_partial discloses "
                 "bounded symbol lists. These facts do not establish runtime behavior "
                 "or compatibility.",
