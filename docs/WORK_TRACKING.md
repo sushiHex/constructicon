@@ -11,6 +11,26 @@ An issue, label, assignment, or milestone never overrides
 [INVARIANTS](INVARIANTS.md), [ARCHITECTURE](ARCHITECTURE.md), or an
 [accepted ADR](adr/README.md). A proposal is not approved because it is tracked.
 
+## Product direction
+
+[Software factory v11](plans/milestones/software-factory-v11.md) starts with a
+solo developer reviewing a real change. Can they see what remains unchecked,
+choose the next action and explain their decision? Measure that from first use.
+
+| Outcome | Evidence that matters |
+| --- | --- |
+| [M10 · See the work](https://github.com/sushiHex/constructicon/milestone/2) | Release the report and private decision together. Close after proving added-file review, recovery and recording the first real-use result. |
+| [M11 · Build the crew](https://github.com/sushiHex/constructicon/milestone/3) | Independently test agent construction, repair and reuse with another crew. Separate reference runs from agent success. |
+| [M12 · Work together](https://github.com/sushiHex/constructicon/milestone/4) | Measure what one challenge round adds over blind answers and what the pair gains over one reviewer at equal budget. |
+| [M13 · Run the factory](https://github.com/sushiHex/constructicon/milestone/5) | Identify the same stalled role and intervention in both live views. Prove restart without duplicate effects. |
+| [M14 · Prove the value](https://github.com/sushiHex/constructicon/milestone/6) | Evaluate a recipe change against a baseline on fresh cases with independent checks, cost and rework. |
+| [M15 · Close the loop](https://github.com/sushiHex/constructicon/milestone/7) | Trace review and checks to the installed revision offline. Detect stale or missing evidence. |
+
+M11 can run alongside M10. Choose among M12–M15 by the measured obstacle
+to repeat use, in any order. Two bypasses of the report call for fixing the
+friction before expanding. [Live source review](https://github.com/sushiHex/constructicon/issues/589)
+is separate. Routine dispatch needs its own decision.
+
 ## One work item, one issue
 
 Search open and closed issues and active PRs before creating work. Use the
@@ -143,7 +163,7 @@ why it applies rather than generalizing it into a new universal gate.
 1. Choose one user-visible outcome for the milestone. Use existing runs to identify the largest gap between the operator's request and an accepted result.
 2. Give one owner responsibility from request through release. Organize the four tasks around that outcome. Delegate independent work in parallel and bring in a second reviewer when their judgment could change the decision.
 3. Test the uncertainty that determines the next action first. Prefer existing offline evidence, state when to stop, and revisit an intermittent failure when new evidence supports a different intervention.
-4. Report diagnosis, user-facing delivery, and release health separately. Use existing records for accepted results per attempt, elapsed time, operator interventions, and usage. Mark missing measurements unknown. End with the next observable milestone and one adjustment to carry forward.
+4. Report diagnosis, user-facing delivery, and release health separately. Use existing records for accepted results per attempt, elapsed time, operator interventions, and usage. Mark missing measurements unknown. Rate the wave out of 10 against its outcome and baseline, with a reason, or explain why it is unrated. Include tokens per accepted result when measurable. End with the next observable milestone and one adjustment to carry forward.
 
 ### 1. Match verification to risk
 

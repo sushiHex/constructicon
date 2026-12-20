@@ -28,6 +28,13 @@ index; a draft is not approved merely because it is present here. After approval
 preserve the plan as written and add a successor or implementation record when
 the eventual code differs.
 
+## Product direction
+
+[Software factory v11](milestones/software-factory-v11.md) was adopted as
+product direction on 2026-12-20 under [#625](https://github.com/sushiHex/constructicon/issues/625).
+The original proposal wording is preserved. See the [outcome map](../WORK_TRACKING.md#product-direction)
+for release boundaries. Adoption grants no operational authority.
+
 ## Decision proposals
 
 | Record | Status |

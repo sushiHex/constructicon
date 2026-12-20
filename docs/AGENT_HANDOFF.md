@@ -16,6 +16,14 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Software factory direction (#625)
+
+The [outcome map](WORK_TRACKING.md#product-direction) links the adopted plan
+to GitHub milestones. The four-file example on #624 illustrates a historical
+selection. Six additions were outside it. The ten-request target applies to
+a fresh selection after added-file support. This planning change ships no
+review interface and enables no dispatch.
+
 ## Run transition event pairing (#609)
 
 SQLite rejects mismatched target status and lifecycle event pairs before
