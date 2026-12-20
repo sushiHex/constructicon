@@ -11,8 +11,10 @@ import argparse
 import asyncio
 import json
 import re
+import sqlite3
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +43,7 @@ from constructicon.core.graph import Graph, GraphNode
 from constructicon.core.identity import Digest, canonical_json, digest, parse_json_value
 from constructicon.core.manifest import CapabilityBinding, ExecutionManifest
 from constructicon.core.run import TERMINAL_STATUS_EVENTS, RunStatus
+from constructicon.substrate.journal.sqlite import SqliteJournal
 from examples.change_review import (
     ADVICE_REPLY,
     ADVISOR_COMPONENT,
@@ -51,6 +54,7 @@ from examples.change_review import (
     _committed_blob_size,
     _read_committed_blob,
     assemble,
+    assemble_local,
     checked,
     compare_sources,
     oversized_blob_detail,
@@ -89,6 +93,37 @@ ROOT_NAME = "python-change-review-batch"
 PREPARE_COMPONENT = "example/prepare-python-review"
 BatchInput = ReviewInput | PatchReviewInput | AddedReviewInput
 EXTRA_PREPARERS = {PATCH_COMPONENT: patch_inspection, ADDED_COMPONENT: added_inspection}
+
+
+class _BatchJournal(SqliteJournal):
+    def __init__(self, db: Path) -> None:
+        self._view: sqlite3.Connection | None = None
+        super().__init__(db)
+
+    @contextmanager
+    def _read(self) -> Iterator[sqlite3.Connection]:
+        if self._view is not None:
+            yield self._view
+        else:
+            with super()._read() as connection:
+                yield connection
+
+    @contextmanager
+    def observation(self) -> Iterator[None]:
+        """Share one query-only view on this CLI instance. Never span an await."""
+        previous = self._view
+        with self._read() as connection:
+            self._view = connection
+            try:
+                yield
+            finally:
+                self._view = previous
+
+
+def assemble_batch(db: Path) -> tuple[Constructicon, ControlPlane, _BatchJournal]:
+    journal = _BatchJournal(db)
+    system, control = assemble_local(journal)
+    return system, control, journal
 
 
 def file_identity(repository: str, path: str) -> str:
@@ -724,7 +759,7 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("review_store_missing: submit a review batch first")
     if files is not None:
         args.state.mkdir(parents=True, exist_ok=True)
-    system, control = assemble(db)
+    system, control, journal = assemble_batch(db)
     submission = None
     replies = []
     settled = None
@@ -781,12 +816,13 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
                 )
                 replies.append(reply.model_dump(mode="json"))
             settled = await wait_for_settlement(system, control, run_id, file_ids=identities)
-        response = observe(system, control, run_id)
-        if args.command == "status":
-            response["native_handback"] = (
-                observe_handback(control, response, report_path, report_pin)
-                if report_path is not None else None
-            )
+        with journal.observation():
+            response = observe(system, control, run_id)
+            if args.command == "status":
+                response["native_handback"] = (
+                    observe_handback(control, response, report_path, report_pin)
+                    if report_path is not None else None
+                )
         if submission is not None:
             response["submission"] = submission.model_dump(mode="json")
         if args.command == "reply":

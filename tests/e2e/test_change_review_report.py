@@ -1,5 +1,6 @@
 """Exercise the same retained state through the operator and redacted report."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 from examples import change_review_report as report
 from examples.change_review import SOURCE_BYTES
 from examples.change_review_html import ACTIONS, render
+from examples.change_review_inventory import MAX_INSPECTION_BYTES, bounded_patch, inspect_patch
 
 from tests.e2e.test_change_review_batch_example import entry, output, source_commits
 
@@ -36,6 +38,68 @@ def decide(draft: Path) -> dict:
     doc["usage"]["input_tokens"] = 11
     draft.write_text(json.dumps(doc))
     return doc
+
+
+def test_inspect_from_pins_keeps_coverage_private_and_unchanged(tmp_path, capsys):
+    name = "lib/[a].py"
+    common = b"# padding\n" * (SOURCE_BYTES // 10 + 1) + b"# visible context\n"
+    change = b"# <script> & \xe2\x80\xae\n" + b"# added text\n" * 360
+    pair = source_commits(
+        tmp_path, {name: common + b"# old\n", "lib/a.py": b""},
+        {name: common + change, "lib/a.py": b"# unrelated\n"},
+    )
+    state = tmp_path / "case"
+    opened = start(capsys, state, pair)
+    assert (opened["outside"], opened["tracks"][0]["coverage"]) == (2, "uncertain")
+    with pytest.raises(ValueError, match="review_git_output_exceeded"):
+        bounded_patch(*pair, name, retained=True)
+    (pair[0] / name).write_bytes(b"# worktree edit\n")
+    inventory = json.loads((state / "inventory.json").read_bytes())["snapshot"]["inventory"]
+    patch = inspect_patch(pair[0], inventory, name)
+    assert 4096 < len(patch) <= MAX_INSPECTION_BYTES
+    args = ("inspect", "--path", name)
+    html = ("--format", "html")
+    private = (*html, "--private")
+    assert run(capsys, state, *html, *args, code=1) == "private_html_only"
+    assert run(capsys, state, "--private", *args, code=1) == "private_html_only"
+    assert run(capsys, state, *private, "inspect", "--path", "*.py", code=1) == (
+        "inventory_diff_path"
+    )
+    view = run(capsys, state, *private, *args)
+    assert all(s in view for s in (
+        *pair[1:], name, hashlib.sha256(patch).hexdigest(), "default-src 'none'",
+        "Review coverage is unchanged", "visible context", "-# old",
+        r"+# &lt;script&gt; &amp; \u202e",
+    ))
+    assert view.count("+# added text") == 360
+    assert all(s not in view for s in ("<script", "\u202e", "worktree edit", "unrelated"))
+    status = ("status", "--no-run")
+    assert "inspect --path" in run(capsys, state, *private, *status)
+    public = run(capsys, state, *html, *status)
+    assert name not in public and "visible context" not in public
+    refreshed = run(capsys, state, *status)
+    for value in (opened, refreshed):
+        del value["generated_at"]
+    assert refreshed == opened and not (state / "review.db").exists()
+    (state / "inventory.json").write_bytes(b"{}")
+    assert run(capsys, state, *private, *args, code=1) == "inventory_required"
+
+
+def test_inspect_refuses_incomplete_or_non_text_output(tmp_path, capsys):
+    failures = {
+        "large.py": (b"x" * MAX_INSPECTION_BYTES, "review_git_output_exceeded"),
+        "binary.py": (b"bad\0data", "inventory_diff_unavailable"),
+        "encoding.py": (b"# \xff\n", "inventory_diff_invalid_utf8"),
+        "many.py": (b"\n" * 15000, "report_too_large"),
+    }
+    files = {k: v[0] for k, v in failures.items()}
+    pair = source_commits(tmp_path, {"dir.py/nested.txt": b"inside"}, {**files, "dir.py": b"pass"})
+    failures["dir.py"] = (b"pass", "inventory_diff_mode")
+    state = tmp_path / "case"
+    start(capsys, state, pair)
+    for name, (_, expected) in failures.items():
+        assert run(capsys, state, "--format", "html", "--private",
+                   "inspect", "--path", name, code=1) == expected
 
 
 def test_added_only_private_decision_reopens_without_a_run(tmp_path, capsys):

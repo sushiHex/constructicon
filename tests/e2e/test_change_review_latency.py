@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
+
+import pytest
+from examples import change_review_batch as batch
+
+from constructicon.core.address import RunId
+from constructicon.core.errors import JournalDamaged
+from tests.e2e.test_change_review_batch_example import (
+    entry,
+    output,
+    source_commits,
+    submit_arguments,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "ops" / "change_review_latency.py"
@@ -68,3 +83,44 @@ def test_import_guard_accepts_only_this_checkouts_sources():
     # is still not the source the subprocesses run.
     installed = str(ROOT / ".venv" / "site-packages" / "constructicon" / "__init__.py")
     assert harness.outside_root([installed, example]) == [installed]
+
+
+def test_batch_observation_holds_its_view_and_rechecks_later_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository, before, after = source_commits(
+        tmp_path, {"one.py": b""}, {"one.py": b"x = 1\n"},
+    )
+    state = tmp_path / "state"
+    submitted = output(entry(state, *submit_arguments(repository, before, after, ("one.py",))))
+    assert submitted["result"]["status"] == "parked" and not submitted["partial"]
+    assert submitted["files"][0]["request"] is not None
+    run_id = RunId(submitted["run_id"])
+    db = state / "review.db"
+    system, control, journal = batch.assemble_batch(db)
+    try:
+        expected = batch.observe(system, control, run_id)
+        read_events = batch.events_for
+
+        def commit_damage_after_event_page(control, run_id):
+            events = read_events(control, run_id)
+            with closing(sqlite3.connect(db)) as writer, writer:
+                cursor = writer.execute("DELETE FROM channel_messages")
+                assert cursor.rowcount == 1
+            return events
+
+        def unexpected_connection():
+            pytest.fail("the observation opened a second connection")
+
+        with journal.observation(), monkeypatch.context() as patch:
+            patch.setattr(journal, "_connect", unexpected_connection)
+            patch.setattr(batch, "events_for", commit_damage_after_event_page)
+            assert batch.observe(system, control, run_id) == expected
+
+        with (
+            pytest.raises(JournalDamaged, match="channel message append-only history"),
+            journal.observation(),
+        ):
+            batch.observe(system, control, run_id)
+    finally:
+        asyncio.run(control.shutdown())

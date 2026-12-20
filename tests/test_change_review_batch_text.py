@@ -223,6 +223,7 @@ def test_cli_renders_once_from_same_response_preserving_json_bytes_and_exit_stat
     monkeypatch.setattr(batch, "execute", execute)
     monkeypatch.setattr(batch, "observe", no_reads)
     monkeypatch.setattr(batch, "assemble", no_reads)
+    monkeypatch.setattr(batch, "assemble_batch", no_reads)
     arguments = ["--state", str(tmp_path)]
     if format_name is not None:
         arguments.extend(("--format", format_name))
