@@ -7,17 +7,25 @@ from uuid import uuid4
 
 from examples.source_review_consumer import _deliver, _request
 from examples.source_review_rehearsal import _verified_document
-from scripts.ops.claude_read_commands import bounded
+from scripts.ops.claude_read_commands import bounded, parsed, sha
 from scripts.ops.claude_read_session import json_bytes
 from scripts.ops.m9_owner_approval import StandingApproval, private_directory
 from scripts.ops.m9_read_window import _claim_slot, _retain
 from scripts.ops.source_review_store import DedicatedSourceStore
 
 from constructicon.api import source_review_guest as guest
-from constructicon.api.claude_qualification import fixed_grants
-from constructicon.api.source_review_operator import observed_pins, review_pins
+from constructicon.api.change_review_source import (
+    REPLY_MAX_BYTES,
+    SourceReviewReply,
+    instruction_digest,
+    instruction_for,
+)
+from constructicon.api.source_review_observation import require_source_review_host
+from constructicon.api.source_review_operator import COMMAND_LIMIT, review_pins
 from constructicon.api.source_review_record import RECORD_LIMIT, SourceReviewRecord, issue
 from constructicon.core.grants import EffectiveGrants
+from constructicon.core.identity import Digest
+from constructicon.substrate.git.review_custody import SourceReviewCustody
 
 
 def selection(subject, grants, *, controller, runtime, host_key_alias):
@@ -41,7 +49,8 @@ def _check(approval, parent, holder=None):
 
 async def run_window(
     subject, parent: Path, *, record_path: Path, record_sha256: str, selected,
-    store: DedicatedSourceStore, assemble, transfer, collect,
+    store: DedicatedSourceStore, controller: str, installation: str, boot: str,
+    command, transfer, collect,
 ):
     """Use a dedicated test store and scripted transport only.
 
@@ -72,39 +81,64 @@ async def run_window(
         request = _request(subject)
         host = {key: pins[key] for key in ("controller", "runtime", "host_key_alias")}
 
-        def check_subject(grants):
-            actual = selection(subject, grants, **host)
-            if issue(actual, not_after=record.not_after) != record.raw:
-                raise ValueError("approval-subject")
-
-        check_subject(EffectiveGrants.model_validate(pins["grants"]))
+        grants = EffectiveGrants.model_validate(pins["grants"])
+        actual = selection(subject, grants, **host)
+        if issue(actual, not_after=record.not_after) != record.raw:
+            raise ValueError("approval-subject")
         document = _verified_document(subject)
+        if controller != pins["controller"]:
+            raise ValueError("approval-controller")
+        require_source_review_host(expected_boot=boot, expected_installation=installation)
         staged = transfer(document, request, pins["host_key_alias"])
-        custody = guest.prepare_staged(staged, request, parent)
+
+        async def phase(name, *, directory=None, **fields):
+            raw = json_bytes({"phase": name, "request": request.model_dump(mode="json"), **fields})
+            response = await command(raw, staged=directory)
+            if type(response) is not bytes or not 0 < len(response) <= COMMAND_LIMIT:
+                raise ValueError("approval-response")
+            result = parsed(response)
+            if type(result) is not dict:
+                raise ValueError("approval-response")
+            return result
+
+        prepared = await phase("prepare", directory=staged)
+        if set(prepared) != {"window_id"}:
+            raise ValueError("approval-preparation")
+        custody = SourceReviewCustody.recover(parent, prepared["window_id"])
         try:
-            route = guest.qualify_source(custody, request, assemble)
-            store.verify(route.provider)
-            if any(pins[key] != value for key, value in observed_pins(route).items()):
+            observed = await phase("qualify", **prepared)
+            revision = observed.pop("provider_revision", None)
+            observed_store = observed.pop("store_pin", None)
+            store.verify(observed_store)
+            expected = review_pins(request, grants, pins["runtime"])
+            if json_bytes(observed) != json_bytes(expected) or type(revision) is not str:
                 raise ValueError("approval-observation")
-            check_subject(fixed_grants(route.provider))
-            permit = guest.rehearsal_permit(route, record.sha256, record.not_after)
-            if (permit.revision != route.provider.identity.revision
-                    or str(permit.source_graph_hash) != pins["source_graph"]
+            permit = guest.permit_for_observation(
+                custody, request, record.sha256, record.not_after, grants=grants,
+                revision=str(Digest(revision)),
+                binding=store.binding.sealed.operator_binding_digest,
+            )
+            if (str(permit.source_graph_hash) != pins["source_graph"]
                     or permit.grants is None
-                    or permit.grants.model_dump(mode="json") != pins["grants"]):
+                    or permit.grants != grants):
                 raise ValueError("approval-observation")
             _check(approval, parent, holder)
             if bounded(active, 64) != holder.encode("ascii"):
                 raise ValueError("approval-custody")
-            claim = _claim_slot(parent, approval, lambda *_: permit.model_dump_json().encode())
+            data = permit.model_dump_json().encode()
+            claim = _claim_slot(parent, approval, lambda *_: data)
             if claim is None:
                 raise ValueError("approval-exhausted")
+            if bounded(parent / ("selection-" + claim[1]), COMMAND_LIMIT) != data:
+                raise ValueError("approval-placement")
+            result = await phase(
+                "run", **prepared, slot=claim[1], permit_sha256=sha(data),
+                revision=revision, approval_id=record.sha256, store_pin=observed_store,
+                expires_at=record.not_after.isoformat(),
+            )
         except BaseException:
             guest.withdraw_source(custody)
             raise
-        reply = await guest.run_qualified(
-            route, permit, approval_id=record.sha256, expires_at=record.not_after,
-        )
     finally:
         # Retain active custody on uncertain withdrawal or a lost receipt.
         receipt = store.withdraw()
@@ -112,6 +146,15 @@ async def run_window(
         if bounded(active, 64) != holder.encode("ascii"):
             raise ValueError("approval-custody")
         active.unlink()
+    # JSON may escape each reply byte as six ASCII characters.
+    payload = bounded(custody.directory / "reply.json", 6 * REPLY_MAX_BYTES + COMMAND_LIMIT)
+    if json_bytes(result) != json_bytes({"bytes": len(payload), "sha256": sha(payload)}):
+        raise ValueError("approval-reply-readback")
+    reply = SourceReviewReply.model_validate_json(payload)
+    if (reply.instruction_digest != instruction_digest(instruction_for(request))
+            or reply.capability_revision != revision
+            or reply.reply_bytes != len(reply.reply.encode("utf-8"))):
+        raise ValueError("approval-reply")
     _deliver(subject, custody, record.sha256, reply, collect)
     if bounded(suspension, 64) != holder.encode("ascii"):
         raise ValueError("approval-suspended")

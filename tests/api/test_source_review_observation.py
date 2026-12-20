@@ -51,6 +51,17 @@ def test_observation_checks_boot_and_installed_inventory(
         )
 
     check()
+    with pytest.raises(ValueError, match="observation-origin"):
+        observation.require_source_review_host(
+            expected_boot=_BOOT, expected_installation=expected,
+        )
+    with monkeypatch.context() as external:
+        external.setattr(observation, "__file__", str(tmp_path / "supervisor.py"))
+        observation.require_source_review_host(
+            expected_boot=_BOOT, expected_installation=expected,
+        )
+        with pytest.raises(ValueError, match="observation-controller"):
+            check()
     wheel.write_bytes(b"different dependency")
     with pytest.raises(ValueError, match=r"^source-review-observation-controller$"):
         check()

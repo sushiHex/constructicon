@@ -623,8 +623,12 @@ def _run_id_for_creation_command(raw: object) -> str | None:
         return None
 
 
-def register_run_origin_guard(connection: sqlite3.Connection) -> None:
-    register_attestation_seal_guard(connection)
+def register_run_origin_guard(
+    connection: sqlite3.Connection,
+    *,
+    retain_creator: RunId | None = None,
+) -> tuple[sqlite3.Row, ValidatedRunWorld] | None:
+    retained = register_attestation_seal_guard(connection, retain_creator=retain_creator)
     connection.create_function(
         "constructicon_run_origin_matches",
         3,
@@ -643,6 +647,7 @@ def register_run_origin_guard(connection: sqlite3.Connection) -> None:
         _run_id_for_creation_command,
         deterministic=True,
     )
+    return retained
 
 
 RUN_PROJECTION_COLUMNS = (
@@ -864,6 +869,16 @@ def validated_run_fence(
     row: sqlite3.Row,
     *, disposal_proofs: DisposalReadProofs | None = None,
 ) -> tuple[ValidatedRunWorld, int | None, str | None]:
+    return _validated_run_fence(connection, row, disposal_proofs=disposal_proofs)
+
+
+def _validated_run_fence(
+    connection: sqlite3.Connection,
+    row: sqlite3.Row,
+    *,
+    creator: tuple[sqlite3.Row, ValidatedRunWorld] | None = None,
+    disposal_proofs: DisposalReadProofs | None = None,
+) -> tuple[ValidatedRunWorld, int | None, str | None]:
     """Prove one run's immutable world and the fence a caller is about to use.
 
     Everything here is O(1) or one indexed aggregate: the run's own seal, its
@@ -879,7 +894,10 @@ def validated_run_fence(
 
     durable = _durable_run_fields(row)
     _validate_run_integrity_flags(row)
-    world = validated_run_world(connection, row)
+    if creator is not None and _world_proof_key(row) == _world_proof_key(creator[0]):
+        world = creator[1]
+    else:
+        world = validated_run_world(connection, row)
     if world.run_id != durable.run_id:
         raise JournalDamaged(f"run {durable.run_id!r} contradicts its immutable world")
     validated_event_fence(
@@ -975,15 +993,30 @@ def run_facts_for_id(
 ) -> tuple[ValidatedRunWorld, int | None, str | None] | None:
     """Identity-first exact run proof without a new liveness observation."""
 
-    register_run_origin_guard(connection)
+    # In a write transaction, this prefilter may already prove the exact
+    # target's world. Pass that one proof through the SELECT below. The fence
+    # still checks integrity flags, event extent, latest event and lifecycle.
+    # Owned read snapshots retain their existing reuse and isolation rules.
+    retain_creator = (
+        connection.in_transaction and _read_snapshot_proofs(connection) is None
+    )
+    changes = connection.total_changes
+    creator = register_run_origin_guard(
+        connection, retain_creator=run_id if retain_creator else None,
+    )
     row = connection.execute(
         "SELECT " + RUN_PROJECTION_COLUMNS + RUN_PROJECTION_JOINS + " WHERE r.run_id = ?",
         (run_id,),
     ).fetchone()
+    if creator is not None:
+        if not connection.in_transaction:
+            raise JournalDamaged(f"run {run_id!r} lookup lost its creator proof transaction")
+        if connection.total_changes != changes:
+            creator = None
     if row is None:
         validate_no_orphan_run_facts(connection)
         return None
-    return validated_run_fence(connection, row)
+    return _validated_run_fence(connection, row, creator=creator)
 
 
 def validated_run_world(
@@ -1005,17 +1038,21 @@ def validated_creator_identity(
     return world.run_id, str(world.manifest.manifest_hash)
 
 
+def _world_proof_key(row: sqlite3.Row) -> tuple[object, ...]:
+    # The exact fields sealed by run_world_fact_hash; lifecycle and liveness
+    # are separate checks owned by their projectors.
+    return tuple(row[name] for name in (
+        "run_id", "manifest_hash", "input_hash", "inputs_json", "created_at",
+        "creation_command_id", "origin_json",
+    ))
+
+
 def _prove_run_world(connection: sqlite3.Connection, row: sqlite3.Row) -> ValidatedRunWorld:
     """Private snapshot value. Never expose its mutable mappings to consumers."""
     proofs = _read_snapshot_proofs(connection)
     if proofs is None:
         return _validated_run_world_uncached(connection, row)
-    # The exact fields sealed by run_world_fact_hash; lifecycle and liveness
-    # are deliberately outside this memo and still checked by their projectors.
-    key = tuple(row[name] for name in (
-        "run_id", "manifest_hash", "input_hash", "inputs_json", "created_at",
-        "creation_command_id", "origin_json",
-    ))
+    key = _world_proof_key(row)
     cached = proofs.worlds.get(key)
     if cached is not None:
         return cached

@@ -28,6 +28,7 @@ class Store:
 
 @pytest.mark.parametrize("fault", [
     "revoked", "expired", "selection", "busy", "subject", "derivation", "withdrawal",
+    "controller", "boot", "installation",
 ])
 async def test_source_window_stops_before_transfer(tmp_path, monkeypatch, fault):
     if os.name == "nt":
@@ -56,24 +57,36 @@ async def test_source_window_stops_before_transfer(tmp_path, monkeypatch, fault)
     def derive(value):
         assert (parent / ("suspended-" + record.sha256)).exists()
         derived.append(value)
+        if fault in {"controller", "boot", "installation"}:
+            return b"document"
         raise ValueError("derivation")
+
+    def observe(*, expected_boot, expected_installation):
+        assert (expected_boot, expected_installation) == ("boot", "install")
+        assert fault in {"boot", "installation"}
+        raise ValueError("source-review-observation-" + fault)
 
     def unexpected(*args):
         pytest.fail("crossed the transport boundary")
 
     monkeypatch.setattr(window, "_verified_document", derive)
+    monkeypatch.setattr(window, "require_source_review_host", observe)
     store = Store(fail=fault == "withdrawal")
     error = {"busy": FileExistsError, "withdrawal": RuntimeError}.get(fault, ValueError)
     with pytest.raises(error, match={
         "busy": "active", "withdrawal": "withdrawal uncertain", "derivation": "derivation",
+        "boot": "source-review-observation-boot",
+        "installation": "source-review-observation-installation",
     }.get(fault, "approval-" + fault)):
         await window.run_window(
             subject, parent, record_path=path, record_sha256=record.sha256, selected=selected,
-            store=store, transfer=unexpected, assemble=unexpected, collect=unexpected,
+            store=store, transfer=unexpected, command=unexpected, collect=unexpected,
+            controller=("b" if fault == "controller" else "a") * 40,
+            boot="boot", installation="install",
         )
-    admitted = fault in {"subject", "derivation", "withdrawal"}
+    admitted = fault not in {"revoked", "expired", "selection", "busy"}
     assert store.withdrawn == admitted
-    assert derived == ([subject] if fault in {"derivation", "withdrawal"} else [])
+    assert derived == ([subject] if admitted and fault != "subject" else [])
     assert (parent / ("suspended-" + record.sha256)).exists() == admitted
     assert not list(parent.glob("selection-*"))
     assert (parent / "active").exists() == (fault in {"busy", "withdrawal"})

@@ -19,7 +19,7 @@ def wheel_command(
     install: Path, dependencies: Path, pytest_args: list[str], *, crash_subject: Path | None = None,
 ) -> list[str]:
     return [
-        sys.executable, "-I", "-S", __file__, str(install), str(dependencies),
+        sys.executable, "-I", "-S", "-B", __file__, str(install), str(dependencies),
         str(crash_subject) if crash_subject is not None else "", *pytest_args,
     ]
 

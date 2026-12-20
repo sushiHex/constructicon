@@ -811,6 +811,78 @@ def test_a_write_transaction_proves_creators_on_every_registration(
     assert Counter(proved) == Counter({run_id: 2 for run_id in attested_creators})
 
 
+def test_locked_point_lookup_proves_each_creator_once_per_lookup(
+    attested_creators, journal, monkeypatch,
+) -> None:
+    target, other = attested_creators
+    calls = count_uncached(monkeypatch)
+    with journal._txn() as connection:
+        assert snapshots._read_snapshot_proofs(connection) is None
+        first = runs.run_facts_for_id(connection, target)
+        assert first is not None and first[0].run_id == target
+        assert connection_counts(calls, connection) == Counter(attested_creators)
+        first[0].inputs["caller-mutation"] = True
+        second = runs.run_facts_for_id(connection, target)
+        assert second is not None and second[0].run_id == target
+        assert "caller-mutation" not in second[0].inputs
+        assert connection_counts(calls, connection) == Counter({target: 2, other: 2})
+
+    with journal._txn() as connection:
+        fresh = runs.run_facts_for_id(connection, target)
+        assert fresh == second
+        assert connection_counts(calls, connection) == Counter(attested_creators)
+        assert connection.execute(
+            "DELETE FROM durable_fact_seals WHERE family = 'run_world' AND fact_key = ?",
+            (other,),
+        ).rowcount == 1
+        with pytest.raises(JournalDamaged, match=other):
+            runs.run_facts_for_id(connection, target)
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ("manifest_seal", "manifest"),
+    ("rollback", "lost its creator proof transaction"),
+])
+def test_point_lookup_refuses_a_changed_creator_proof_transaction(
+    attested_creators, journal, monkeypatch, change, reason,
+) -> None:
+    target = attested_creators[0]
+    register = runs.register_run_origin_guard
+
+    def register_then_change(connection, *, retain_creator=None):
+        creator = register(connection, retain_creator=retain_creator)
+        assert creator is not None and creator[1].run_id == target
+        if change == "rollback":
+            connection.rollback()
+        else:
+            assert connection.execute(
+                "DELETE FROM durable_fact_seals WHERE family = 'manifest' AND fact_key = ?",
+                (str(creator[1].manifest.manifest_hash),),
+            ).rowcount == 1
+        return creator
+
+    monkeypatch.setattr(runs, "register_run_origin_guard", register_then_change)
+    with pytest.raises(JournalDamaged, match=reason), journal._txn() as connection:
+        runs.run_facts_for_id(connection, target)
+
+
+def test_creator_proof_does_not_replace_worker_event_fence(attested_creators, journal) -> None:
+    target = attested_creators[0]
+    lease = start_test_run(journal, target, owner_id="creator-event-fence")
+    assert journal.append_event(lease, "BeforeDamage").seq == 2
+    with journal._txn() as connection:
+        assert connection.execute(
+            "DELETE FROM events WHERE run_id = ? AND seq = 1",
+            (target,),
+        ).rowcount == 1
+    with pytest.raises(JournalDamaged, match=r"event sequence history.*allocation fence"):
+        journal.append_event(lease, "MustNotBeWritten")
+    with journal._read() as connection:
+        assert connection.execute(
+            "SELECT next_event_seq FROM runs WHERE run_id = ?", (target,),
+        ).fetchone()[0] == 2
+
+
 def test_an_external_write_between_snapshots_is_refused_by_the_next_one(
     attested_creators, journal,
 ) -> None:

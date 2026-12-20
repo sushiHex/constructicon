@@ -20,6 +20,7 @@ _Commit = Annotated[str, StringConstraints(pattern=r"^(?:[a-f0-9]{40}|[a-f0-9]{6
 _Sha256 = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 _Decision = Literal["hold", "continue", "revise"]
 _Score = Annotated[int, Field(ge=1, le=10)]
+_ClaimCount = Annotated[int, Field(ge=0, le=MAX_CLAIMS)]
 
 
 class _PrivateModel(BaseModel):
@@ -87,7 +88,7 @@ class _Rating(_PrivateModel):
 class _Usage(_PrivateModel):
     input_tokens: _Counter | None
     output_tokens: _Counter | None
-    elapsed_seconds: _Counter | None
+    elapsed_seconds: Annotated[int | float, Field(ge=0, le=MAX_USAGE_COUNT)] | None
 
 
 class _Assessment(_PrivateModel):
@@ -98,15 +99,27 @@ class _Assessment(_PrivateModel):
     claims: Annotated[list[_Claim], Field(max_length=MAX_CLAIMS)]
     rating: _Rating
     usage: _Usage
+    unique_confirmed_findings: _ClaimCount | None = Field(
+        default=None,
+        description="Count distinct findings established by confirmed claims. Enter zero if none.",
+    )
+
+    def distinct_confirmed_rows(self) -> int:
+        return len({
+            (claim.claim, claim.check, claim.result)
+            for claim in self.claims if claim.disposition == "confirmed"
+        })
 
     @model_validator(mode="after")
-    def _decided_with_reason(self) -> Self:
+    def _supported_decision(self) -> Self:
         if self.decision is not None and self.reason is None:
             raise ValueError("a decision needs a reason")
+        findings = self.unique_confirmed_findings
+        if findings is not None and findings > self.distinct_confirmed_rows():
+            raise ValueError("unique findings need distinct confirmed evidence")
         return self
 
 
-_ClaimCount = Annotated[int, Field(ge=0, le=MAX_CLAIMS)]
 _UsageSource = Literal["reported", "unknown"]
 
 
@@ -120,11 +133,18 @@ class _UsageView(_Usage):
     source: _UsageSource
 
 
+class _EfficiencyView(_PrivateModel):
+    unique_confirmed_findings: _ClaimCount | None
+    reported_tokens_per_finding: Annotated[float, Field(ge=0, le=2 * MAX_USAGE_COUNT)] | None
+    reported_seconds_per_finding: Annotated[float, Field(ge=0, le=MAX_USAGE_COUNT)] | None
+
+
 class _DecisionView(_PrivateModel):
     decision: _Decision
     claim_counts: _ClaimCounts
     rating: _Score | None
     usage: _UsageView
+    efficiency: _EfficiencyView | None = None
 
 
 class AssessmentView(_PrivateModel):
@@ -141,6 +161,7 @@ class AssessmentView(_PrivateModel):
             (self.status == "current") != (self.decision is not None)
             or (self.status == "history") != (self.history is not None)
             or (self.status == "history") != (self.reason is not None)
+            or (self.history is not None and self.history.efficiency is not None)
         ):
             raise ValueError("assessment status contradicts its evidence")
         return self
@@ -156,6 +177,7 @@ def template(binding: dict[str, Any]) -> dict[str, Any]:
         "claims": [],
         "rating": {"score": None, "reason": None},
         "usage": {"input_tokens": None, "output_tokens": None, "elapsed_seconds": None},
+        "unique_confirmed_findings": None,
     }
 
 
@@ -179,6 +201,23 @@ def validate(document: dict[str, Any]) -> None:
         raise ValueError("assessment_decision_required")
 
 
+def _efficiency(stored: _Assessment, confirmed_claims: int) -> _EfficiencyView:
+    # Confirmation can establish a passing check without producing a finding.
+    findings = stored.unique_confirmed_findings if confirmed_claims else 0
+    usage = stored.usage
+    tokens = seconds = None
+    if findings:
+        if usage.input_tokens is not None and usage.output_tokens is not None:
+            tokens = (usage.input_tokens + usage.output_tokens) / findings
+        if usage.elapsed_seconds is not None:
+            seconds = usage.elapsed_seconds / findings
+    return _EfficiencyView(
+        unique_confirmed_findings=findings,
+        reported_tokens_per_finding=tokens,
+        reported_seconds_per_finding=seconds,
+    )
+
+
 def assess(
     binding: dict[str, Any], document: dict[str, Any] | None, *, complete: bool,
 ) -> dict[str, Any]:
@@ -195,14 +234,18 @@ def assess(
     usage_source: _UsageSource = (
         "reported" if any(value is not None for value in usage.values()) else "unknown"
     )
+    current_evidence_complete = complete is True and binding.get("complete") is True
+    current = (
+        current_evidence_complete and canonical_json(stored.binding) == canonical_json(binding)
+    )
     summary = _DecisionView(
         decision=stored.decision,
         claim_counts=_ClaimCounts(**claims),
         rating=stored.rating.score,
         usage=_UsageView(**usage, source=usage_source),
+        efficiency=_efficiency(stored, claims["confirmed"]) if current else None,
     )
-    current_evidence_complete = complete is True and binding.get("complete") is True
-    if not current_evidence_complete or canonical_json(stored.binding) != canonical_json(binding):
+    if not current:
         return AssessmentView(
             status="history", history=summary,
             reason="binding_mismatch" if current_evidence_complete else "evidence_incomplete",

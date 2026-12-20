@@ -7,10 +7,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import ValidationError
 
+from constructicon.core.address import RunId
 from constructicon.core.effect import (
     Attestation,
     AttestationDraft,
@@ -32,6 +33,9 @@ from constructicon.substrate.journal._sqlite_fact_seals import (
     sealed_fact_hash,
     store_durable_fact_seal,
 )
+
+if TYPE_CHECKING:
+    from constructicon.substrate.journal._sqlite_runs import ValidatedRunWorld
 
 ATTESTATION_FACT_FAMILY = "attestation"
 LEGACY_ATTESTATION_FACT_FAMILY = "legacy_attestation_m1_m2"
@@ -310,7 +314,11 @@ def _attestation_current_creator_id(raw: object) -> str | None:
         return None
 
 
-def _validate_attestation_creator_worlds(connection: sqlite3.Connection) -> None:
+def _validate_attestation_creator_worlds(
+    connection: sqlite3.Connection,
+    *,
+    retain_creator: RunId | None = None,
+) -> tuple[sqlite3.Row, ValidatedRunWorld] | None:
     """Prove distinct ordinary creators canonically before an actor/cursor filter.
 
     This is not a fact inventory or a recovery scan. The global attestation
@@ -325,13 +333,16 @@ def _validate_attestation_creator_worlds(connection: sqlite3.Connection) -> None
     outside such a view every call proves every creator.
     """
 
-    from constructicon.substrate.journal._sqlite_runs import validated_creator_identity
+    from constructicon.substrate.journal._sqlite_runs import (
+        validated_creator_identity,
+        validated_run_world,
+    )
 
     if not connection.in_transaction:
         raise JournalDamaged("attestation creator prefilter requires an owned read transaction")
     proofs = _read_snapshot_proofs(connection)
     if proofs is not None and proofs.creators_proven:
-        return
+        return None
     rows = connection.execute(
         "SELECT r.*, o.origin_json, creators.creator_id FROM"
         " (SELECT DISTINCT constructicon_attestation_current_creator_id(attestation_json)"
@@ -342,14 +353,21 @@ def _validate_attestation_creator_worlds(connection: sqlite3.Connection) -> None
     ).fetchall()
     # Nested canonical projectors register SQL functions; no outer cursor may
     # remain active while they do so. No proof cache outlives this snapshot.
+    retained = None
     for row in rows:
-        creator_id, _ = validated_creator_identity(connection, row)
+        if retain_creator is not None and row["creator_id"] == retain_creator:
+            world = validated_run_world(connection, row)
+            creator_id = world.run_id
+            retained = (row, world)
+        else:
+            creator_id, _ = validated_creator_identity(connection, row)
         if creator_id != row["creator_id"]:
             raise JournalDamaged("attestation creator prefilter contradicts its retained run")
     # Ask again: a write or a lost transaction during the proofs disables the view.
     proofs = _read_snapshot_proofs(connection)
     if proofs is not None:
         proofs.creators_proven = True
+    return retained
 
 
 def attestation_creator_joins(alias: str, prefix: str) -> str:
@@ -366,7 +384,11 @@ def attestation_creator_anomaly(alias: str, prefix: str) -> str:
     )
 
 
-def register_attestation_seal_guard(connection: sqlite3.Connection) -> None:
+def register_attestation_seal_guard(
+    connection: sqlite3.Connection,
+    *,
+    retain_creator: RunId | None = None,
+) -> tuple[sqlite3.Row, ValidatedRunWorld] | None:
     connection.create_function(
         "constructicon_attestation_creator_id", 1, _attestation_creator_id, deterministic=True,
     )
@@ -381,7 +403,7 @@ def register_attestation_seal_guard(connection: sqlite3.Connection) -> None:
         "constructicon_attestation_current_creator_id", 1, _attestation_current_creator_id,
         deterministic=True,
     )
-    _validate_attestation_creator_worlds(connection)
+    retained = _validate_attestation_creator_worlds(connection, retain_creator=retain_creator)
     # This function observes a live, exact-connection migration context. It is
     # deliberately NOT deterministic; unlike JSON selectors it depends on the
     # transaction and loses compatibility authority immediately on context exit.
@@ -389,6 +411,7 @@ def register_attestation_seal_guard(connection: sqlite3.Connection) -> None:
         "constructicon_attestation_pre_v10", 0, lambda: int(_pre_v10_reader(connection)),
         deterministic=False,
     )
+    return retained
 
 
 def _effect_attestation_id(raw: object) -> str | None:

@@ -1,5 +1,6 @@
 """Run the installed boundary without weakening the provider's dispatch guard."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -10,13 +11,30 @@ from constructicon.core.errors import ContractViolation
 from constructicon.substrate.git.review_custody import SourceReviewCustody
 from tests.api.test_source_review_guest import DOCUMENT, REQUEST, staged
 from tests.substrate.source_review_fixture import assemble_source_review
-from tests.substrate.test_claude_provider import _allow_scripted_source_peer, _simulate_meter
+from tests.substrate.test_claude_provider import (
+    _allow_scripted_source_peer,
+    _reserved_store,
+    _simulate_meter,
+)
 from tests.substrate.test_claude_provider import assembled as assembled
 from tests.substrate.test_claude_provider import provider as provider
 
 
-@pytest.mark.parametrize("fault", ["boot", "revision", "fence", "scripted"])
+async def test_source_review_operator_refuses_ambiguous_or_unbounded_commands():
+    request = REQUEST.model_dump(mode="json")
+    allowed = json.dumps({"phase": "prepare", "request": request}).encode()
+    for raw in (
+        allowed.replace(b"{", b'{"phase":"prepare",', 1),
+        json.dumps({"phase": "prepare", "request": request, "parent": "/secret"}).encode(),
+        allowed + b" " * (operator.COMMAND_LIMIT + 1 - len(allowed)),
+    ):
+        with pytest.raises(ContractViolation, match=r"^invalid source review command( size)?$"):
+            await operator.source_command(None, raw)
+
+
+@pytest.mark.parametrize("fault", ["boot", "revision", "store", "fence", "scripted"])
 async def test_source_review_operator(assembled, tmp_path, monkeypatch, fault):
+    _reserved_store(assembled, tmp_path, monkeypatch)
     checks = []
     providers = []
 
@@ -51,6 +69,7 @@ async def test_source_review_operator(assembled, tmp_path, monkeypatch, fault):
     run = phases.run(
         window, REQUEST, permit, approval_id="offline", expires_at=expires,
         revision="other" if fault == "revision" else revision,
+        expected_store="other" if fault == "store" else pins["store_pin"],
     )
     if fault == "scripted":
         _simulate_meter(monkeypatch)
@@ -64,7 +83,8 @@ async def test_source_review_operator(assembled, tmp_path, monkeypatch, fault):
         assert assembled.state.native_joined and assembled.state.guards == 0
     else:
         with pytest.raises((ValueError, ContractViolation), match={
-            "boot": "changed boot", "revision": "revision changed", "fence": "executor_unavailable",
+            "boot": "changed boot", "revision": "revision changed",
+            "store": "store mismatch", "fence": "executor_unavailable",
         }[fault]):
             await run
         assert not assembled.state.probes and not assembled.state.exchanges
