@@ -66,6 +66,18 @@ dissent alongside it. A 1–10 rating needs a reason. Record reported usage once
 for the assessment. Leave unknown values null. The journal's metering stays
 separate. Nobody receives approval from an assessment.
 
+For a current decision, set `unique_confirmed_findings` to the number of
+distinct problems you verified. Count a problem once across reviewers.
+A passing check can confirm a claim and contribute zero findings. Exact
+duplicate claim, check and result rows support at most one finding.
+Leave the count null if you have yet to reconcile confirmed claims.
+
+The JSON and HTML reports divide reported input plus output tokens and
+elapsed seconds by that count. Seconds may include fractions. Each rate
+requires a positive count and its own complete measurement. With no
+confirmed claims the count is zero. Historical decisions retain usage
+without rates. Keep the timing basis consistent when comparing reviewers.
+
 The draft belongs to the exact checkout, commits, inventory and optional
 run with its request IDs and reply digests. An incomplete run or a mismatch
 puts a decision in history. Start a fresh draft after a late reply. A current

@@ -37,6 +37,8 @@ from constructicon.core.control import (
     RunResultPreviewV3,
 )
 from constructicon.core.errors import ContractViolation
+from constructicon.core.grants import EffectiveGrants
+from constructicon.core.identity import Digest
 from constructicon.core.manifest import source_graph_hash_for
 from constructicon.core.qualification import QualificationAuthorization
 from constructicon.core.run import RunStatus
@@ -215,11 +217,22 @@ def withdraw_source(custody: SourceReviewCustody) -> None:
 def rehearsal_permit(
     route: SourceQualification, approval_id: str, expires_at: datetime,
 ) -> QualificationAuthorization:
-    custody, p = route.custody, route.provider
+    p = route.provider
+    return permit_for_observation(
+        route.custody, route.request, approval_id, expires_at, grants=fixed_grants(p),
+        revision=p.identity.revision, binding=p.identity.store.operator_binding_digest,
+    )
+
+
+def permit_for_observation(
+    custody: SourceReviewCustody, request: source.SourceReviewInput,
+    approval_id: str, expires_at: datetime, *,
+    grants: EffectiveGrants, revision: str, binding: Digest,
+) -> QualificationAuthorization:
+    """One offline permit law for the supervisor and the independent guest check."""
     if os.path.lexists(custody.directory / "withdrawn"):
         raise ContractViolation("source review withdrawn")
-    instruction = source.instruction_for(route.request)
-    grants = fixed_grants(p)
+    instruction = source.instruction_for(request)
     graph = source.source_graph(grants)
     path = custody.directory / "review.sqlite"
     deadline = expires_at - timedelta(seconds=grants.timeout_s)
@@ -229,8 +242,8 @@ def rehearsal_permit(
         authorization_id=approval_id, stage="qualification-read",
         actor_id=source.ACTOR_ID, idempotency_key=source.idempotency_key_for(instruction),
         scope=source.SCOPE, binding=EXECUTOR, source_graph_hash=source_graph_hash_for(graph),
-        capability_id=CAPABILITY, revision=p.identity.revision,
-        operator_binding_digest=p.identity.store.operator_binding_digest,
+        capability_id=CAPABILITY, revision=revision,
+        operator_binding_digest=binding,
         journal=str(path), max_epoch=1, not_after=deadline, grants=grants,
         attempt_record=str(custody.directory / "attempt.json"),
     )

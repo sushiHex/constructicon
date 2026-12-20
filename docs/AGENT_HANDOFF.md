@@ -16,6 +16,46 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Durable review execution (#636, #637, #589)
+
+In a matched Windows pair, submitting the 12 selected files of #631 took
+64.35 s on `87e6eaa` and 54.43 s after reusing the creator proof within
+a single lookup. Only the report timestamp differed. Both submissions
+produced one run, 62 events and 12 request effects. The worker still checks
+every creator, sealed fields and event history. It refuses a lost
+transaction and drops the proof if SQLite's change counter moves. The
+[known counter limits](https://github.com/sushiHex/constructicon/issues/595)
+still apply. No proof is cached across worker lookups.
+
+A forced exit on the sixth reply left five commands complete, one
+prepared and six replies stored. Restarting with the same reverse-order
+input completed 12 replies in one run at 112 events. Exact replay changed
+no durable rows. A changed sixth payload on a copy returned an idempotency
+conflict. Startup can advance work already recorded, so the conflict
+preserved the messages and effects while the event count grew.
+
+[Assessment rates](CHANGE_REVIEW.md#open-a-change) use a reconciled count.
+The #634 blind pair used 41,029 reported tokens and 42.6 summed job seconds
+for three unique findings. One exchange added 44,808 tokens and 54 job
+seconds for zero additional findings. The sample supports keeping the
+second opinion optional. It cannot rank the providers or establish charges.
+
+The [offline window](../scripts/ops/source_review_window.py) now calls
+the [installed phase handler](../src/constructicon/api/source_review_operator.py).
+The nonroot Linux proof uses separate supervisor and guest installations,
+a fresh process per phase and the real boot ID. The unprivileged test
+substitutes controller ownership checks, local staging transport, store
+primitives, host assembly, peer and meter. The supervisor checks the
+inventory before transfer and compares all observed fields. The guest
+reads the single spent slot, rechecks the permit and retains the private
+reply. The supervisor verifies withdrawal before delivery. Process death
+after exchange left one spent slot and recovered to cancellation after
+withdrawal using a simulated expired lease.
+
+Live source dispatch remains disabled. The fixture shares private storage.
+It cannot prove independent physical custody, a qualified host, real
+withdrawal, disclosure authority or a live turn.
+
 ## Review gaps and the first blind comparison (#627, #632–634)
 
 The batch CLI holds one query-only journal view during synchronous

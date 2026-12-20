@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from datetime import UTC, datetime
 
 import pytest
 from examples.change_review_assessment import (
@@ -15,6 +16,8 @@ from examples.change_review_assessment import (
     template,
     validate,
 )
+from examples.change_review_html import render
+from examples.change_review_report import Report
 from pydantic import ValidationError
 
 from constructicon.core.control import run_id_for_command
@@ -81,6 +84,11 @@ def test_no_run_decision_reopens_with_a_redacted_projection():
                 "input_tokens": None, "output_tokens": 0, "elapsed_seconds": None,
                 "source": "reported",
             },
+            "efficiency": {
+                "unique_confirmed_findings": None,
+                "reported_tokens_per_finding": None,
+                "reported_seconds_per_finding": None,
+            },
         },
         "history": None,
         "reason": None,
@@ -91,7 +99,8 @@ def test_no_run_decision_reopens_with_a_redacted_projection():
 def test_private_schema_is_versioned_and_matches_the_editable_template():
     specification = schema()
     draft = template(_binding(run=True))
-    assert set(specification["required"]) == set(draft)
+    assert set(specification["required"]) == set(draft) - {"unique_confirmed_findings"}
+    assert specification["properties"]["unique_confirmed_findings"]["default"] is None
     assert specification["additionalProperties"] is False
     assert specification["properties"]["schema_version"]["minimum"] == draft["schema_version"]
     assert specification["properties"]["schema_version"]["maximum"] == draft["schema_version"]
@@ -107,6 +116,10 @@ def test_public_assessment_model_refuses_private_text_and_contradictory_history(
     assert AssessmentView.model_validate(current).model_dump() == current
     with pytest.raises(ValidationError):
         AssessmentView.model_validate({**current, "status": "history"})
+    with pytest.raises(ValidationError):
+        AssessmentView.model_validate({
+            "status": "history", "history": current["decision"], "reason": "binding_mismatch",
+        })
     current["decision"]["reason"] = "Private reason"
     with pytest.raises(ValidationError):
         AssessmentView.model_validate(current)
@@ -116,6 +129,7 @@ def test_completed_run_counts_reported_batch_usage_once_and_preserves_unknown():
     binding = _binding(run=True)
     document = _decision(binding)
     current = assess(binding, document, complete=True)["decision"]
+    assert document["claims"] == []
     assert current["usage"] == {
         "input_tokens": None, "output_tokens": None, "elapsed_seconds": None,
         "source": "unknown",
@@ -123,7 +137,127 @@ def test_completed_run_counts_reported_batch_usage_once_and_preserves_unknown():
     document["usage"] = {"input_tokens": 800, "output_tokens": 400, "elapsed_seconds": 30}
     current = assess(binding, document, complete=True)["decision"]
     assert current["usage"] == {**document["usage"], "source": "reported"}
+    assert current["efficiency"] == {
+        "unique_confirmed_findings": 0,
+        "reported_tokens_per_finding": None,
+        "reported_seconds_per_finding": None,
+    }
     assert current["rating"] is None
+
+
+def _html(view: dict) -> str:
+    report = Report(
+        schema_version=1, generated_at=datetime(2026, 12, 20, tzinfo=UTC),
+        before_commit=None, after_commit=None, scope="known", changed=0, selected=0, outside=0,
+        run_id=None, status="no_run", through_event_seq=None, partial=False,
+        usage="unknown", tracks=[], assessment=AssessmentView.model_validate(view),
+        next_action="record_decision",
+    )
+    return render(report, {}, None)
+
+
+def test_pilot_aggregate_uses_unique_checked_findings_and_reports_zero_challenge_yield():
+    binding = _binding(run=True)
+    # #634 aggregate tokens and summed job durations. The input/output split is a fixture.
+    blind = _decision(binding)
+    claims = [
+        {**_claim("confirmed", check="Private inspection", result="Private observation"),
+         "claim": claim}
+        for claim in ("First finding", "Second finding", "Third finding", "Third finding rephrased")
+    ]
+    blind["claims"] = [*claims, claims[0].copy()]
+    blind["unique_confirmed_findings"] = 3
+    blind["usage"] = {"input_tokens": 38_460, "output_tokens": 2_569, "elapsed_seconds": 42.6}
+    view = assess(binding, blind, complete=True)
+    assert view["decision"]["claim_counts"]["confirmed"] == 5
+    assert view["decision"]["efficiency"] == {
+        "unique_confirmed_findings": 3,
+        "reported_tokens_per_finding": 41_029 / 3,
+        "reported_seconds_per_finding": 42.6 / 3,
+    }
+    page = _html(view)
+    assert "13,676.33 tokens / 14.20 seconds" in page
+    assert "Third finding" not in page and "Private observation" not in page
+
+    challenge = _decision(binding)
+    challenge["unique_confirmed_findings"] = 0
+    challenge["claims"] = [
+        {**_claim("confirmed", check="Private check", result="The control passed"),
+         "claim": "The control preserves valid behavior"},
+        _claim(dissent="Unresolved concern"),
+    ]
+    challenge["usage"] = {"input_tokens": 41_261, "output_tokens": 3_547, "elapsed_seconds": 54}
+    view = assess(binding, challenge, complete=True)
+    assert view["decision"]["claim_counts"]["confirmed"] == 1
+    assert view["decision"]["efficiency"] == {
+        "unique_confirmed_findings": 0,
+        "reported_tokens_per_finding": None,
+        "reported_seconds_per_finding": None,
+    }
+    page = _html(view)
+    assert "Reported once 41261 in / 3547 out / 54 s" in page
+    assert "No confirmed findings recorded" in page
+
+
+@pytest.mark.parametrize("titles", [("One confirmed claim",), ("A claim", "Another claim")])
+def test_legacy_decision_with_confirmed_claims_keeps_efficiency_unknown(titles):
+    binding = _binding(run=True)
+    legacy = _decision(binding)
+    legacy.pop("unique_confirmed_findings")
+    legacy["claims"] = [
+        {**_claim("confirmed", check="Private check", result="Private result"), "claim": title}
+        for title in titles
+    ]
+    legacy["usage"] = {"input_tokens": 4, "output_tokens": 0, "elapsed_seconds": 0}
+    validate(legacy)
+    view = assess(binding, legacy, complete=True)
+    assert view["decision"]["efficiency"] == {
+        "unique_confirmed_findings": None,
+        "reported_tokens_per_finding": None,
+        "reported_seconds_per_finding": None,
+    }
+    assert "Efficiency unknown" in _html(view)
+
+    legacy["unique_confirmed_findings"] = 1
+    view = assess(binding, legacy, complete=True)
+    assert "4.00 tokens / 0.00 seconds" in _html(view)
+    legacy["usage"]["output_tokens"] = None
+    legacy["usage"]["elapsed_seconds"] = 3
+    view = assess(binding, legacy, complete=True)
+    assert view["decision"]["efficiency"] == {
+        "unique_confirmed_findings": 1,
+        "reported_tokens_per_finding": None,
+        "reported_seconds_per_finding": 3.0,
+    }
+    assert "tokens unknown / 3.00 seconds" in _html(view)
+    past = assess(binding, legacy, complete=False)
+    assert past["history"]["efficiency"] is None
+    page = _html(past)
+    assert "Efficiency unavailable for historical assessments" in page
+    assert "3.00 seconds" not in page
+
+    draft = {**legacy, "decision": None}
+    awaiting = assess(binding, draft, complete=True)
+    assert "Awaiting assessment" in _html(awaiting)
+    assert "No confirmed findings" not in _html(awaiting)
+
+
+def test_explicit_count_rejects_duplicate_inflation():
+    binding = _binding()
+    document = _decision(binding)
+    row = _claim("confirmed", check="Private check", result="Private result")
+    document["claims"] = [row, {**row, "dissent": "Different private note"}]
+    document["unique_confirmed_findings"] = 2
+    with pytest.raises(ValueError, match=r"^assessment_invalid$"):
+        validate(document)
+
+
+def test_omitted_claim_list_is_invalid_and_cannot_imply_efficiency():
+    binding = _binding()
+    document = _decision(binding)
+    del document["claims"]
+    with pytest.raises(ValueError, match=r"^assessment_invalid$"):
+        assess(binding, document, complete=True)
 
 
 @pytest.mark.parametrize(
@@ -142,7 +276,8 @@ def test_exact_binding_is_required(field, replacement):
     current = assess(binding, document, complete=True)["decision"]
     observed = assess({**binding, field: replacement}, document, complete=True)
     assert observed == {
-        "status": "history", "decision": None, "history": current, "reason": "binding_mismatch",
+        "status": "history", "decision": None, "history": {**current, "efficiency": None},
+        "reason": "binding_mismatch",
     }
 
 
@@ -151,7 +286,8 @@ def test_incomplete_evidence_late_reply_and_wrong_digest_show_history_only():
     document = _decision(binding)
     current = assess(binding, document, complete=True)["decision"]
     assert assess(binding, document, complete=False) == {
-        "status": "history", "decision": None, "history": current, "reason": "evidence_incomplete",
+        "status": "history", "decision": None, "history": {**current, "efficiency": None},
+        "reason": "evidence_incomplete",
     }
 
     waiting = _decision(binding)
@@ -202,10 +338,15 @@ def test_private_binding_refuses_a_contradictory_complete_claim(amend):
         ("claims", [_claim("refuted", result="Unchecked")]),
         ("claims", [_claim(result="Unchecked")]),
         ("claims", [_claim()] * (MAX_CLAIMS + 1)),
+        ("unique_confirmed_findings", True),
+        ("unique_confirmed_findings", 1),
+        ("unique_confirmed_findings", MAX_CLAIMS + 1),
         ("rating", {"score": True, "reason": "Private rating"}),
         ("rating", {"score": 11, "reason": "Private rating"}),
         ("rating", {"score": 1, "reason": None}),
         ("usage", {"input_tokens": 1, "output_tokens": -1, "elapsed_seconds": None}),
+        ("usage", {"input_tokens": 1, "output_tokens": 2, "elapsed_seconds": True}),
+        ("usage", {"input_tokens": 1, "output_tokens": 2, "elapsed_seconds": -0.1}),
         ("usage", {"input_tokens": MAX_USAGE_COUNT + 1, "output_tokens": None,
                    "elapsed_seconds": None}),
         ("usage", {"input_tokens": 1, "output_tokens": None, "elapsed_seconds": None,

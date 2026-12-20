@@ -1,11 +1,11 @@
 """Exercise withdrawal through the production store and a portable OS double."""
 
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 from scripts.ops.source_review_store import DedicatedSourceStore, SourceStoreWithdrawal
 
+from constructicon.api.source_review_operator import store_pin
 from constructicon.core.errors import ContractViolation
 from constructicon.core.identity import digest
 from constructicon.substrate.executors import operator_store
@@ -19,12 +19,12 @@ def test_source_store_withdrawal_disables_bound_provider(tmp_path, monkeypatch):
     world.install(monkeypatch)
     store = BindingStore(world.root, world.key, world.sealed)
     dedicated = DedicatedSourceStore(store, 1)
-    provider = SimpleNamespace(binding_store=store, identity=SimpleNamespace(store=world.sealed))
+    provider = store_pin(store)
     dedicated.verify(provider)
     with pytest.raises(ContractViolation, match="generation mismatch"):
         DedicatedSourceStore(store, 2).verify(provider)
     with pytest.raises(ContractViolation, match="provider store mismatch"):
-        dedicated.verify(SimpleNamespace(binding_store=object()))
+        dedicated.verify(store_pin(BindingStore(world.root / "other", world.key, world.sealed)))
 
     receipt = dedicated.withdraw()
 

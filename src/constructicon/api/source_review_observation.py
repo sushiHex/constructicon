@@ -23,6 +23,19 @@ def require_source_review_observation(*, expected_boot: str, expected_installati
     search path. The digest uses the controller plan's inventory of paths,
     modes, and contents, including the installed wheels.
     """
+    if Path(__file__) != _CONTROLLER / "constructicon/api/source_review_observation.py":
+        raise ValueError("source-review-observation-controller")
+    _observe(expected_boot, expected_installation)
+
+
+def require_source_review_host(*, expected_boot: str, expected_installation: str) -> None:
+    """The trusted supervisor must inspect the controller from its own installation."""
+    if Path(__file__).resolve().is_relative_to(_CONTROLLER.resolve()):
+        raise ValueError("source-review-observation-origin")
+    _observe(expected_boot, expected_installation)
+
+
+def _observe(expected_boot: str, expected_installation: str) -> None:
     try:
         with _BOOT_ID.open("rb") as stream:
             observed_boot = stream.read(38)
@@ -31,8 +44,7 @@ def require_source_review_observation(*, expected_boot: str, expected_installati
     if not _BOOT.fullmatch(observed_boot) or observed_boot[:-1].decode("ascii") != expected_boot:
         raise ValueError("source-review-observation-boot")
 
-    observation_module = _CONTROLLER / "constructicon/api/source_review_observation.py"
-    if Path(__file__) != observation_module or not _INSTALLATION.fullmatch(expected_installation):
+    if not _INSTALLATION.fullmatch(expected_installation):
         raise ValueError("source-review-observation-controller")
     try:
         directory = _open_trusted_directory(_CONTROLLER)

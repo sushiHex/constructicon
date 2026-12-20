@@ -2,10 +2,10 @@
 
 from dataclasses import dataclass
 
+from constructicon.api.source_review_operator import store_pin
 from constructicon.core.errors import ContractViolation
 from constructicon.core.native_operator import operator_binding_digest
 from constructicon.substrate.executors import operator_store
-from constructicon.substrate.executors.claude_provider import ClaudeOperatorProvider
 from constructicon.substrate.executors.operator_store import (
     BindingStore,
     _anchor_is_current,
@@ -40,11 +40,8 @@ class DedicatedSourceStore:
         if type(self.expected_generation) is not int or self.expected_generation < 1:
             raise ContractViolation("invalid source store generation")
 
-    def verify(self, provider: ClaudeOperatorProvider) -> None:
-        if (
-            provider.binding_store is not self.binding
-            or provider.identity.store != self.binding.sealed
-        ):
+    def verify(self, observed: str) -> None:
+        if observed != store_pin(self.binding):
             raise ContractViolation("source review provider store mismatch")
         opened = self.binding.open_candidate()
         try:

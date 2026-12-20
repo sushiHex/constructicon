@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -1177,12 +1178,14 @@ def scripted_source_transfer(request):
         yield stage
 
 
-def _reserved_store(assembled, tmp_path, monkeypatch):
+def _reserved_store(assembled, tmp_path, monkeypatch, *, root=None):
     from scripts.ops.source_review_store import DedicatedSourceStore
 
     from tests.operator_store_world import StoreWorld
 
     world = StoreWorld(tmp_path / "operator-store")
+    if root is not None:
+        world.root = root  # Reopen the supervisor's fixture locator in a fresh interpreter.
     world.exclusive = True
     world.install(monkeypatch)
     binding = world.binding()
@@ -1207,15 +1210,131 @@ def _simulate_meter(monkeypatch):
     ))
 
 
-@pytest.mark.parametrize("revoked", [False, True], ids=["approved", "revoked-after-transfer"])
+def _wheel_observations(install, monkeypatch):
+    """Use the installed inventory and real boot, substituting the system-owned mount."""
+    from constructicon.api import source_review_observation as observation
+    from constructicon.substrate.executors.linux import runtime_digest
+
+    monkeypatch.setattr(observation, "_CONTROLLER", install)
+    monkeypatch.setattr(observation, "_open_trusted_directory", lambda path: os.open(path, 0))
+    monkeypatch.setattr(
+        observation, "runtime_digest", lambda path: runtime_digest(path, require_immutable=False),
+    )
+    return (
+        observation._BOOT_ID.read_text(encoding="ascii").strip(),
+        str(runtime_digest(install, require_immutable=False)),
+    )
+
+
+async def _source_phase(assembled, monkeypatch, parent, boot, installation, raw, staged):
+    from constructicon.api import source_review_operator as operator
+
+    def assemble(host, custody, commit):
+        assert host is assembled
+        if json.loads(raw)["phase"] == "run":
+            return _allow_scripted_source_peer(host, monkeypatch)(custody, commit)
+        return assemble_source_review(host, custody, commit, scripted=True)[0]
+
+    monkeypatch.setattr(operator, "assemble_source_review", assemble)
+    phases = operator.SourceReviewOperator(assembled, parent, boot, installation)
+    return await operator.source_command(phases, raw, staged=staged)
+
+
+async def _installed_phase(case, wheel, parent, settings, raw, staged):
+    """A new isolated interpreter per command. Exchange only files in private custody."""
+    entry = parent / (json.loads(raw)["phase"] + ".input")
+    entry.write_text(json.dumps({
+        "settings": settings, "raw": raw.decode(), "staged": str(staged) if staged else None,
+    }), encoding="utf-8")
+    args = ["-q", case.node.nodeid, "--basetemp", str(entry.with_suffix(".tmp"))]
+    child = await asyncio.to_thread(
+        subprocess.run, wheel_command(*wheel, args, crash_subject=entry),
+        cwd=case.config.rootpath, env=os.environ | {"PYTEST_ADDOPTS": ""},
+        capture_output=True, timeout=120,
+    )
+    if settings["interrupt"] and json.loads(raw)["phase"] == "run":
+        assert child.returncode == _CRASH_EXIT, (child.stdout, child.stderr)
+        raise RuntimeError("lost run process")
+    assert child.returncode == 0, (child.stdout, child.stderr)
+    return entry.with_suffix(".output").read_bytes()
+
+
+async def _phase_child(assembled, monkeypatch, tmp_path, entry, install):
+    parent = entry.parent
+    data = json.loads(entry.read_bytes())
+    settings = data["settings"]
+    _wheel_observations(install, monkeypatch)
+    world, store = _reserved_store(
+        assembled, tmp_path, monkeypatch, root=Path(settings["store"]),
+    )
+    _simulate_meter(monkeypatch)
+    phase = json.loads(data["raw"])["phase"]
+    running = phase == "run"
+    if phase == "recover":
+        assert list(parent.glob("withdrawal-*"))
+        store.withdraw()  # Reconstruct the withdrawn portable store double.
+    if running and settings["interrupt"]:
+        _expire_crashed_lease(monkeypatch)
+        exchange = LinuxLauncher.exchange
+
+        async def interrupt(self, command, **kwargs):
+            result = await exchange(self, command, **kwargs)
+            assert result.returncode == 0 and assembled.state.peer.callback_replies == 1
+            assert len(list(parent.glob("selection-*"))) == 1
+            assert_wheel_imports(install)
+            os._exit(_CRASH_EXIT)
+
+        monkeypatch.setattr(LinuxLauncher, "exchange", interrupt)
+    peer = assembled.state.peer
+    peer.read_path = "review.txt"
+    peer.reply_text = _document(BEFORE, AFTER).decode()
+    peer.result_text = "The change updates the charge computation."
+    result = await _source_phase(
+        assembled, monkeypatch, parent, settings["boot"], settings["installation"],
+        data["raw"].encode(), Path(data["staged"]) if data["staged"] else None,
+    )
+    assert len(world.credential_opens) == peer.callback_replies == int(running)
+    assert len(assembled.state.exchanges) == len(assembled.state.workers) == int(running)
+    assert world.holder is None and assembled.state.guards == 0
+    assert assembled.state.native_joined == running
+    assert_wheel_imports(install)
+    entry.with_suffix(".output").write_bytes(result)
+
+
+@pytest.mark.parametrize(
+    "fault", ["approved", "revoked", "missing", "permit", "deadline", "interrupt", "reply"],
+)
 async def test_source_review_consumer_operator_window(
-    assembled, tmp_path, monkeypatch, revoked, scripted_source_transfer,
+    assembled, tmp_path, monkeypatch, fault, scripted_source_transfer, request,
 ):
     from scripts.ops import m9_owner_approval
     from scripts.ops.source_review_window import run_window, selection
 
     from constructicon.api.source_review_record import issue
     from constructicon.substrate.executors.claude_host import READ_SECONDS
+
+    wheel = getattr(request.config.option, "source_review_wheel", None)
+    if entry := getattr(request.config.option, "source_review_crash_subject", None):
+        await _phase_child(assembled, monkeypatch, tmp_path, entry, wheel[0])
+        return
+    case = request
+    if wheel and fault in ("approved", "interrupt"):
+        # Measure a separate guest installation from the supervisor's own wheel.
+        site = shutil.copytree(wheel[0], tmp_path / "guest")
+        wheel = (site, wheel[1])
+        boot, installation = _wheel_observations(site, monkeypatch)
+    else:
+        from scripts.ops import source_review_window
+
+        from constructicon.api import source_review_operator
+
+        boot, installation = "boot", "install"
+
+        def check(*, expected_boot, expected_installation):
+            assert (expected_boot, expected_installation) == (boot, installation)
+
+        monkeypatch.setattr(source_review_window, "require_source_review_host", check)
+        monkeypatch.setattr(source_review_operator, "require_source_review_observation", check)
 
     subject = _subject(tmp_path, AFTER)
     expected = _document(BEFORE, AFTER)
@@ -1250,7 +1369,6 @@ async def test_source_review_consumer_operator_window(
     transfers = []
     windows = []
     deliveries = []
-    assemble_scripted = _allow_scripted_source_peer(assembled, monkeypatch)
 
     def transfer(document, observed_request, alias):
         assert observed_request == request and alias == "source-review-fixture"
@@ -1265,18 +1383,57 @@ async def test_source_review_consumer_operator_window(
             stage = scripted_source_transfer(document, observed_request, alias)
         assert (stage / "review.txt").read_bytes() == expected
         transfers.append(stage)
-        if revoked:
+        if fault == "revoked":
             (parent / f"revoked-{record_sha256}").touch(mode=0o600)
         return stage
 
-    def assemble(custody, commit):
-        windows.append(custody.directory)
-        return assemble_scripted(custody, commit)
+    calls = []
+
+    async def command(raw, *, staged):
+        phase = json.loads(raw)["phase"]
+        calls.append(phase)
+        if phase == "run" and fault == "permit":
+            slot, = parent.glob("selection-*")
+            slot.write_bytes(slot.read_bytes() + b" ")
+        if phase == "run" and fault == "deadline":
+            fields = json.loads(raw)
+            slot, = parent.glob("selection-*")
+            permit = QualificationAuthorization.model_validate_json(slot.read_bytes())
+            altered = permit.model_copy(update={
+                "not_after": permit.not_after + timedelta(seconds=1),
+            })
+            slot.write_bytes(altered.model_dump_json().encode())
+            fields["permit_sha256"] = hashlib.sha256(slot.read_bytes()).hexdigest()
+            raw = json.dumps(fields).encode()
+        if wheel and fault in ("approved", "interrupt"):
+            settings = dict(
+                store=str(binding.root), boot=boot, installation=installation,
+                interrupt=fault == "interrupt",
+            )
+            result = await _installed_phase(case, wheel, parent, settings, raw, staged)
+        else:
+            if phase == "run" and fault == "interrupt":
+                raise RuntimeError("lost run process")
+            result = await _source_phase(
+                assembled, monkeypatch, parent, boot, installation, raw, staged,
+            )
+        if phase == "prepare":
+            windows.append(parent / json.loads(result)["window_id"])
+        if phase == "qualify" and fault == "missing":
+            observed = json.loads(result)
+            del observed["document_bytes"]
+            return json.dumps(observed).encode()
+        if phase == "run" and fault == "reply":
+            (windows[0] / "reply.json").write_bytes(b"{}")
+        assert expected not in result and peer.result_text.encode() not in result
+        assert str(parent).encode() not in result
+        return result
 
     receipt = parent / f"withdrawal-{record_sha256}"
 
     def collect(delivery):
-        assert assembled.state.native_joined
+        if not wheel:
+            assert assembled.state.native_joined
         assert world.holder is None and assembled.state.guards == 0
         assert receipt.is_file()
         assert (windows[0] / "withdrawn").is_file()
@@ -1291,28 +1448,55 @@ async def test_source_review_consumer_operator_window(
     async def run():
         return await run_window(
             subject, parent, record_path=record_path, record_sha256=record_sha256,
-            selected=selected, store=store, assemble=assemble, transfer=transfer,
-            collect=collect,
+            selected=selected, store=store, command=command, transfer=transfer,
+            controller="a" * 40, installation=installation, boot=boot, collect=collect,
         )
 
-    if revoked:
-        with pytest.raises(ValueError, match="approval-revoked"):
+    if fault != "approved":
+        error, reason = {
+            "revoked": (ValueError, "approval-revoked"),
+            "missing": (ValueError, "approval-observation"),
+            "permit": (ContractViolation, "permit readback mismatch"),
+            "deadline": (ContractViolation, "incoherent source review permit"),
+            "interrupt": (RuntimeError, "lost run process"),
+            "reply": (ValueError, "approval-reply-readback"),
+        }[fault]
+        with pytest.raises(error, match=reason):
             await run()
         assert (parent / f"suspended-{record_sha256}").is_file()
-        assert not list(parent.glob("selection-*"))
-        assert not assembled.state.exchanges and not assembled.state.workers
-        assert not world.credential_opens and not deliveries
+        spent = fault in {"permit", "deadline", "interrupt", "reply"}
+        assert len(list(parent.glob("selection-*"))) == int(spent)
+        assert not deliveries and not (parent / "active").exists()
         window, = windows
-        assert (window / "withdrawn").is_file()
-        assert not (window / "attempt.json").exists()
-        assert not (window / "review.sqlite").exists()
+        assert (window / "withdrawn").is_file() and not (window / "usage.json").exists()
+        if wheel and fault == "interrupt":
+            assert (window / "attempt.json").is_file()
+            assert not (window / "reply.json").exists()
+            slot, = parent.glob("selection-*")
+            before = slot.read_bytes()
+            recover = json.dumps({
+                "phase": "recover", "window_id": window.name,
+                "request": request.model_dump(mode="json"),
+            }).encode()
+            assert json.loads(await command(recover, staged=None)) == {"status": "cancelled"}
+            assert list(parent.glob("selection-*")) == [slot] and slot.read_bytes() == before
+            assert calls == ["prepare", "qualify", "run", "recover"]
+            assert not (window / "usage.json").exists() and not deliveries
+        elif fault != "reply":
+            assert not assembled.state.exchanges and not assembled.state.workers
+            assert not world.credential_opens
+            assert not (window / "intent.json").exists()
+            assert not (window / "attempt.json").exists()
+            assert not (window / "review.sqlite").exists()
     else:
         assert await run() == source_run_id(instruction_for(subject))
         assert len(list(parent.glob("selection-*"))) == 1
         with pytest.raises(ValueError, match="approval-exhausted"):
             await run()
-        assert len(assembled.state.exchanges) == len(assembled.state.workers) == 1
-        assert len(world.credential_opens) == peer.callback_replies == 1
+        assert calls == ["prepare", "qualify", "run"]
+        if not wheel:
+            assert len(assembled.state.exchanges) == len(assembled.state.workers) == 1
+            assert len(world.credential_opens) == peer.callback_replies == 1
         assert deliveries == [peer.result_text]
     stage, = transfers
     assert not (stage / "review.txt").exists()
@@ -1529,9 +1713,7 @@ def _run_source_review_crash_child():
     raise SystemExit(pytest.main(sys.argv[2:], plugins=[CrashSubject()]))
 
 
-async def _crash_source_review(
-    assembled, monkeypatch, subject, parent, *, between_closures, wheel_site,
-):
+def _expire_crashed_lease(monkeypatch):
     # Keep the lease valid during the scripted exchange and expired when the
     # recovering process opens the journal with its regular clock.
     original_init = SqliteJournal.__init__
@@ -1541,6 +1723,12 @@ async def _crash_source_review(
         original_init(self, db_path, now_fn=lambda: child_now, **kwargs)
 
     monkeypatch.setattr(SqliteJournal, "__init__", init)
+
+
+async def _crash_source_review(
+    assembled, monkeypatch, subject, parent, *, between_closures, wheel_site,
+):
+    _expire_crashed_lease(monkeypatch)
     instruction = instruction_for(subject)
     approval = OfflineApproval.issue(
         parent, subject, instruction, expires_at=datetime.now(UTC) + timedelta(minutes=10),
@@ -1714,9 +1902,23 @@ async def test_source_review_recovers_after_process_death(
     finally:
         held.rename(registration)
 
-    assert await recover_source_review(subject, parent, custody.window_id, assemble=assemble) is (
-        RunStatus.CANCELLED
+    # Recover through the same installed command decoder as a supervisor,
+    # without permitting a new exchange. Check idempotence below via the direct API.
+    from constructicon.api import source_review_operator as operator
+
+    if wheel_site:
+        boot, installation = _wheel_observations(wheel_site[0], monkeypatch)
+    else:
+        boot, installation = "boot", "install"
+        monkeypatch.setattr(operator, "require_source_review_observation", lambda **kw: None)
+    command = json.dumps({
+        "phase": "recover", "window_id": custody.window_id,
+        "request": {key: getattr(subject, key) for key in SourceReviewInput.model_fields},
+    }).encode()
+    response = await _source_phase(
+        assembled, monkeypatch, parent, boot, installation, command, None,
     )
+    assert json.loads(response) == {"status": "cancelled"}
     recovered = journal.run_head(run_id)
     assert recovered is not None and recovered.record.status is RunStatus.CANCELLED
     assert recovered.event_kind == "RunCancelled" and recovered.event_seq > before.event_seq

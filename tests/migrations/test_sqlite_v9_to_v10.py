@@ -689,14 +689,15 @@ def test_creator_prefilter_and_inbox_projection_share_one_owned_snapshot(tmp_pat
     validate = _sqlite_attestations._validate_attestation_creator_worlds
     observed = []
 
-    def scheduled(connection):
+    def scheduled(connection, *, retain_creator=None):
         assert connection.in_transaction
-        validate(connection)
+        proven = validate(connection, retain_creator=retain_creator)
         if not observed:
             with sqlite3.connect(database) as writer:
                 writer.execute("DELETE FROM durable_fact_seals WHERE family='command_plan'"
                                " AND fact_key=?", (command,))
             observed.append(True)
+        return proven
 
     monkeypatch.setattr(_sqlite_attestations, "_validate_attestation_creator_worlds", scheduled)
     deliveries = journal.channel_inbox(

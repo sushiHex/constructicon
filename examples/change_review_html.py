@@ -158,6 +158,22 @@ def render(report: Report, names: dict[str, str], notes: dict[str, Any] | None,
                 (("in", usage.input_tokens), ("out", usage.output_tokens),
                  ("s", usage.elapsed_seconds))
             )
+        efficiency = decision.efficiency
+        if efficiency is not None:
+            findings = efficiency.unique_confirmed_findings
+            if findings is None:
+                details += " · Efficiency unknown until unique confirmed findings are counted"
+            elif findings == 0:
+                details += " · No confirmed findings recorded"
+            else:
+                rates = " / ".join(
+                    f"{value:,.2f} {unit}" if value is not None else f"{unit} unknown"
+                    for unit, value in (("tokens", efficiency.reported_tokens_per_finding),
+                                        ("seconds", efficiency.reported_seconds_per_finding))
+                )
+                details += f" · Reported per unique confirmed finding ({findings}) · {rates}"
+        elif view.history:
+            details += " · Efficiency unavailable for historical assessments"
     if notes:
         details += f'<p>{escape(notes["reason"])}</p>'
         if notes["rating"]["reason"]:
