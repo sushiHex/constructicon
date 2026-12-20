@@ -36,8 +36,8 @@ hashes remain visible. Treat even redacted reports as local evidence.
    It starts with eligible modified and added files. Remove paths to narrow
    the request. For an oversized two-sided file, add its path and opt into
    `submit --allow-local-patch`. An uncertain patch can still fail preflight.
-   The command refuses an invalid selection as a whole. For excluded paths
-   inspect the pinned files directly, e.g. `git show COMMIT:path`.
+   The command refuses an invalid selection as a whole. You can still
+   [inspect the pinned diff](#inspect-a-gap-locally) outside the run.
 2. **Submit.** Use `review submit --key change-1`. Copy the returned
    `run_id` and one selected track's `file_id` into the commands below.
    A new key deliberately starts another run. Keep the original selection,
@@ -81,6 +81,26 @@ Exit 0 means the report is available, 1 a refusal or failed run, 2 incomplete
 observation or unknown scope. Check `status`, `scope` and `next_action` even
 on exit 0. Use `review schema report` and `review schema assessment` for the
 versioned JSON contracts. Reports are bounded to 256 KiB and decisions to 64 KiB.
+
+### Inspect a gap locally
+
+For a file outside the run, use its exact path from the private report.
+For example, after opening a change that includes the batch adapter, run
+
+```bash
+review --format html --private inspect --path examples/change_review_batch.py > "$case_dir/diff.html"
+```
+
+Open the page only if the command succeeds. It reads the two commits
+from the saved checkout and displays one UTF-8 Git patch with three lines
+of context. The digest identifies the raw patch. The page escapes control
+characters and treats source as untrusted text. If the patch exceeds 32 KiB,
+the page exceeds 256 KiB or Git cannot supply text hunks, inspect the
+commits directly. No truncated page is returned.
+
+Viewing a diff leaves the selection, review coverage and decision untouched.
+The separate `submit --allow-local-patch` path still requires a zero-context
+patch within 4 KiB. Ordinary status refreshes continue to work without Git.
 
 ### Try two advisers on one file
 

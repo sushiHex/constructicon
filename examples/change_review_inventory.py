@@ -20,6 +20,7 @@ from examples.change_review import (
 MAX_LISTING_BYTES = 64 * 1024
 MAX_PATH_LENGTH = 200
 MAX_PATCH_BYTES = 4 * 1024
+MAX_INSPECTION_BYTES = 32 * 1024
 SCOPE = "top-level public function and class names; AST inspection only"
 
 # Git producer references below use v2.53.0 (67ad42147a7acc2af6074753ebd03d904476118f).
@@ -126,13 +127,18 @@ def inventory(
     }
 
 
-def local_diff(repository: Path, report: dict[str, Any], path: str) -> str:
-    """Show one inventory member locally, outside the durable review protocol."""
+def _member(report: dict[str, Any], path: str) -> dict[str, Any]:
     item = next((row for row in report["files"] if row["path"] == path), None)
     if item is None:
         raise ValueError("inventory_diff_path: select an exact changed Python path")
     if any(item[side]["reason"] == "unsupported_mode" for side in ("before", "after")):
         raise ValueError("inventory_diff_mode: expected ordinary files or absence")
+    return item
+
+
+def local_diff(repository: Path, report: dict[str, Any], path: str) -> str:
+    """Show one inventory member locally, outside the durable review protocol."""
+    _member(report, path)
     patch = bounded_patch(repository, report["before_commit"], report["after_commit"], path)
     return render_local_patch(patch)
 
@@ -141,21 +147,43 @@ def bounded_patch(
     repository: Path, before_commit: str, after_commit: str, path: str, *, retained: bool = False,
 ) -> bytes:
     """Read one validated path at two validated commits."""
+    return _diff(repository, before_commit, after_commit, path, stable=retained, context=False)
+
+
+def inspect_patch(repository: Path, report: dict[str, Any], path: str) -> bytes:
+    """Read a complete contextual diff for private inspection only."""
+    item = _member(report, path)
+    before, after = report["before_commit"], report["after_commit"]
+    width = validate_review_commits(repository, before, after, max_stdout=128)
+    for side, commit in (("before", before), ("after", after)):
+        entry = _side(repository, commit, path, width)
+        if entry["reason"] == "unsupported_mode":
+            raise ValueError("inventory_diff_mode: expected ordinary files or absence")
+        if entry != item[side]:
+            raise ValueError("inventory_diff_mismatch: committed file differs from inventory")
+    return _diff(repository, before, after, path, stable=True, context=True)
+
+
+def _diff(
+    repository: Path, before_commit: str, after_commit: str, path: str,
+    *, stable: bool, context: bool,
+) -> bytes:
     stable_options = (
         "--ignore-submodules=none", "--inter-hunk-context=0", "--diff-algorithm=myers",
         "--no-indent-heuristic", "--full-index", "--src-prefix=a/", "--dst-prefix=b/",
-    ) if retained else ()
+    ) if stable else ()
     patch = git(
         repository, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-        "--no-relative", "--no-color", "--unified=0", *stable_options,
+        "--no-relative", "--no-color", "--unified=3" if context else "--unified=0",
+        *stable_options,
         before_commit, after_commit, "--", ":(top,literal)" + path,
-        literal_paths=False, max_stdout=MAX_PATCH_BYTES,
+        literal_paths=False, max_stdout=MAX_INSPECTION_BYTES if context else MAX_PATCH_BYTES,
     )
     # Git v2.53.0 xdiff/xutils.c:391-398 starts two-way hunks with "@@ -".
     # diff.c:1701,1885,2414 handles that header. Color is disabled above.
-    if b"\n@@ " not in patch or (retained and b"\0" in patch):
+    if b"\n@@ " not in patch or (stable and b"\0" in patch):
         raise ValueError("inventory_diff_unavailable: no text hunks")
-    if retained:
+    if stable:
         try:
             patch.decode("utf-8")
         except UnicodeDecodeError as error:

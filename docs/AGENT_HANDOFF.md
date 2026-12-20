@@ -16,6 +16,30 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Review gaps and the first blind comparison (#627, #632–634)
+
+The batch CLI holds one query-only journal view during synchronous
+observation. A concurrent commit becomes visible to the next observation.
+On copies of the same 12-request journal, median CLI refresh with an
+assessment fell from 10.53 s at `92876f1` to 4.37 s across three runs
+per version. One fresh submission took 87.86 s and its counterpart
+81.32 s under concurrent Windows load. Reports matched apart from
+generation time. Replaying the original key retained one run, 62 events
+and 12 requests. Worker time still dominates submission.
+
+[Private inspection](CHANGE_REVIEW.md#inspect-a-gap-locally) displayed all
+19 oversized patches beyond the submission limit in the 60 changes ending
+at `18dc3f7`, plus the batch adapter in #631. Viewing them adds no review
+credit. On #631 the report exposed that omitted adapter and prompted
+direct inspection. No defect was attributed to the observation.
+
+In the [two-change pilot](https://github.com/sushiHex/constructicon/issues/634#issuecomment-7886738764),
+both blind reviewers found all three seeded regressions and cleared five
+clean controls. Independent checks confirmed their examples. One exchange
+added 44,808 reported tokens and no verified finding. Blind recall was
+already perfect, budgets differed and the second route did not attest its
+served model. This leaves the equal-budget question open.
+
 ## Local review and paired recipe (#626–629)
 
 [Open a change](CHANGE_REVIEW.md#open-a-change) projects one inventory and

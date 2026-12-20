@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from html import escape
 from typing import TYPE_CHECKING, Any
+from unicodedata import category
 
 if TYPE_CHECKING:
     from examples.change_review_report import Report
@@ -36,12 +38,45 @@ h2{font-size:1.1rem;margin:0}p{margin:.4rem 0}
 .next{background:#ffe5c5;border-left:6px solid #dd6419}
 .row{border-top:1px solid #e0e5df;font-size:.92rem}.row>div{flex:1;min-width:0}
 .row>div:first-child{flex:1.4}small{display:block;color:#4b6666}
-strong,code,p{overflow-wrap:anywhere}
+strong,code,p,h1{overflow-wrap:anywhere}section>div,footer code{min-width:0}
 svg{width:30px;height:26px;vertical-align:middle;margin-right:.5rem}
 .ok{color:#09684e}.gap{color:#924005}.tag{background:#275154;padding:.4rem .8rem;border-radius:8px}
 @media(max-width:660px){section,.row{display:block}article,section{padding:1rem}
 .row>div{margin:.35rem 0}.tag{display:inline-block;margin-top:.5rem}header{font-size:.72rem}}
 """
+
+
+_HEAD = """<!doctype html><html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width,initial-scale=1">"""
+
+
+def render_patch(listing: dict[str, Any], path: str, patch: bytes) -> str:
+    """Present untrusted source as text. Show control characters explicitly."""
+    def visible(text: str) -> str:
+        return escape("".join(
+            ascii(c)[1:-1] if category(c) in {"Cc", "Cf", "Zl", "Zp"} and c != "\t" else c
+            for c in text
+        ))
+
+    lines = []
+    for line in patch.decode("utf-8").split("\n"):
+        kind = {"+": "add", "-": "del", "@": "hunk"}.get(line[:1])
+        text = visible(line)
+        lines.append(f'<span class="{kind}">{text}</span>' if kind else text)
+    body = "\n".join(lines)
+    return f"""{_HEAD}
+<title>Private diff · {visible(path)}</title><style>{_STYLE}
+pre{{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;margin:0;padding:1rem;
+font:14px/1.5 monospace}}.add{{background:#ddf8ea}}.del{{background:#ffebe5}}
+.hunk{{color:#2550a0;background:#edf4ff}}</style>
+<header>Constructicon / Private diff <span>{len(patch):,} bytes · 3 lines of context</span></header>
+<main><section><div><small>Committed Python change</small><h1>{visible(path)}</h1>
+<p>Before <code>{escape(listing["before_commit"])}</code></p>
+<p>After <code>{escape(listing["after_commit"])}</code></p></div></section>
+<article class="next">Local inspection only. Review coverage is unchanged.
+Treat the diff as untrusted text.</article><pre>{body}</pre></main>
+<footer>Contextual patch SHA-256 <code>{sha256(patch).hexdigest()}</code></footer></html>"""
 
 
 def _icon(role: str) -> str:
@@ -82,6 +117,8 @@ def render(report: Report, names: dict[str, str], notes: dict[str, Any] | None,
         if not branch:
             inspection = "Outside run"
             branch = f'<span class="gap">{t.coverage.title()}</span>'
+        if names and t.evidence == "partial_patch":
+            branch += '<p>Try <code>--format html --private inspect --path …</code></p>'
         rows.append(
             f'<article class="row"><div><small>{i:02} / {change}</small><strong>{label}</strong>'
             f'</div><div>{_icon("inspect")}{inspection}<small>{t.evidence.replace("_", " ")}'
@@ -136,9 +173,7 @@ def render(report: Report, names: dict[str, str], notes: dict[str, Any] | None,
     count = report.changed if report.changed is not None else "?"
     event = report.through_event_seq if report.through_event_seq is not None else "—"
     mode = "Private" if names or notes or replies else "Redacted"
-    return f"""<!doctype html><html lang="en"><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+    return f"""{_HEAD}
 <title>Change review · {pair}</title><style>{_STYLE}</style>
 <header><span>Constructicon / {mode} snapshot</span>
 <span>{pair} · Event {event} · {stamp}</span></header>

@@ -21,9 +21,8 @@ from constructicon.core.run import RunStatus
 from examples import change_review_assessment as assessment
 from examples import change_review_batch as batch
 from examples import change_review_crew as crew
-from examples.change_review import assemble
 from examples.change_review_added import ADDED_SCOPE
-from examples.change_review_inventory import inventory
+from examples.change_review_inventory import inspect_patch, inventory
 
 Data = dict[str, Any]
 Commit = Annotated[str, Field(pattern=r"^(?:[a-f0-9]{40}|[a-f0-9]{64})$")]
@@ -316,7 +315,7 @@ async def _observe(args: argparse.Namespace, snapshot: Data | None) -> Data | No
         return None
     elif not (args.state / "review.db").is_file():
         raise ValueError("review_store_missing")
-    system, control = assemble(args.state / "review.db")
+    system, control, journal = batch.assemble_batch(args.state / "review.db")
     try:
         if args.command == "submit":
             return await crew.submit(system, control, change, key=args.key)
@@ -326,11 +325,19 @@ async def _observe(args: argparse.Namespace, snapshot: Data | None) -> Data | No
                 advice=args.advice, key=args.key,
             )
         run_id = RunId(args.run_id)
-        manifest = system.manifest_for_run(run_id)
-        reader = (crew if manifest and manifest.source_graph.name == crew.ROOT_NAME else batch)
-        return reader.observe(system, control, run_id)
+        with journal.observation():
+            manifest = system.manifest_for_run(run_id)
+            reader = crew if manifest and manifest.source_graph.name == crew.ROOT_NAME else batch
+            return reader.observe(system, control, run_id)
     finally:
         await control.shutdown()
+
+
+def _encoded(output: str) -> bytes:
+    data = output.encode()
+    if len(data) > batch.MAX_RESPONSE_BYTES:
+        raise ValueError("report_too_large")
+    return data
 
 
 async def execute(args: argparse.Namespace) -> tuple[bytes, int]:
@@ -340,6 +347,16 @@ async def execute(args: argparse.Namespace) -> tuple[bytes, int]:
     if args.private and args.format != "html":
         raise ValueError("private_html_only")
     snapshot, scope = _open(args) if args.command == "open" else _snapshot(args.state)
+    if args.command == "inspect":
+        from examples.change_review_html import render_patch
+
+        if not args.private:
+            raise ValueError("private_html_only")
+        if not snapshot or scope != "known":
+            raise ValueError("inventory_required")
+        listing = snapshot["inventory"]
+        patch = inspect_patch(Path(snapshot["repository"]), listing, args.path)
+        return _encoded(render_patch(listing, args.path, patch)), 0
     decision = None
     if getattr(args, "assessment", None):
         decision = _load(args.assessment, assessment.MAX_ASSESSMENT_BYTES)
@@ -365,9 +382,7 @@ async def execute(args: argparse.Namespace) -> tuple[bytes, int]:
         output = render(report, names, decision if args.private else None, replies)
     else:
         output = canonical_json(report) + "\n"
-    data = output.encode()
-    if len(data) > batch.MAX_RESPONSE_BYTES:
-        raise ValueError("report_too_large")
+    data = _encoded(output)
     failed = report.status in {"failed", "cancelled"}
     return data, 1 if failed else 2 if report.partial or report.scope != "known" else 0
 
@@ -383,6 +398,8 @@ def main(argv: list[str] | None = None) -> int:
     start.add_argument("--repository", type=Path, required=True)
     start.add_argument("--before-commit", required=True)
     start.add_argument("--after-commit", required=True)
+    inspect = commands.add_parser("inspect", help="view a pinned diff with --format html --private")
+    inspect.add_argument("--path", required=True)
     submit = commands.add_parser("submit", help="use every path in selection.json")
     submit.add_argument("--key", required=True)
     submit.add_argument("--allow-local-patch", action="store_true")
@@ -414,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
             reason = "control.idempotency.conflict"
         elif not re.fullmatch(
             r"(?:batch|crew|review|inventory|selection|assessment|document|report|source|private)"
-            r"_[a-z_]{1,60}", reason,
+            r"_[a-z_]{1,60}(?:utf8)?", reason,
         ):
             reason = "file_exists" if isinstance(error, FileExistsError) else "report_error"
         print(json.dumps({"error": reason}), file=sys.stderr)

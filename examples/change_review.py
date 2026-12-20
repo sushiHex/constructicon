@@ -295,7 +295,10 @@ def review_graph(
 
 
 def assemble(db: Path) -> tuple[Constructicon, ControlPlane]:
-    journal = SqliteJournal(db)
+    return assemble_local(SqliteJournal(db))
+
+
+def assemble_local(journal: SqliteJournal) -> tuple[Constructicon, ControlPlane]:
     mailbox = MailboxChannel(journal, channel_id=CHANNEL_ID)
     system = Constructicon(
         journal=journal, capabilities={CHANNEL_ID: mailbox},
