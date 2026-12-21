@@ -16,6 +16,33 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Selection and recovery on larger changes (#639, #640, #589)
+
+Opening #638 found all 18 changed Python paths. Selecting 16 left two
+visible gaps on reopen. Above 16 paths the selection starts empty.
+The inventory stops at 64 paths or the existing byte limits. A parked
+request is still unanswered, and a partial patch still needs inspection.
+
+Record queries now prove the run without copying a graph they discard.
+Callers receiving a world still get isolated mutable data. On the #631
+12-file submission, three alternating Windows pairs against `e9d411f`
+gave medians of 45.90 s before and 44.77 s after. One pair regressed.
+The reports matched except for generation time. Each had one run, 62
+events and 12 request effects. The copy removal is verified. A repeatable
+end-to-end speedup remains unproven.
+
+The [crash regression](../tests/e2e/test_change_review_batch_example.py)
+interrupts the second of three replies after its message is stored. Exact
+recovery preserves message identities and effects, and a further replay
+changes no durable rows. A changed payload on a separate copy conflicts.
+
+The [offline custody test](../tests/test_source_review_window.py) reaches
+qualification with synthetic startup evidence and a provisioned-only
+store. Qualification refuses the unsealed evidence and withdrawal succeeds
+without opening a credential or reserving a slot. Host checks and store
+operations are substituted. Physical custody and live dispatch remain
+unverified.
+
 ## Durable review execution (#636, #637, #589)
 
 In a matched Windows pair, submitting the 12 selected files of #631 took

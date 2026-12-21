@@ -869,7 +869,8 @@ def validated_run_fence(
     row: sqlite3.Row,
     *, disposal_proofs: DisposalReadProofs | None = None,
 ) -> tuple[ValidatedRunWorld, int | None, str | None]:
-    return _validated_run_fence(connection, row, disposal_proofs=disposal_proofs)
+    world, seq, kind = _validated_run_fence(connection, row, disposal_proofs=disposal_proofs)
+    return _detached_world(connection, world), seq, kind
 
 
 def _validated_run_fence(
@@ -897,7 +898,7 @@ def _validated_run_fence(
     if creator is not None and _world_proof_key(row) == _world_proof_key(creator[0]):
         world = creator[1]
     else:
-        world = validated_run_world(connection, row)
+        world = _prove_run_world(connection, row)
     if world.run_id != durable.run_id:
         raise JournalDamaged(f"run {durable.run_id!r} contradicts its immutable world")
     validated_event_fence(
@@ -938,7 +939,7 @@ def validate_run_fact_inventory(connection: sqlite3.Connection) -> int:
         "SELECT " + RUN_PROJECTION_COLUMNS + RUN_PROJECTION_JOINS + " ORDER BY r.run_id"
     ).fetchall()
     for row in rows:
-        validated_run_fence(connection, row)
+        _validated_run_fence(connection, row)
     return resume_attempt_count
 
 
@@ -949,10 +950,12 @@ def validated_run_projection(
     observe: Callable[[], datetime],
     decode_record: Callable[[sqlite3.Row], RunRecord] | None = None,
     disposal_proofs: DisposalReadProofs | None = None,
-) -> tuple[RunRecord, ValidatedRunWorld, int | None, str | None]:
+) -> tuple[RunRecord, int | None, str | None]:
     """Project one run through world, relational, and lifecycle proof once."""
 
-    world, event_seq, event_kind = validated_run_fence(
+    # Record readers need only the identity check. Keep the cached world
+    # private and avoid copying both graphs just to discard them.
+    world, event_seq, event_kind = _validated_run_fence(
         connection, row, disposal_proofs=disposal_proofs,
     )
     record = (
@@ -962,7 +965,7 @@ def validated_run_projection(
     )
     if world.run_id != record.run_id:
         raise JournalDamaged(f"run {record.run_id!r} contradicts its immutable world")
-    return record, world, event_seq, event_kind
+    return record, event_seq, event_kind
 
 
 def run_projection_for_id(
@@ -971,7 +974,7 @@ def run_projection_for_id(
     *,
     observe: Callable[[], datetime],
     disposal_proofs: DisposalReadProofs | None = None,
-) -> tuple[RunRecord, ValidatedRunWorld, int | None, str | None] | None:
+) -> tuple[RunRecord, int | None, str | None] | None:
     """Identity-first exact run lookup through the shared world projector."""
 
     register_run_origin_guard(connection)
@@ -1016,7 +1019,8 @@ def run_facts_for_id(
     if row is None:
         validate_no_orphan_run_facts(connection)
         return None
-    return _validated_run_fence(connection, row, creator=creator)
+    world, seq, kind = _validated_run_fence(connection, row, creator=creator)
+    return _detached_world(connection, world), seq, kind
 
 
 def validated_run_world(
@@ -1025,7 +1029,10 @@ def validated_run_world(
 ) -> ValidatedRunWorld:
     """Reuse a successful world proof only inside its owning read snapshot."""
 
-    world = _prove_run_world(connection, row)
+    return _detached_world(connection, _prove_run_world(connection, row))
+
+
+def _detached_world(connection: sqlite3.Connection, world: ValidatedRunWorld) -> ValidatedRunWorld:
     # Only a memoized world needs isolation from the caller's mutable mappings.
     return deepcopy(world) if _read_snapshot_proofs(connection) is not None else world
 

@@ -133,6 +133,21 @@ def test_creator_identity_proves_the_world_without_copying_its_graph(
         assert connection_counts(calls, connection) == {run_id: 1}
 
 
+def test_run_records_prove_the_world_without_copying_or_exposing_it(
+    created_worlds, journal, monkeypatch,
+):
+    run_id, _ = created_worlds
+    calls = count_uncached(monkeypatch)
+    monkeypatch.setattr(runs, "deepcopy", lambda _: pytest.fail("copied a discarded world"))
+    with journal._read() as connection:
+        record, seq, kind = runs.run_projection_for_id(connection, run_id, observe=journal._now)
+        assert record.run_id == run_id and seq > 0 and kind == "RunSucceeded"
+        assert connection_counts(calls, connection) == {run_id: 1}
+    assert journal.run_record(run_id) == record
+    assert run_id in {item.run_id for item in journal.run_records()}
+    assert journal.latest_run_key() is not None
+
+
 def test_publish_and_hit_copies_protect_nested_inputs_manifest_and_creation_plan(
     created_worlds, journal, monkeypatch,
 ) -> None:
@@ -153,6 +168,12 @@ def test_publish_and_hit_copies_protect_nested_inputs_manifest_and_creation_plan
             value.creation_plan.manifest.source_graph.connections[0].map["poison"] = "x.y"
 
         poison(first)
+        poison(runs.run_facts_for_id(connection, run_id)[0])
+        projection = connection.execute(
+            "SELECT " + runs.RUN_PROJECTION_COLUMNS + runs.RUN_PROJECTION_JOINS
+            + " WHERE r.run_id = ?", (run_id,),
+        ).fetchone()
+        poison(runs.validated_run_fence(connection, projection)[0])
         for _ in range(2):
             subsequent = runs.validated_run_world(connection, row)
             assert subsequent.inputs == expected_inputs
@@ -274,7 +295,7 @@ def test_external_commit_is_real_while_old_view_and_second_view_remain_distinct(
             )
             committed = writer.latest_terminal_event(run_id)
             assert committed is not None and committed.kind == "RunFailed"
-            assert committed.seq == old[2] + 1
+            assert committed.seq == old[1] + 1
             # Independent fresh connection: prove both the exact row and its
             # positive seal exist before releasing the reader's older WAL view.
             with writer._read() as witness:
@@ -303,7 +324,7 @@ def test_external_commit_is_real_while_old_view_and_second_view_remain_distinct(
             assert second_proofs is not None and second_proofs is not first_proofs
             fresh = runs.run_projection_for_id(connection, run_id, observe=journal._now)
             assert fresh is not None and fresh[0].status is RunStatus.FAILED
-            assert fresh[2] == committed.seq
+            assert fresh[1] == committed.seq
             assert connection_counts(calls, connection) == {run_id: 2}
             assert saved_context.run(snapshots._read_snapshot_proofs, connection) is None
             replayed = saved_context.run(

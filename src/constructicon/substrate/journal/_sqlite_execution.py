@@ -658,7 +658,7 @@ class _SqliteExecutionMixin:
             projection = run_projection_for_id(conn, run_id, observe=self._now)
             if projection is None:
                 return None
-            record, _world, _event_seq, _event_kind = projection
+            record, _event_seq, _event_kind = projection
             return RunState(
                 status=record.status,
                 liveness=record.liveness,
