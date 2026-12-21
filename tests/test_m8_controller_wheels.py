@@ -233,8 +233,9 @@ def test_isolated_controller_proof_contains_no_network_acquisition() -> None:
     import inspect
 
     from tests.test_m8_controller_env import (
+        stage_locked_controller,
         test_the_staged_controller_imports_under_isolated_python,
     )
 
-    source = inspect.getsource(test_the_staged_controller_imports_under_isolated_python)
-    assert "urlopen" not in source
+    for step in (stage_locked_controller, test_the_staged_controller_imports_under_isolated_python):
+        assert "urlopen" not in inspect.getsource(step)

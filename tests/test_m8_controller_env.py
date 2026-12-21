@@ -835,13 +835,8 @@ def test_the_package_follows_the_named_commit(
 # --- the verify lane: the locked wheels under the host's interpreter version -----------
 
 
-def test_the_staged_controller_imports_under_isolated_python(tmp_path: Path) -> None:
-    """Every PROOF_MODULES import resolves inside a copy of the tree, under 3.12 -I -S -B."""
-
-    if not os.environ.get("M8_CONTROLLER_REQUIRED"):
-        pytest.skip("the controller proof runs only in its verify-lane step")
-    python = Path("/usr/bin/python3.12")
-    assert sys.platform == "linux" and python.exists(), "the proof needs the host interpreter"
+def stage_locked_controller(staged: Path) -> None:
+    """Materialize the tracked package and the exact validated host wheels."""
     glibc = artifacts.host_glibc()
     selected = selected_wheels(checkout(artifacts.LOCK), glibc)
     prepared = os.environ.get("M8_CONTROLLER_WHEELS")
@@ -858,8 +853,18 @@ def test_the_staged_controller_imports_under_isolated_python(tmp_path: Path) -> 
     ).stdout.decode().split("\0")[:-1]  # fmt: skip
     blobs = {path: (REPOSITORY / path).read_bytes() for path in tracked}
     entries, _ = artifacts.controller_entries(blobs, planned)
-    staged, copy = tmp_path / "staged", tmp_path / "controller"
     artifacts.materialize(entries, staged, artifacts.controller_contents(archives))
+
+
+def test_the_staged_controller_imports_under_isolated_python(tmp_path: Path) -> None:
+    """Every PROOF_MODULES import resolves inside a copy of the tree, under 3.12 -I -S -B."""
+
+    if not os.environ.get("M8_CONTROLLER_REQUIRED"):
+        pytest.skip("the controller proof runs only in its verify-lane step")
+    python = Path("/usr/bin/python3.12")
+    assert sys.platform == "linux" and python.exists(), "the proof needs the host interpreter"
+    staged, copy = tmp_path / "staged", tmp_path / "controller"
+    stage_locked_controller(staged)
     subprocess.run(
         ["/usr/bin/cp", "-R", "-P", "--preserve=mode", "--no-target-directory", str(staged),
          str(copy)], check=True, timeout=120,

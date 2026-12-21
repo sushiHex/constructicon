@@ -16,6 +16,25 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Installed preparation under real Linux ownership (#589)
+
+The [prepare-only entry](../src/constructicon/api/source_review_preparation.py)
+runs under the existing maintenance helper. The [Linux proof](../tests/substrate/test_source_review_linux.py)
+uses an isolated mount namespace, a controller built from tracked files and
+locked wheels, a private service-owned parent and a disposable generation-one
+store. The child checks the boot, installation, inherited lock and store.
+A different store identity refused before staging was consumed.
+
+Killing the child after registration left the input on disk. Before starting
+another child, the test reacquired the lock and verified the original store
+and withdrawal without rewriting either. A fresh service process withdrew
+the same window and consumed the matching input. Changed input is retained.
+An incomplete registration or evidence of a run requires separate handling.
+
+This proves preparation and cleanup on a disposable fixture. It does not
+qualify the deployed controller, cross-host transfer, credentials or dispatch.
+No provider was assembled. Keep the live route disabled.
+
 ## Selection and recovery on larger changes (#639, #640, #589)
 
 Opening #638 found all 18 changed Python paths. Selecting 16 left two

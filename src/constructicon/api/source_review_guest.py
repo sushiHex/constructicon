@@ -145,6 +145,17 @@ def prepare_staged(
     directory: Path, request: source.SourceReviewInput, parent: Path,
 ) -> SourceReviewCustody:
     """Consume the fixed transport leaf in a trusted, private staging directory."""
+    document = read_staged(directory, request)
+    custody = prepare_document(
+        document, parent, size=request.document_bytes, sha256=request.document_sha256,
+        commit=request.review_commit,
+    )
+    consume_staged(directory)
+    return custody
+
+
+def read_staged(directory: Path, request: source.SourceReviewInput) -> bytes:
+    """Read the only permitted staging leaf, including after interruption."""
     leaf = directory / DOCUMENT_NAME
     info = directory.lstat()
     if (directory != directory.resolve(strict=True) or not stat.S_ISDIR(info.st_mode)
@@ -159,14 +170,12 @@ def prepare_staged(
     with leaf.open("rb") as stream:
         if not os.path.samestat(staged, os.fstat(stream.fileno())):
             raise ContractViolation("staged source document changed")
-        document = stream.read(request.document_bytes + 1)
-    custody = prepare_document(
-        document, parent, size=request.document_bytes, sha256=request.document_sha256,
-        commit=request.review_commit,
-    )
-    leaf.unlink()
+        return stream.read(request.document_bytes + 1)
+
+
+def consume_staged(directory: Path) -> None:
+    (directory / DOCUMENT_NAME).unlink()
     _sync_directory(directory)
-    return custody
 
 
 @dataclass(frozen=True)
