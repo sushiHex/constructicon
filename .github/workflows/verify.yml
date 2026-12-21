@@ -179,6 +179,17 @@ jobs:
         env:
           UV_PROJECT_ENVIRONMENT: .venv312
         run: uv run --locked --python 3.12 pytest tests/api/test_channel_introspection.py -q
+      - name: Prove installed preparation and withdrawal under the service UID
+        # Hide /opt only in the disposable namespace. Use system Python since
+        # the hosted tool cache can itself live under /opt.
+        run: |
+          sudo -n -H env PYTHONPATH="$PWD/src:$PWD/.venv312/lib/python3.12/site-packages" \
+            M8_CONTROLLER_WHEELS="$RUNNER_TEMP/m8-controller-wheels" \
+            M8_SOURCE_PREPARATION_REQUIRED=1 \
+            unshare --mount --propagation private sh -ec '
+              mount -t tmpfs -o mode=0755,nodev,nosuid tmpfs /opt
+              exec /usr/bin/python3.12 -B -S -m pytest -q -p no:cacheprovider tests/substrate/test_source_review_linux.py
+            '
 
   # The portable mutation inventories, one job each, so one failure never hides
   # another. tests/test_mutation_inventories.py holds every inventory to exactly
