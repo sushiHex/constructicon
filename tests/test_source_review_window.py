@@ -1,17 +1,26 @@
 """No process before admission. No slot before observed qualification."""
 
+import json
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from scripts.ops import m9_owner_approval
 from scripts.ops import source_review_window as window
+from scripts.ops.source_review_store import DedicatedSourceStore
 
+from constructicon.api import source_review_assembly, source_review_operator
 from constructicon.api.source_review_record import SourceReviewRecord, issue
+from constructicon.core.errors import ContractViolation
 from constructicon.core.grants import EffectiveGrants
+from constructicon.substrate.executors import claude_host, operator_store
 from tests.api.test_source_review_record import selected_record
 from tests.e2e.test_source_review_rehearsal import AFTER, _subject
+from tests.operator_store_world import StoreWorld
+from tests.substrate.test_claude_host import case as case
+from tests.substrate.test_claude_host import seal
 
 
 @dataclass
@@ -92,3 +101,85 @@ async def test_source_window_stops_before_transfer(tmp_path, monkeypatch, fault)
     assert (parent / "active").exists() == (fault in {"busy", "withdrawal"})
     if fault == "busy":
         assert (parent / "active").read_bytes() == b"another"
+
+
+async def test_provisioned_only_window_withdraws_before_any_permit(tmp_path, monkeypatch, case):
+    """Exercise the planned custody stop with synthetic host and store observations."""
+    config, evidence, path = case
+    seal(evidence, path)  # Valid startup evidence, but not sealed by generation one.
+    world = StoreWorld(tmp_path)
+    world.exclusive = True
+    world.credential = None
+    world.mode = world.conformance = operator_store.UNQUALIFIED_REVISION
+    world.write_descriptor(1)
+    del world.metadata["active.json"]
+    world.install(monkeypatch)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("crossed the credential, permit or delivery boundary")
+
+    monkeypatch.setattr(operator_store, "_open_credential_fd", forbidden)
+    monkeypatch.setattr(operator_store, "_create_credential_fd", forbidden)
+    monkeypatch.setattr(window, "_claim_slot", forbidden)
+    binding = world.binding(world.sealed_for(1))
+    parent = tmp_path / "private"
+    parent.mkdir(mode=0o700)
+    host = claude_host.ClaudeHostSession(
+        tmp_path / "launch-config.json", config.configuration_sha256, world.root, world.key,
+        tmp_path / "sealed", path, tmp_path / "unused",
+    )
+    operator = source_review_operator.SourceReviewOperator(host, parent, "boot", "install")
+    if os.name == "nt":
+        monkeypatch.setattr(m9_owner_approval, "_check_windows_acl", lambda *a, **kw: None)
+    for module in (source_review_assembly, claude_host):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(claude_host, "os", SimpleNamespace(getuid=lambda: 1001))
+    monkeypatch.setattr(claude_host, "_sealed_file", lambda *_: binding.sealed)
+    monkeypatch.setattr(window, "require_source_review_host", lambda **kw: None)
+    monkeypatch.setattr(
+        source_review_operator, "require_source_review_observation", lambda **kw: None,
+    )
+    subject = _subject(tmp_path, AFTER)
+    selected = window.selection(
+        subject, EffectiveGrants.model_validate(selected_record()["grants"]),
+        controller="a" * 40, runtime=str(config.runtime_digest), host_key_alias="fixture",
+    )
+    expiry = datetime.now(UTC) + timedelta(hours=1)
+    record = SourceReviewRecord.from_bytes(issue(selected, not_after=expiry))
+    record_path = parent / "record"
+    record_path.write_bytes(record.raw)
+    phases = []
+
+    def transfer(document, request, alias):
+        stage = tmp_path / "stage"
+        stage.mkdir(mode=0o700)
+        leaf = stage / "review.txt"
+        leaf.write_bytes(document)
+        leaf.chmod(0o600)
+        return stage
+
+    async def command(raw, *, staged):
+        phases.append(json.loads(raw)["phase"])
+        assert phases in (["prepare"], ["prepare", "qualify"])
+        return await source_review_operator.source_command(operator, raw, staged=staged)
+
+    refusal = "Claude startup evidence is not sealed by this generation"
+    with pytest.raises(ContractViolation, match=refusal):
+        await window.run_window(
+            subject, parent, record_path=record_path, record_sha256=record.sha256,
+            store=DedicatedSourceStore(binding, 1), transfer=transfer, command=command,
+            collect=forbidden, selected=selected, controller=selected["controller"],
+            boot=operator.boot, installation=operator.installation,
+        )
+    assert phases == ["prepare", "qualify"]
+    custody, = parent.glob("*/withdrawn")
+    assert not list((tmp_path / "stage").iterdir())
+    assert not any((custody.parent / name).exists() for name in (
+        "review.sqlite", "intent.json", "attempt.json", "reply.json",
+    ))
+    assert not list(parent.glob("selection-*")) and not (parent / "active").exists()
+    assert (parent / ("suspended-" + record.sha256)).is_file()
+    receipt = json.loads((parent / ("withdrawal-" + record.sha256)).read_bytes())
+    assert receipt["generation_floor"] == 1
+    assert world.events.count("lock") == 2 and world.holder is None
+    assert not world.credential_opens

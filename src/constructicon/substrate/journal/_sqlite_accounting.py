@@ -124,7 +124,7 @@ def capability_accounting_snapshot(
         if histories:
             raise JournalDamaged("capability accounting facts have no retained run")
         return None
-    record, _world, latest, _kind = projection
+    record, latest, _kind = projection
     latest_seq = latest or 0
     cut = latest_seq if through_event_seq is None else through_event_seq
     era = require_accounting_era(connection, accounting_run_row(connection, run_id))

@@ -65,7 +65,6 @@ from constructicon.substrate.journal._sqlite_runs import (
     RUN_LIFECYCLE_ANOMALY,
     RUN_PROJECTION_COLUMNS,
     RUN_PROJECTION_JOINS,
-    ValidatedRunWorld,
     register_run_origin_guard,
     run_facts_for_id,
     run_record_from_row,
@@ -138,7 +137,7 @@ class _SqliteQueriesMixin:
             projection = self._run_projection_for_id(connection, run_id)
             if projection is None:
                 return None
-            record, _world, _event_seq, _event_kind = projection
+            record, _event_seq, _event_kind = projection
             return record
 
     def run_head(self, run_id: RunId) -> RunHead | None:
@@ -146,7 +145,7 @@ class _SqliteQueriesMixin:
             projection = self._run_projection_for_id(connection, run_id)
             if projection is None:
                 return None
-            record, _world, event_seq, event_kind = projection
+            record, event_seq, event_kind = projection
             return RunHead(
                 record=record,
                 event_seq=event_seq or 0,
@@ -215,7 +214,7 @@ class _SqliteQueriesMixin:
             if row is None:
                 validate_no_orphan_run_facts(connection)
                 return None
-            record, _world, _event_seq, _event_kind = self._validated_run_projection(
+            record, _event_seq, _event_kind = self._validated_run_projection(
                 connection,
                 row,
             )
@@ -265,7 +264,7 @@ class _SqliteQueriesMixin:
             projection = self._run_projection_for_id(connection, run_id)
             if projection is None:
                 return None
-            record, _world, _event_seq, _event_kind = projection
+            record, _event_seq, _event_kind = projection
             return record.origin
 
     def event(self, run_id: RunId, seq: int) -> JournalEvent | None:
@@ -293,7 +292,7 @@ class _SqliteQueriesMixin:
             if row is None:
                 validate_no_orphan_run_facts(connection)
                 return None
-            record, _world, event_seq, event_kind = self._validated_run_projection(
+            record, event_seq, event_kind = self._validated_run_projection(
                 connection,
                 row,
             )
@@ -363,7 +362,7 @@ class _SqliteQueriesMixin:
             projections = [(row, *self._validated_run_projection(connection, row)) for row in rows]
 
         waits: list[ParkedWait] = []
-        for row, record, _world, event_seq, event_kind in projections:
+        for row, record, event_seq, event_kind in projections:
             if record.status is not RunStatus.PARKED or event_kind != "RunParked":
                 raise JournalDamaged(f"run {record.run_id!r} contradicts its durable lifecycle")
             assert event_seq is not None
@@ -769,7 +768,7 @@ class _SqliteQueriesMixin:
         self,
         connection: sqlite3.Connection,
         run_id: RunId,
-    ) -> tuple[RunRecord, ValidatedRunWorld, int | None, str | None] | None:
+    ) -> tuple[RunRecord, int | None, str | None] | None:
         register_run_origin_guard(connection)
         row = connection.execute(
             "SELECT " + RUN_PROJECTION_COLUMNS + RUN_PROJECTION_JOINS + " WHERE r.run_id = ?",
@@ -789,7 +788,7 @@ class _SqliteQueriesMixin:
         self,
         connection: sqlite3.Connection,
         row: sqlite3.Row,
-    ) -> tuple[RunRecord, ValidatedRunWorld, int | None, str | None]:
+    ) -> tuple[RunRecord, int | None, str | None]:
         """Keep the testable row hook while sharing every proof law."""
 
         return validated_run_projection(

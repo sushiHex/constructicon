@@ -8,7 +8,12 @@ import pytest
 from examples import change_review_report as report
 from examples.change_review import SOURCE_BYTES
 from examples.change_review_html import ACTIONS, render
-from examples.change_review_inventory import MAX_INSPECTION_BYTES, bounded_patch, inspect_patch
+from examples.change_review_inventory import (
+    MAX_INSPECTION_BYTES,
+    MAX_INVENTORY_PATHS,
+    bounded_patch,
+    inspect_patch,
+)
 
 from tests.e2e.test_change_review_batch_example import entry, output, source_commits
 
@@ -212,8 +217,82 @@ def test_waiting_recovery_replay_and_exact_observation(tmp_path, capsys, monkeyp
     assert run(capsys, state, *args, code=2)["scope"] == "missing"
 
 
+def test_large_change_requires_selection_and_reopens_every_gap(tmp_path, capsys, monkeypatch):
+    names = [f"member-{index:02}.py" for index in range(18)]
+    big = b"#" * SOURCE_BYTES + b"\n"
+    pair = source_commits(
+        tmp_path, {names[0]: b"pass\n", names[1]: big, names[2]: b"pass\n"},
+        {names[0]: b"# edited\n", names[1]: big + b"# edited\n",
+         **{name: b"pass\n" for name in names[3:]}},
+    )
+    state = tmp_path / "case"
+    opened = start(capsys, state, pair)
+    assert opened["scope"] == "known" and opened["status"] == "no_run"
+    assert (opened["changed"], opened["selected"], opened["outside"]) == (18, 0, 18)
+    assert opened["run_id"] is None and opened["next_action"] == "choose_selection"
+    assert [t["coverage"] for t in opened["tracks"]] == [
+        "unselected", "uncertain", "excluded", *["unselected"] * 15,
+    ]
+    assert all(not t["advisers"] for t in opened["tracks"])
+    snapshot = (state / "inventory.json").read_bytes()
+    inventory = json.loads(snapshot)["snapshot"]["inventory"]
+    assert [row["path"] for row in inventory["files"]] == names
+    selection = state / "selection.json"
+    assert json.loads(selection.read_bytes()) == []
+    no_run = ("status", "--no-run")
+    private = run(capsys, state, "--format", "html", "--private", *no_run)
+    assert ACTIONS["choose_selection"] in private and "18 files outside any run" in private
+    assert all(name in private for name in names)
+    assert all(name not in json.dumps(opened) for name in names)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("rejected selection dispatched or refresh tried to do work")
+
+    submit = ("submit", "--key", "explicit")
+    with monkeypatch.context() as patch:
+        patch.setattr(report.batch, "execute", forbidden)
+        for invalid, reason in (
+            ([], "selection_invalid"),
+            (names[:17], "selection_path_count_exceeded"),
+            ([names[0], "missing.py"], "selection_invalid"),
+            ([names[0], names[0]], "selection_invalid"),
+            ([names[0], {}], "selection_invalid"),
+        ):
+            selection.write_text(json.dumps(invalid), encoding="utf-8")
+            assert run(capsys, state, *submit, code=1) == reason
+            assert not (state / "review.db").exists()
+
+    selection.write_text(json.dumps([names[-1], names[0]]), encoding="utf-8")
+    assert run(capsys, state, *no_run)["selected"] == 0
+    submitted = run(capsys, state, *submit)
+    assert (submitted["changed"], submitted["selected"], submitted["outside"]) == (18, 2, 16)
+    assert submitted["status"] == "parked" and submitted["next_action"] == "answer_request"
+    assert [t["file_id"] for t in submitted["tracks"]] == [t["file_id"] for t in opened["tracks"]]
+    for index, track in enumerate(submitted["tracks"]):
+        if index in (0, len(names) - 1):
+            assert track["coverage"] == "selected"
+            assert len(track["advisers"]) == 1 and track["advisers"][0]["request_id"]
+        else:
+            assert track == opened["tracks"][index]
+
+    selection.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr("examples.change_review.git", forbidden)
+    monkeypatch.setattr("examples.change_review_inventory.git", forbidden)
+    monkeypatch.setattr("constructicon.api.run_host.RunHost.recover", forbidden)
+    status = ("status", "--run-id", submitted["run_id"])
+    reopened = run(capsys, state, *status)
+    assert (reopened["changed"], reopened["selected"], reopened["outside"]) == (18, 2, 16)
+    assert reopened["tracks"] == submitted["tracks"]
+    assert reopened["through_event_seq"] == submitted["through_event_seq"]
+    assert (state / "inventory.json").read_bytes() == snapshot
+    public = run(capsys, state, "--format", "html", *status)
+    assert "16 files outside the run" in public and all(name not in public for name in names)
+
+
 def test_no_python_changes_are_distinct_from_refusal(tmp_path, capsys):
-    pair = source_commits(tmp_path, {}, {f"n{i}.py": b"" for i in range(17)})
+    pair = source_commits(
+        tmp_path, {}, {f"n{i}.py": b"" for i in range(MAX_INVENTORY_PATHS + 1)},
+    )
     state = tmp_path / "case"
     opened = start(capsys, state, pair, code=2)
     for view in [opened, run(capsys, state, "status", "--no-run", code=2)]:

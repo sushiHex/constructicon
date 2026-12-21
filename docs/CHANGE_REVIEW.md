@@ -33,10 +33,14 @@ hashes remain visible. Treat even redacted reports as local evidence.
 
 1. **Choose.** `inventory.json` retains the checkout, commits and changed
    Python paths. Edit only `selection.json`, a JSON list of exact paths.
-   It starts with eligible modified and added files. Remove paths to narrow
-   the request. For an oversized two-sided file, add its path and opt into
+   For a change of up to 16 Python paths, the selection starts with eligible
+   modified and added files. Remove paths to narrow it. For a larger change,
+   the report shows every path and starts with an empty selection. Add 1 to 16
+   exact paths from the private report or inventory. For an oversized
+   two-sided file, add its path and opt into
    `submit --allow-local-patch`. An uncertain patch can still fail preflight.
-   The command refuses an invalid selection as a whole. You can still
+   Empty selections, unknown paths, duplicates and selections above 16
+   refuse before dispatch. You can still
    [inspect the pinned diff](#inspect-a-gap-locally) outside the run.
 2. **Submit.** Use `review submit --key change-1`. Copy the returned
    `run_id` and one selected track's `file_id` into the commands below.
@@ -88,7 +92,9 @@ detects accidental edits. Keep all files under trusted local control.
 or inconsistent inventory preserves selected progress with unknown coverage.
 To attach an inventory to an existing batch, run `open` in its state directory
 with the original checkout and commits. Existing inventories and drafts are
-never overwritten. Above 16 paths, split the change or inspect it manually.
+never overwritten. Inventory covers up to 64 Python paths within the byte
+limits below. Above that path limit, choose a smaller commit range or inspect
+the pinned commits directly.
 Exit 0 means the report is available, 1 a refusal or failed run, 2 incomplete
 observation or unknown scope. Check `status`, `scope` and `next_action` even
 on exit 0. Use `review schema report` and `review schema assessment` for the
@@ -283,7 +289,7 @@ and up to 25 distinct top-level public function and class names, each clipped
 to 80 characters. `symbols_partial` discloses any clipping. Unknown symbol
 facts are null. Exit code 0 means the inventory was produced, including any
 per-side limitations. The command refuses invalid inputs and refuses a set
-beyond 16 paths, a path longer than 200 characters, a changed-path listing
+beyond 64 paths, a path longer than 200 characters, a changed-path listing
 beyond 64 KiB, or a report beyond 256 KiB. It does not execute source, run
 tests or follow imports. By default batch submission needs an ordinary
 file at both commits. Use `submit --allow-added` for new Python files of

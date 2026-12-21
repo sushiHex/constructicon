@@ -8,8 +8,10 @@ import hashlib
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -24,7 +26,7 @@ from examples.change_review import (
     register,
     wait_for,
 )
-from examples.change_review_inventory import bounded_patch
+from examples.change_review_inventory import MAX_INVENTORY_PATHS, bounded_patch
 from scripts.ops.change_review_batch_prepare import prepare_batch_input
 
 from constructicon.core.address import RunId
@@ -38,7 +40,8 @@ ROOT = Path(__file__).parents[2]
 
 
 def entry(
-    state: Path, *arguments: str, crash_at: str | None = None, wait_seconds: float | None = None,
+    state: Path, *arguments: str, crash_at: str | None = None, crash_on: int = 1,
+    wait_seconds: float | None = None,
 ) -> subprocess.CompletedProcess:
     command = [sys.executable, "-m", "examples.change_review_batch"]
     if crash_at is not None or wait_seconds is not None:
@@ -52,9 +55,13 @@ if os.environ['BATCH_REVIEW_WAIT_SECONDS']:
 if os.environ['BATCH_REVIEW_CRASH_AT']:
     original = single.ControlPlane
     def injected(**kwargs):
+        hits = 0
         def probe(name):
+            nonlocal hits
             if name == os.environ['BATCH_REVIEW_CRASH_AT']:
-                os._exit(19)
+                hits += 1
+                if hits == int(os.environ['BATCH_REVIEW_CRASH_ON']):
+                    os._exit(19)
         return original(**kwargs, command_ttl_s=0.01, fault_probe=probe)
     single.ControlPlane = injected
 raise SystemExit(batch.main())
@@ -65,6 +72,7 @@ raise SystemExit(batch.main())
         cwd=ROOT,
         env={**os.environ, "PYTHONIOENCODING": "utf-8",
              "BATCH_REVIEW_CRASH_AT": crash_at or "",
+             "BATCH_REVIEW_CRASH_ON": str(crash_on),
              "BATCH_REVIEW_WAIT_SECONDS": "" if wait_seconds is None else str(wait_seconds)},
         stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
         timeout=90, check=False,
@@ -208,7 +216,7 @@ def test_local_diff_is_literal_bounded_and_separate_from_submission(tmp_path):
 
 def test_inventory_refuses_a_bound_overflow_and_non_commit_oid(tmp_path):
     repository, before, after = source_commits(
-        tmp_path, {}, {f"file{index}.py": b"" for index in range(batch.MAX_FILES + 1)},
+        tmp_path, {}, {f"file{index}.py": b"" for index in range(MAX_INVENTORY_PATHS + 1)},
     )
     result = inventory_entry(repository, before, after)
     assert result.returncode == 1 and result.stdout == b""
@@ -514,6 +522,93 @@ def test_reply_many_replays_committed_item_after_process_death(batch_reply_input
         assert again == {**previous, "command": {**previous["command"], "replayed": True}}
     assert journal.events(RunId(run_id)) == events
     assert_public_result(state, resumed)
+
+
+def test_reply_many_recovers_an_interior_reply_recorded_before_completion(tmp_path: Path) -> None:
+    paths = ("c.py", "b.py", "a.py")
+    repository, before, after = source_commits(
+        tmp_path, dict.fromkeys(paths, b""),
+        {name: f"x = {i}\n".encode() for i, name in enumerate(paths)},
+    )
+    state = tmp_path / "state"
+    submitted = output(entry(state, *submit_arguments(repository, before, after, paths)))
+    run_id = submitted["run_id"]
+    files = by_path(submitted)
+    replies = [
+        {"file_id": files[name]["file_id"], "advice": f"Review {name}.", "key": f"reply-{name}"}
+        for name in paths
+    ]
+    path = tmp_path / "replies.json"
+    path.write_text(json.dumps(replies), encoding="utf-8")
+    arguments = ("reply-many", "--run-id", run_id, "--replies", str(path))
+    db = state / "review.db"
+
+    def snapshot(database: Path) -> tuple[str, ...]:
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as connection:
+            return tuple(sorted(connection.iterdump()))
+
+    original_effects = [row for row in snapshot(db) if row.startswith('INSERT INTO "effects"')]
+    assert len(original_effects) == len(paths)
+    died = entry(state, *arguments, crash_at="channels_reply.after_domain_mutation", crash_on=2)
+    assert died.returncode == 19 and died.stdout == "", (died.returncode, died.stdout, died.stderr)
+    system, control = assemble(db)
+    journal = system._journal
+    command_ids = [command_id_for(OPERATOR.actor_id, "channels_reply", row["key"])
+                   for row in replies]
+    first, interior, last = (journal.command(identity) for identity in command_ids)
+    assert first is not None and first.state == "committed"
+    assert interior is not None and interior.state == "prepared" and interior.plan is not None
+    assert last is None
+    request_ids = [files[name]["request"]["message_id"] for name in paths]
+    stored = [journal.channel_reply_for(channel_id=CHANNEL_ID, request_id=identity)
+              for identity in request_ids]
+    assert stored[2] is None
+    stored_ids = []
+    for message, row, command_id in zip(stored[:2], replies[:2], command_ids[:2], strict=True):
+        assert message is not None
+        assert message.envelope.payload["advice"] == row["advice"]
+        writer = journal.channel_message_writer(message_id=message.message_id)
+        assert writer is not None and writer.command_id == command_id
+        stored_ids.append(str(message.message_id))
+
+    # A conflicting retry gets its own copy because opening the worker can
+    # consume an already-recorded reply even when this invocation refuses.
+    conflict_state = tmp_path / "conflict"
+    conflict_state.mkdir()
+    conflict_db = conflict_state / db.name
+    with closing(sqlite3.connect(db)) as source, closing(sqlite3.connect(conflict_db)) as target:
+        source.backup(target)
+    changed = [replies[0], {**replies[1], "advice": "Changed interior reply."}, replies[2]]
+    path.write_text(json.dumps(changed), encoding="utf-8")
+    refused = entry(conflict_state, *arguments)
+    assert refused.returncode == 1 and refused.stdout == ""
+    assert "control.idempotency.conflict" in json.loads(refused.stderr)["error"]
+    prefixes = ('INSERT INTO "channel_messages"', 'INSERT INTO "commands"', 'INSERT INTO "effects"')
+    assert [row for row in snapshot(conflict_db) if row.startswith(prefixes)] == [
+        row for row in snapshot(db) if row.startswith(prefixes)
+    ]
+
+    path.write_text(json.dumps(replies), encoding="utf-8")
+    resumed = output(entry(state, *arguments))
+    assert resumed["run_id"] == run_id and resumed["result"]["status"] == "succeeded"
+    returned = resumed["replies"]
+    assert [item["request_id"] for item in returned] == request_ids
+    assert [item["file_id"] for item in returned] == [row["file_id"] for row in replies]
+    assert [item["command"]["command_id"] for item in returned] == list(map(str, command_ids))
+    assert [item["command"]["replayed"] for item in returned] == [True, False, False]
+    assert [item["message_id"] for item in returned[:2]] == stored_ids
+    assert [by_path(resumed)[name]["advice"]["advice"] for name in paths] == [
+        row["advice"] for row in replies
+    ]
+    assert checked(control.runs_list(OPERATOR)).page.count == 1
+    final = snapshot(db)
+    assert [row for row in final if row.startswith('INSERT INTO "effects"')] == original_effects
+    assert sum(row.startswith('INSERT INTO "channel_messages"') for row in final) == 2 * len(paths)
+    replay = output(entry(state, *arguments))
+    assert replay == {**resumed, "replies": [
+        {**item, "command": {**item["command"], "replayed": True}} for item in returned
+    ]}
+    assert snapshot(db) == final
 
 
 def test_reply_many_preflights_every_item_before_writing(batch_reply_input) -> None:

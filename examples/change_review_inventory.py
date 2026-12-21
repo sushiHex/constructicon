@@ -17,6 +17,7 @@ from examples.change_review import (
     validate_review_commits,
 )
 
+MAX_INVENTORY_PATHS = 64
 MAX_LISTING_BYTES = 64 * 1024
 MAX_PATH_LENGTH = 200
 MAX_PATCH_BYTES = 4 * 1024
@@ -79,9 +80,7 @@ def _side(repository: Path, commit: str, path: str, oid_width: int) -> dict[str,
     }
 
 
-def inventory(
-    repository: Path, before_commit: str, after_commit: str, *, max_paths: int,
-) -> dict[str, Any]:
+def inventory(repository: Path, before_commit: str, after_commit: str) -> dict[str, Any]:
     oid_width = validate_review_commits(repository, before_commit, after_commit, max_stdout=128)
     # builtin/diff-tree.c:200-202 compares the two trees. diff.c:5809-5811
     # sets the -z terminator and :6427-6434 passes each --name-only path to
@@ -95,9 +94,9 @@ def inventory(
     if listing and not listing.endswith(b"\0"):
         raise ValueError("inventory_listing_invalid: changed paths were not NUL-terminated")
     paths = sorted({path.decode("utf-8") for path in listing.split(b"\0")[:-1]})
-    if len(paths) > max_paths:
+    if len(paths) > MAX_INVENTORY_PATHS:
         raise ValueError(
-            f"inventory_path_count_exceeded: more than {max_paths} changed Python paths"
+            f"inventory_path_count_exceeded: more than {MAX_INVENTORY_PATHS} changed Python paths"
         )
     for path in paths:
         if (not path.endswith(".py") or len(path) > MAX_PATH_LENGTH

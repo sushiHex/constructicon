@@ -170,8 +170,8 @@ operator advice and completes after a process restart, follow the
 login and reports the existing metering fields without inventing usage or cost.
 The same guide includes a [bounded multi-file workflow](docs/CHANGE_REVIEW.md#review-a-bounded-file-batch)
 with one durable batch run, per-file replies and read-only status across restarts.
-[Open two commits](docs/CHANGE_REVIEW.md#open-a-change) to see up to 16 changed
-Python paths, edit one selection and review new or modified files. A local
+[Open two commits](docs/CHANGE_REVIEW.md#open-a-change) to see up to 64 changed
+Python paths within the byte limits. Select up to 16 new or modified files for review. A local
 HTML snapshot and versioned JSON show outstanding requests, uncovered paths
 and the next action. Record a private decision even without a run.
 

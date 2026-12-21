@@ -7,6 +7,8 @@ from html import escape
 from typing import TYPE_CHECKING, Any
 from unicodedata import category
 
+from examples.change_review_batch import MAX_FILES
+
 if TYPE_CHECKING:
     from examples.change_review_report import Report
 
@@ -19,6 +21,7 @@ ACTIONS = {
     "answer_request": "Answer the outstanding request using its original identifier.",
     "inspect_pinned_files": "Check the uncovered files at the pinned commits.",
     "edit_selection": "Check the pinned files and edit selection.json before submitting.",
+    "choose_selection": f"Choose 1 to {MAX_FILES} exact paths in selection.json before submitting.",
     "check_open_claims": "Run an independent check on the open claims.",
     "record_decision": "Check the advice and record a private decision.",
     "follow_decision": "Consult the recorded decision and its supporting checks.",
@@ -115,7 +118,7 @@ def render(report: Report, names: dict[str, str], notes: dict[str, Any] | None,
             if replies and str(a.request_id) in replies:
                 branch += f'<p>{escape(replies[str(a.request_id)])}</p>'
         if not branch:
-            inspection = "Outside run"
+            inspection = "No run" if report.status == "no_run" else "Outside run"
             branch = f'<span class="gap">{t.coverage.title()}</span>'
         if names and t.evidence == "partial_patch":
             branch += '<p>Try <code>--format html --private inspect --path …</code></p>'
@@ -136,7 +139,8 @@ def render(report: Report, names: dict[str, str], notes: dict[str, Any] | None,
         kind = "new files" if all(t.change == "added" for t in gaps) else "files"
         if report.outside == 1:
             kind = kind[:-1]
-        headline = f"{report.outside} {kind} outside the run"
+        run_scope = "any run" if report.status == "no_run" else "the run"
+        headline = f"{report.outside} {kind} outside {run_scope}"
     else:
         headline = f"{report.selected} selected · {answers}"
     decision = view.decision or view.history

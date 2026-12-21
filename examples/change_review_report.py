@@ -22,14 +22,14 @@ from examples import change_review_assessment as assessment
 from examples import change_review_batch as batch
 from examples import change_review_crew as crew
 from examples.change_review_added import ADDED_SCOPE
-from examples.change_review_inventory import inspect_patch, inventory
+from examples.change_review_inventory import MAX_INVENTORY_PATHS, inspect_patch, inventory
 
 Data = dict[str, Any]
 Commit = Annotated[str, Field(pattern=r"^(?:[a-f0-9]{40}|[a-f0-9]{64})$")]
 Action = Literal[
     "split_change", "restore_inventory", "review_failure", "resume_original", "answer_request",
-    "inspect_pinned_files", "edit_selection", "check_open_claims", "record_decision",
-    "follow_decision", "no_python_changes", "refresh_observation",
+    "inspect_pinned_files", "edit_selection", "choose_selection", "check_open_claims",
+    "record_decision", "follow_decision", "no_python_changes", "refresh_observation",
 ]
 
 
@@ -63,15 +63,15 @@ class Report(_Model):
     before_commit: Commit | None
     after_commit: Commit | None
     scope: Literal["known", "missing", "mismatch", "unavailable", "too_many_paths"]
-    changed: Annotated[int, Field(ge=0, le=batch.MAX_FILES)] | None
+    changed: Annotated[int, Field(ge=0, le=MAX_INVENTORY_PATHS)] | None
     selected: Annotated[int, Field(ge=0, le=batch.MAX_FILES)]
-    outside: Annotated[int, Field(ge=0, le=batch.MAX_FILES)] | None
+    outside: Annotated[int, Field(ge=0, le=MAX_INVENTORY_PATHS)] | None
     run_id: Annotated[str, Field(pattern=r"^run-[0-9a-f]{32}$")] | None
     status: RunStatus | Literal["no_run"]
     through_event_seq: int | None
     partial: bool
     usage: Literal["legacy_unmeasured", "unmeasured", "supported_observations", "unknown"]
-    tracks: Annotated[list[Track], Field(max_length=batch.MAX_FILES)]
+    tracks: Annotated[list[Track], Field(max_length=MAX_INVENTORY_PATHS)]
     assessment: assessment.AssessmentView
     next_action: Action
     tests_executed: Literal[False] = False
@@ -114,8 +114,7 @@ def _open(args: argparse.Namespace) -> tuple[Data | None, str]:
     repository = args.repository.resolve()
     scope = "known"
     try:
-        listing = inventory(repository, args.before_commit, args.after_commit,
-                            max_paths=batch.MAX_FILES)
+        listing = inventory(repository, args.before_commit, args.after_commit)
     except ValueError as exc:
         if not str(exc).startswith("inventory_path_count_exceeded:"):
             raise
@@ -123,7 +122,9 @@ def _open(args: argparse.Namespace) -> tuple[Data | None, str]:
         listing = dict(before_commit=args.before_commit, after_commit=args.after_commit,
                        files=[], refused=scope)
     snapshot = {"repository": str(repository), "inventory": listing}
-    selection = [r["path"] for r in listing["files"] if _candidate(r)[0] == "unselected"]
+    selection = []
+    if len(listing["files"]) <= batch.MAX_FILES:
+        selection = [r["path"] for r in listing["files"] if _candidate(r)[0] == "unselected"]
     args.state.mkdir(mode=0o700, parents=True, exist_ok=True)
     if (args.state / "selection.json").exists():
         raise ValueError("selection_exists")
@@ -140,7 +141,7 @@ def _snapshot(state: Path) -> tuple[Data | None, str]:
             return None, "mismatch"
         listing = snapshot["inventory"]
         paths = [r["path"] for r in listing["files"]]
-        if (not snapshot["repository"] or len(paths) > batch.MAX_FILES
+        if (not snapshot["repository"] or len(paths) > MAX_INVENTORY_PATHS
                 or paths != sorted(set(paths)) or any(not p.endswith(".py") for p in paths)):
             return None, "mismatch"
         if listing.get("refused") == "too_many_paths":
@@ -189,7 +190,7 @@ def _action(scope: str, status: str, tracks: list[Track], partial: bool,
     if not tracks:
         return "no_python_changes"
     if status == "no_run" and any(t.coverage == "unselected" for t in tracks):
-        return "edit_selection"
+        return "choose_selection" if len(tracks) > batch.MAX_FILES else "edit_selection"
     if any(t.coverage != "selected" or t.limited for t in tracks):
         return "inspect_pinned_files"
     if view.decision is None:
@@ -296,11 +297,16 @@ async def _observe(args: argparse.Namespace, snapshot: Data | None) -> Data | No
         args.repository = Path(snapshot["repository"])
         args.before_commit = listing["before_commit"]
         args.after_commit = listing["after_commit"]
-        args.path = _load(args.state / "selection.json")
-        paths = {r["path"] for r in listing["files"]}
-        if (not isinstance(args.path, list) or not args.path
-                or any(not isinstance(p, str) or p not in paths for p in args.path)):
+        selection = _load(args.state / "selection.json")
+        if not isinstance(selection, list) or not selection:
             raise ValueError("selection_invalid")
+        if len(selection) > batch.MAX_FILES:
+            raise ValueError("selection_path_count_exceeded")
+        paths = {r["path"] for r in listing["files"]}
+        if (any(not isinstance(p, str) or p not in paths for p in selection)
+                or len(selection) != len(set(selection))):
+            raise ValueError("selection_invalid")
+        args.path = selection
         args.allow_added = True
         if not args.crew:
             return await batch.execute(args)
@@ -361,7 +367,7 @@ async def execute(args: argparse.Namespace) -> tuple[bytes, int]:
     if getattr(args, "assessment", None):
         decision = _load(args.assessment, assessment.MAX_ASSESSMENT_BYTES)
         assessment.validate(decision)
-    run = await _observe(args, snapshot)
+    run = await _observe(args, snapshot if scope == "known" else None)
     report, binding = project(snapshot, scope, run, decision)
     if getattr(args, "template", None):
         if not binding:

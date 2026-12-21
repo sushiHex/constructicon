@@ -901,9 +901,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = parser.parse_args(argv)
         if args.command == "inventory":
-            report = inventory(
-                args.repository, args.before_commit, args.after_commit, max_paths=MAX_FILES,
-            )
+            report = inventory(args.repository, args.before_commit, args.after_commit)
             output = (
                 render_inventory_text(report) if args.format == "text"
                 else canonical_json(report) + "\n"
