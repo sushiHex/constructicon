@@ -1,12 +1,16 @@
 """Real store lock, installed child and process loss on a disposable Linux host."""
 
 import hashlib
+import json
 import os
 import signal
+import subprocess
 from pathlib import Path
 
 import pytest
 from scripts.ci import m8_host_artifacts as artifacts
+from scripts.ops import source_review_transfer as transfer
+from scripts.ops.claude_read_commands import Refused
 
 from constructicon.api.change_review_source import SourceReviewInput
 from constructicon.api.source_review_observation import require_source_review_host
@@ -110,3 +114,151 @@ def test_installed_preparation_and_interruption(installation, case, capfd):
         }
         assert not list((window / "w").iterdir()) and not list((window / "e").iterdir())
         assert (window / "git/refs/heads/review").read_text().strip() == request.review_commit
+
+
+@pytest.mark.parametrize("case", [
+    "normal", "wrong-store", "wrong-installation", "altered", "trailing", "short",
+    "lost-receipt", "wrong-window", "missing-withdrawal", "wrong-boot", "unexpected-run",
+    "interrupted",
+])
+def test_stream_to_installed_maintenance(installation, tmp_path, case, monkeypatch):
+    monkeypatch.setattr(artifacts, "SERVICE", "nobody")
+    boot, pin = installation
+    captures = tmp_path / "captures"
+    captures.mkdir(mode=0o700)
+    before = b"input that must not appear on argv\n"
+    header = b"review document/2\nbefore-bytes %d\nafter-bytes %d\n" % (len(before), 10000)
+    prefix = header + before + b"\n--- AFTER ---\n"
+    after = b"x" * (65536 - len(prefix))
+    document = prefix.replace(b"10000", str(len(after)).encode()) + after
+    assert len(document) == 65536
+    request = SourceReviewInput(
+        review_commit=expected_review_objects(document)[1],
+        document_bytes=len(document), document_sha256=hashlib.sha256(document).hexdigest(),
+    )
+    sent = []
+
+    def local_ssh(argv, **kwargs):
+        assert argv[0:2] == [transfer.session.SSH, "-T"]
+        assert before.decode() not in " ".join(argv)
+        if "input" in kwargs:
+            assert kwargs["input"] == document
+            sent.append(True)
+            kwargs["input"] = {
+                "altered": document[:-1] + b"y", "short": document[:-1],
+                "trailing": document + b"y",
+            }.get(case, document)
+        if case == "interrupted" and "input" in kwargs:
+            # Interrupt only the service process after the registration is durable.
+            cmd = artifacts.controller_command()[-1]
+            kill = (
+                "import os, signal; "
+                "from constructicon.api import source_review_guest as guest; "
+                "guest.withdraw_source = lambda c: os.kill(os.getpid(), signal.SIGKILL); "
+            )
+            child = cmd.replace("runpy.run_module", kill + "runpy.run_module")
+            prefix, sep, suffix = argv[-1].rpartition(cmd)
+            assert sep
+            argv[-1] = prefix + child + suffix
+        if case == "unexpected-run" and "--inspect withdrawn" in argv[-1]:
+            directory, = f.parent.iterdir()
+            (directory / "attempt.json").touch()
+        if case == "missing-withdrawal" and "--inspect withdrawn" in argv[-1]:
+            (original.bundle_path / "active.json").unlink()
+        result = subprocess.run(["/bin/sh", "-c", argv[-1]], **kwargs)
+        if case == "wrong-window" and "input" in kwargs:
+            assert result.returncode == 0
+            path = Path(kwargs["stdout"].name)
+            data = json.loads(path.read_bytes())
+            data["window"] = "0" * 32
+            path.write_bytes((transfer.canonical_json(data) + "\n").encode())
+        if case == "lost-receipt" and "input" in kwargs:
+            assert result.returncode == 0
+            kwargs["stdout"].truncate(0)
+        return result
+
+    with linux_fixture() as f:
+        original = stores._open_offline(f.store, f.key, 0, "fixture")
+        stores._close_opened(original)
+        identity = f.sealed
+        if case == "wrong-store":
+            with linux_fixture() as other:
+                identity = other.sealed
+        if case == "wrong-boot":
+            boot = "00000000-0000-0000-0000-000000000000"
+        if case == "wrong-installation":
+            pin = "sha256:" + "0" * 64
+
+        def invoke():
+            return transfer.transfer_and_withdraw(
+                document, request, boot=boot, installation=pin, identity=identity,
+                root=str(f.root), target="fixture@192.0.2.1", alias="fixture", captures=captures,
+                run=local_ssh,
+            )
+
+        if case == "normal":
+            window = invoke()
+            assert list(f.parent.iterdir()) == [f.parent / window]
+        else:
+            with pytest.raises(Refused):
+                invoke()
+        for capture in captures.iterdir():
+            assert before not in capture.read_bytes()
+        assert not list(f.stage.iterdir())
+        if case in ("wrong-store", "wrong-installation", "wrong-boot"):
+            assert not sent and not (original.bundle_path / "active.json").exists()
+            assert not list(f.parent.iterdir())
+            return
+        assert sent == [True]
+        if case == "missing-withdrawal":
+            assert not (original.bundle_path / "active.json").exists()
+            assert b"withdrawal is unavailable" in (captures / "withdrawn.stderr").read_bytes()
+            return
+        check_withdrawal(f, original)
+        if case == "interrupted":
+            window, = f.parent.iterdir()
+            registered = (window / "registration").read_bytes()
+            assert not (window / "withdrawn").exists()
+            assert stores.run_under_maintenance(
+                f.store, f.key, [
+                    *artifacts.controller_command(), MODULE, "--parent", str(f.parent),
+                    "--request", request.model_dump_json(), "--boot", boot, "--installation", pin,
+                    "--identity", f.sealed.model_dump_json(), "--stream",
+                    "--recover-window", window.name,
+                ], service=f.service, wait_s=0,
+            ) == 0
+            check_withdrawal(f, original)
+            assert list(f.parent.iterdir()) == [window]
+            assert (window / "registration").read_bytes() == registered
+            assert (window / "withdrawn").read_bytes() == b""
+            return
+        if case == "unexpected-run":
+            err = (captures / "withdrawn.stderr").read_bytes()
+            assert b"unexpected source preparation state" in err
+            return
+        assert (captures / "withdrawn.stdout").read_bytes().endswith(
+            f"withdrawn {identity.operator_binding_digest}\n".encode()
+        )
+        if case in ("normal", "lost-receipt", "wrong-window"):
+            directory, = f.parent.iterdir()
+            assert directory.stat().st_uid == f.service[0]
+            assert (directory / "withdrawn").read_bytes() == b""
+            head = directory / "git/refs/heads/review"
+            assert head.read_text().strip() == request.review_commit
+        else:
+            assert not list(f.parent.iterdir())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="select on a pipe requires POSIX")
+def test_stream_deadline_includes_eof():
+    from constructicon.api import source_review_preparation as preparation
+    from constructicon.core.errors import ContractViolation
+
+    read, write = os.pipe()
+    try:
+        os.write(write, DOCUMENT)
+        with pytest.raises(ContractViolation, match="source transfer timed out"):
+            preparation._receive(read, len(DOCUMENT), timeout=0.05)
+    finally:
+        os.close(write)
+        os.close(read)
