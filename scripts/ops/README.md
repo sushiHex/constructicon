@@ -471,6 +471,49 @@ Live use retains its separate custody, host, qualification, exact authorization,
 one-attempt budget, cleanup and owner-decision requirements. The runtime remains
 unavailable merely because the operator tests pass.
 
+## Source review after activation
+
+Use an LF operator checkout, one custodian, a pinned SSH host alias and
+a dedicated Claude store reservation through withdrawal. Under the selected
+deployment scope, verify the controller and immediately measure the installed
+tree with the same inventory used by `RemoteWindow`. Recheck the launch set.
+Before activation, provision one absent guest directory under /srv using
+the reviewed root step, with a fresh suffix of one to four lowercase letters
+or digits. For example, under a trusted /srv on the checked boot, stop on
+any failure and never reuse a directory.
+
+```bash
+set -eu
+sudo -n mkdir -m 0700 /srv/csr589
+sudo -n chgrp m8-service /srv/csr589
+sudo -n chmod 0750 /srv/csr589
+sudo -n install -d -o m8-service -g m8-service -m 0700 /srv/csr589/p
+```
+
+Run the checked READ phases through activation. Reserve the next phase
+exclusively for source review. Use the record issued separately under ADR
+0030 and the independently selected SHA-256 of the canonical
+`dispatch_pin` inputs (controller commit, installed digest, guest root,
+boot, generation and record digest). The record stays in the one permanent
+operator custody directory. Keep all paths absolute and captures fresh.
+
+```bash
+python -I -B scripts/ops/source_review_entry.py \
+  --work "$READ_WORK" --repository "$PUBLISHED_REPO" \
+  --record-path "$RECORD" --record-sha256 "$RECORD_SHA" \
+  --captures "$PRIVATE_CAPTURES" --root "$GUEST_ROOT" \
+  --installation "$INSTALLED_DIGEST" --dispatch-sha256 "$DISPATCH_SHA"
+```
+
+The source claim consumes the fixture position. No fixture turn follows.
+The 600-second transport timeout leaves room for cleanup around the same
+120-second executor limit. Keep delivery.json and all captures private.
+On any stop, verify permit removal and store withdrawal. Use the retained
+[cleanup inputs](../../docs/AGENT_HANDOFF.md#source-review-across-separate-hosts-589)
+and the precompiled withdrawal backstop if needed. Never race cleanup
+against an active operator. Preserve uncertain custody, park and verify idle.
+No retry or implied issuance.
+
 ## Retained READ evidence
 
 `read_attempt_evidence.py` is a standalone standard-library reader for the two

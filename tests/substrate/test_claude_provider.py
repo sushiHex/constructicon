@@ -2007,7 +2007,7 @@ async def test_source_review_recovers_after_process_death(
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="guest paths require POSIX")
-@pytest.mark.parametrize("fault", ["none", "lost", "park", "refused"])
+@pytest.mark.parametrize("fault", ["none", "lost", "park", "refused", "entry"])
 async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch, tmp_path, fault):
     from scripts.ops.source_review_remote import RemoteWindow
     from scripts.ops.source_review_window import selection
@@ -2141,6 +2141,35 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
             controller=selected["controller"], collect=delivered.append,
         )
 
+    if fault == "entry":
+        from scripts.ops import source_review_entry as entry
+
+        observed = dict(controller=selected["controller"], runtime=selected["runtime"],
+                        grants=EffectiveGrants.model_validate(selected["grants"]),
+                        host_key_alias="fixture")
+        remote = dict(boot=boundary.boot, generation=1)
+        monkeypatch.setattr(entry, "activated", lambda window: (remote, observed))
+        monkeypatch.setattr(entry, "RemoteWindow", lambda **kwargs: boundary)
+        args = dict(repository=tmp_path / "source", record_path=record, record_sha256=approval,
+                    captures=captures, root="/srv/csr1", installation=boundary.installation,
+                    dispatch_sha256=entry.dispatch_pin(
+                        remote, selected["controller"], approval, "/srv/csr1",
+                        boundary.installation,
+                    ))
+        with pytest.raises(ValueError):
+            await entry.execute(None, **{**args, "installation": str(mark("swapped"))})
+        with pytest.raises(ValueError):
+            await entry.execute(None, **{**args, "record_sha256": "0" * 64})
+        assert not actions and not list(captures.iterdir())
+        activation = SimpleNamespace(work=work)
+        assert await entry.execute(activation, **args) == source_run_id(instruction_for(subject))
+        with pytest.raises(FileExistsError):
+            await entry.execute(activation, **args)
+        result = json.loads((captures / "delivery.json").read_bytes())
+        assert result["reply"] == peer.result_text and result["cost_usd"] is None
+        assert result["approval_id"] == approval and result["window_id"] == boundary.window
+        assert len(assembled.state.exchanges) == 1 and actions[-2:] == ["withdraw", "collect"]
+        return
     if fault == "refused":
         with pytest.raises(ValueError, match="before-dispatch-provider-store"):
             await execute()

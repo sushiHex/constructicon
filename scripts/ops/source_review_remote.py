@@ -111,7 +111,7 @@ class RemoteWindow:
             "--configuration", str(host.configuration),
             "--configuration-sha256", host.configuration_sha256,
             "--sealed", str(host.sealed), "--qualification", str(host.qualification),
-            timeout=240,
+            timeout=600 if phase == "run" else 240,
         )
 
         if phase == "run":
