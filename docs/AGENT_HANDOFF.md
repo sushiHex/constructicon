@@ -36,6 +36,20 @@ No human approval is recorded on any of the three, and the ruleset requires
 none. The trace still reports `missing`, so it exits 2. The record is unsigned:
 Git confirms its commits and trees, but not its reviews or check results.
 
+## One stalled role in the terminal and the canvas (#650)
+
+[run_view](../examples/run_view.py) reads one journal snapshot per tick and
+renders it twice, so the terminal and the page name the same role, request and
+next step. The batch and crew readers now share `current_events` in place of
+their own two scans. A new attempt supersedes an earlier park or failure, so a
+recovered role no longer reads as failed.
+
+[The tests](../tests/e2e/test_run_view.py) run the printed command in fresh
+processes on both recipes, including a crash after the reply is stored. The run
+kept one completion per role and one reply per request. An exact replay changed
+no database row. The view resumes nothing itself. Its waiting times come from
+scripted local runs, so they say nothing about where a real run spends time.
+
 ## Operator-store lane dispatch (#601)
 
 Only explicit `maintain` dispatches a lane. The CLI tests verified that

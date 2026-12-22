@@ -29,10 +29,12 @@ from examples.change_review import (
     register,
 )
 from examples.change_review_batch import (
+    COMPLETED_EVENTS,
     MAX_ADVICE_BYTES,
     MAX_DETAIL_BYTES,
     _reply_for,
     bounded_response,
+    current_events,
     elapsed_seconds,
     events_for,
     file_identity,
@@ -161,20 +163,21 @@ def observe(system: Constructicon, control: ControlPlane, run_id: RunId) -> dict
     requests = [retained_request(control, run_id, binding, change) for binding in bindings]
     replies = [_reply_for(control, req[1]) if req else None for req in requests]
     reveal = all(replies)
+    current = {path: event.kind for path, event in current_events(events).items()}
     branches: list[dict[str, Any]] = []
     for role, binding, request, reply in zip(ROLES, bindings, requests, replies, strict=True):
         path = binding.scope.render()
-        kinds = {event.kind for event in events if event.path == path}
+        kind = current.get(path)
         status = "unknown" if partial else "pending"
         if request:
-            status = "parked" if "NodeParked" in kinds else "awaiting_advice"
+            status = "parked" if kind == "NodeParked" else "awaiting_advice"
         if reply:
             status = "reply_recorded"
         if result.status in {RunStatus.FAILED, RunStatus.CANCELLED}:
             status = "not_completed"
-        if "NodeFailed" in kinds:
+        if kind == "NodeFailed":
             status = "failed"
-        if {"NodeCompleted", "NodeRestored"} & kinds:
+        if kind in COMPLETED_EVENTS:
             status = "succeeded"
         branches.append(
             {
@@ -188,10 +191,7 @@ def observe(system: Constructicon, control: ControlPlane, run_id: RunId) -> dict
                 "advice": reply[1].envelope.payload if reveal and reply else None,
             }
         )
-    inspected = any(
-        event.path == f"{ROOT_NAME}/inspect" and event.kind in {"NodeCompleted", "NodeRestored"}
-        for event in events
-    )
+    inspected = current.get(f"{ROOT_NAME}/inspect") in COMPLETED_EVENTS
     if not reveal and (result.outputs or result.status is RunStatus.SUCCEEDED):
         raise ValueError("crew_reply_invalid: completed outputs lack both retained replies")
     path = change.after_ref.paths[0]
