@@ -909,6 +909,17 @@ async def test_assembled_provider_preserves_worker_refusal_through_callback_norm
         assert outcome.raw_reply is None and outcome.output is None
 
 
+@contextmanager
+def _placed_for_reservation(executor, monkeypatch):
+    def read(path):
+        assert path == executor.source_authorization
+        return executor.qualification.model_dump_json().encode()
+
+    with monkeypatch.context() as placement:
+        placement.setattr(native.qualification, "_read_authorization_bytes", read)
+        yield
+
+
 async def test_source_review_recovery_requires_original_registered_window(
     assembled, tmp_path, monkeypatch,
 ):
@@ -952,7 +963,11 @@ async def test_source_review_recovery_requires_original_registered_window(
         "revision": executor.identity.revision,
     }))
     new = replace(new, binding=old.binding)
-    execution = await executor.acquire(old)
+    with pytest.raises(ContractViolation, match="separate authorization"):
+        await executor.acquire(old)
+    assert not (first.directory / "attempt.json").exists()
+    with _placed_for_reservation(executor, monkeypatch):
+        execution = await executor.acquire(old)
     view = await workspace.acquire(ws_old)
     assert view.resource.git_ref().repository == str(first.authority)
     assert json.loads(execution.resource_ref)["window"] == first.window_id
@@ -979,7 +994,8 @@ async def test_source_review_recovery_requires_original_registered_window(
             await recovery_provider.reconcile(ctx, (row,))
         assert not recovery_provider.closure.is_closed(paths)
 
-    later_execution = await sibling_executor.acquire(old)
+    with _placed_for_reservation(sibling_executor, monkeypatch):
+        later_execution = await sibling_executor.acquire(old)
     later_view = await sibling_workspace.acquire(ws_old)
     recovered_exec, recovered_ws = restart(first)
     for recovery_provider, ctx, original_row, sibling_row, paths in (
@@ -1055,7 +1071,8 @@ async def test_source_review_rehearsal_closes_both_leases_before_collection(
         ws_context = replace(old, binding=context().binding)
         for name, owner in (("executor", executor), ("workspace", workspace)):
             async def track(ctx, acquire=owner.acquire):
-                item = await acquire(ctx)
+                with _placed_for_reservation(executor, monkeypatch):
+                    item = await acquire(ctx)
                 acquired.append(item)
                 return item
 

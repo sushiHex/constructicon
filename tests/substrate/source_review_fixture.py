@@ -43,11 +43,14 @@ def assemble_source_review(
     fields = native.identity_fields(launcher, a.executor.worker_launcher, **recipe)
     identity = a.executor.identity.model_copy(update=fields)
     authorization = a.executor.qualification.model_copy(update={
-        "revision": identity.revision, "attempt_record": str(custody.directory / "attempt"),
+        "revision": identity.revision, "authorization_id": "a" * 64,
+        "journal": str(custody.directory / "review.sqlite"),
+        "attempt_record": str(custody.directory / "attempt.json"),
     })
     executor = native.ClaudeOperatorProvider(**(a.kwargs | recipe | {
         "launcher": launcher, "identity": identity,
         "qualification": None if scripted else authorization,
+        "source_authorization": None if scripted else native.source_permit_path(custody),
         "acquisition_root": custody.executor_root, "closure": workspace.closure,
     }))
     return executor, workspace
