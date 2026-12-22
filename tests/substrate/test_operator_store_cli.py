@@ -8,6 +8,7 @@ import stat
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -624,6 +625,44 @@ def test_help_lists_all_four_operator_commands(capsys: pytest.CaptureFixture[str
     assert help_result.value.code == 0
     output = capsys.readouterr().out
     assert all(name in output for name in ("provision", "maintain", "publish", "activate"))
+
+
+@pytest.mark.parametrize("helper_args", [
+    ["--store-root", "/protected", "--key", "store", "provision"],
+    ["--store-root", "/protected", "--key", "store", "publish"],
+    ["--store-root", "/protected", "--key", "store", "activate"],
+    ["activate", "--store-root", "/protected", "--key", "store"],
+], ids=["provision-last", "publish-last", "activate-last", "activate-first"])
+def test_non_maintenance_helpers_refuse_a_lane(
+    monkeypatch: pytest.MonkeyPatch, helper_args: list[str],
+) -> None:
+    lookup = Mock(return_value=(1000, 1000))
+    maintain = Mock(return_value=0)
+    monkeypatch.setattr(stores, "_service", lookup)
+    monkeypatch.setattr(stores, "run_under_maintenance", maintain)
+
+    with pytest.raises(SystemExit) as refused:
+        stores.main([*helper_args, "--", "lane-cmd"])
+    assert refused.value.code == 2
+    lookup.assert_not_called()
+    maintain.assert_not_called()
+
+
+def test_maintain_after_options_dispatches_the_lane(monkeypatch: pytest.MonkeyPatch) -> None:
+    lookup = Mock(return_value=(1000, 1000))
+    maintain = Mock(return_value=3)
+    monkeypatch.setattr(stores, "_service", lookup)
+    monkeypatch.setattr(stores, "run_under_maintenance", maintain)
+
+    assert stores.main([
+        "--store-root", "/protected", "--key", "store", "--wait", "2",
+        "--service", "test-service", "maintain", "--", "lane-cmd", "--lane-option",
+    ]) == 3
+    lookup.assert_called_once_with("test-service")
+    maintain.assert_called_once_with(
+        Path("/protected"), "store", ["lane-cmd", "--lane-option"],
+        service=(1000, 1000), wait_s=2.0,
+    )
 
 
 @pytest.mark.parametrize("helper", ["publish", "activate"])

@@ -16,6 +16,27 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Operator-store lane dispatch (#601)
+
+Only explicit `maintain` dispatches a lane. The CLI tests verified that
+`provision`, `publish`, or `activate` after the options and before a lane
+exit 2 before service lookup or withdrawal. The tests also verified that
+`maintain` still dispatches.
+
+The [store module](../src/constructicon/substrate/executors/operator_store.py)
+hashes its whole source into both descriptor laws. The offline rehearsal
+confirmed that the updated module refuses a legacy descriptor and accepts a
+fresh generation after withdrawal, publication, and activation. Keep the
+pinned prior installation for legacy recovery. Coordinate upgrades with
+qualification and publication of a fresh generation above the withdrawal
+floor, then activate it with the matching installation. The rehearsal used
+substituted host primitives.
+
+Both full store module revisions exceeded the 65,536-byte advisory source
+review limit, so nothing was submitted. Reviewing only the tests would leave
+the implementation unexamined. The parser change still needs independent
+implementation review.
+
 ## From READ activation to source review (#589)
 
 The [operator entry](../scripts/ops/README.md#source-review-after-activation)
