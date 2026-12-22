@@ -34,7 +34,8 @@ They are saved before preparation and placement respectively. Cleanup
 withdraws the store even before placement. Retain custody on missing or
 uncertain evidence and reconcile lost leases with the original controller.
 Never repeat dispatch. If only collection was lost, `payload` can read
-the same journal-verified result using the retained permit and run digest.
+the same journal-verified result with fresh captures, the retained permit
+and the run digest.
 
 Isolated Linux tests substitute SSH and the account name for preparation,
 placement and withdrawal. The separate scripted lifecycle substitutes

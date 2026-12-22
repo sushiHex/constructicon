@@ -97,7 +97,8 @@ class RemoteWindow:
             _retain(self.captures / "window", self.window.encode())
             self.uncertain = True
             return self._service(
-                phase, phase, "--window", self.window, "--metadata", session.json_bytes(fields["request"]).decode(),
+                phase, phase, "--window", self.window,
+                "--metadata", session.json_bytes(fields["request"]).decode(),
                 data=staged,
             )
         require(phase in ("qualify", "run", "recover") and staged is None)
@@ -164,6 +165,8 @@ class RemoteWindow:
         """Fresh capture directory after operator loss. Never issue or dispatch."""
         require(not any(self.captures.iterdir()))
         self.uncertain = True
+        # Closing a placed window proves withdrawal, never prior dispatch status.
+        self.dispatch_unresolved = self.dispatch_unresolved or expected is not None
         try:
             if window is None:
                 require(expected is None)

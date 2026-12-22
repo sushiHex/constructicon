@@ -367,6 +367,7 @@ def test_remote_source_cleanup_after_operator_loss(installation, tmp_path, lost)
             # New supervisor and captures. No state from the old process is needed.
             cleanup = remote("cleanup")
             receipt = cleanup.cleanup(window, expected)
+            assert cleanup.uncertain and cleanup.dispatch_unresolved
             assert receipt.generation_floor == 1
             assert not path.exists() and (directory / "withdrawn").is_file()
             assert not (directory / "intent.json").exists()
