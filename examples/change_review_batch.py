@@ -92,6 +92,11 @@ POLL_SECONDS = 1.0
 ROOT_NAME = "python-change-review-batch"
 PREPARE_COMPONENT = "example/prepare-python-review"
 BatchInput = ReviewInput | PatchReviewInput | AddedReviewInput
+COMPLETED_EVENTS = {"NodeCompleted", "NodeRestored", "LoopCompleted", "LoopRestored"}
+UNIT_EVENTS = COMPLETED_EVENTS | {
+    "NodeStarted", "NodeFailed", "NodeParked", "NodeBlocked", "LoopFailed", "LoopParked",
+    "LoopBlocked", "LoopPolicyExhausted", "LoopPolicyReobserved",
+}
 EXTRA_PREPARERS = {PATCH_COMPONENT: patch_inspection, ADDED_COMPONENT: added_inspection}
 
 
@@ -367,6 +372,21 @@ def events_for(control: ControlPlane, run_id: RunId) -> tuple[list[EventSummary]
             return events, through, True
 
 
+def current_events(events: Sequence[EventSummary]) -> dict[str, EventSummary]:
+    """The event that decides each unit's state now, by path without loop iterations.
+
+    A new attempt runs every unfinished unit again, so it supersedes an earlier
+    start, park or failure. A completion survives because its checkpoint does.
+    """
+    current: dict[str, EventSummary] = {}
+    for event in events:
+        if event.kind in {"RunStarted", "RunResumed", "RunReclaimed"}:
+            current = {path: e for path, e in current.items() if e.kind in COMPLETED_EVENTS}
+        elif event.path is not None and event.kind in UNIT_EVENTS:
+            current[re.sub(r"(\[\d+\])+$", "", event.path)] = event
+    return current
+
+
 def requests_for(
     control: ControlPlane,
     run_id: RunId,
@@ -526,43 +546,29 @@ def observe(system: Constructicon, control: ControlPlane, run_id: RunId) -> dict
     outputs = {}
     if result.status is RunStatus.SUCCEEDED and result.detail is not None:
         outputs = read_detail(control, result.detail)["outputs"]
+    current = {path: event.kind for path, event in current_events(events).items()}
     for identity, change in files.items():
         prefix = f"{ROOT_NAME}/{identity}/"
-        relevant = [event for event in events if event.path and event.path.startswith(prefix)]
-        completed = any(
-            event.path == prefix + "review"
-            and event.kind
-            in {
-                "NodeCompleted",
-                "NodeRestored",
-            }
-            for event in relevant
-        )
-        inspected = any(
-            event.path == prefix + "inspect" and event.kind in {"NodeCompleted", "NodeRestored"}
-            for event in relevant
-        )
+        inspect_kind, review_kind = (current.get(prefix + node) for node in ("inspect", "review"))
+        # Every failure in the history stays visible, including one a later attempt recovered.
         failures = [
             event.payload
-            for event in relevant
-            if event.kind == "NodeFailed" and event.payload is not None
+            for event in events
+            if event.path and event.path.startswith(prefix)
+            and event.kind == "NodeFailed" and event.payload is not None
         ]
         request_pair = requests.get(identity)
         reply_pair = _reply_for(control, request_pair[1]) if request_pair else None
         status = "unknown" if events_partial else "pending"
         if request_pair is not None:
-            status = "awaiting_advice"
-            if any(
-                event.kind == "NodeParked" and event.path == prefix + "review" for event in relevant
-            ):
-                status = "parked"
+            status = "parked" if review_kind == "NodeParked" else "awaiting_advice"
         if reply_pair is not None:
             status = "reply_recorded"
         if result.status in {RunStatus.FAILED, RunStatus.CANCELLED}:
             status = "not_completed"
-        if failures:
+        if "NodeFailed" in {inspect_kind, review_kind}:
             status = "failed"
-        if completed or result.status is RunStatus.SUCCEEDED:
+        if review_kind in COMPLETED_EVENTS or result.status is RunStatus.SUCCEEDED:
             status = "succeeded"
         response["files"].append(
             {
@@ -574,7 +580,7 @@ def observe(system: Constructicon, control: ControlPlane, run_id: RunId) -> dict
                 "analysis": outputs.get(f"analysis_{identity}", change.model_dump(mode="json")),
                 "analysis_provenance": (
                     "completed_output"
-                    if inspected or result.status is RunStatus.SUCCEEDED
+                    if inspect_kind in COMPLETED_EVENTS or result.status is RunStatus.SUCCEEDED
                     else "sealed_preflight"
                 ),
                 "request": request_pair[0].model_dump(mode="json") if request_pair else None,

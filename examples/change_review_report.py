@@ -172,17 +172,28 @@ def _matches(snapshot: Data, row: Data) -> bool:
     )
 
 
-def _action(scope: str, status: str, tracks: list[Track], partial: bool,
-            view: assessment.AssessmentView) -> Action:
+def next_step(status: str, *, live: bool = False, partial: bool = False,
+              answered: bool = False, waiting: bool = False) -> Action | None:
+    """What a run needs next. A live worker needs nothing except an outstanding answer."""
     if status in {"failed", "cancelled"}:
         return "review_failure"
-    advisers = [a for track in tracks for a in track.advisers]
-    if status in {"running", "pending"} or any(a.status == "reply_recorded" for a in advisers):
+    if not live and (status in {"running", "pending"} or answered):
         return "resume_original"
     if partial:
         return "refresh_observation"
-    if any(a.request_id and not a.answered for a in advisers):
-        return "answer_request"
+    return "answer_request" if waiting else None
+
+
+def _action(scope: str, status: str, tracks: list[Track], partial: bool,
+            view: assessment.AssessmentView) -> Action:
+    advisers = [a for track in tracks for a in track.advisers]
+    step = next_step(
+        status, partial=partial,
+        answered=any(a.status == "reply_recorded" for a in advisers),
+        waiting=any(a.request_id and not a.answered for a in advisers),
+    )
+    if step is not None:
+        return step
     if scope == "too_many_paths":
         return "split_change"
     if scope != "known":

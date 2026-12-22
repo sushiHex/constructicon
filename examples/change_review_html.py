@@ -54,14 +54,16 @@ _HEAD = """<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">"""
 
 
-def render_patch(listing: dict[str, Any], path: str, patch: bytes) -> str:
-    """Present untrusted source as text. Show control characters explicitly."""
-    def visible(text: str) -> str:
-        return escape("".join(
-            ascii(c)[1:-1] if category(c) in {"Cc", "Cf", "Zl", "Zp"} and c != "\t" else c
-            for c in text
-        ))
+def visible(text: str) -> str:
+    """Escape untrusted text and show its control characters explicitly."""
+    return escape("".join(
+        ascii(c)[1:-1] if category(c) in {"Cc", "Cf", "Zl", "Zp"} and c != "\t" else c
+        for c in text
+    ))
 
+
+def render_patch(listing: dict[str, Any], path: str, patch: bytes) -> str:
+    """Present untrusted source as text."""
     lines = []
     for line in patch.decode("utf-8").split("\n"):
         kind = {"+": "add", "-": "del", "@": "hunk"}.get(line[:1])

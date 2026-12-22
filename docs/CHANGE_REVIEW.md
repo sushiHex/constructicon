@@ -139,6 +139,26 @@ neither reviewer identity nor isolation between people using the same store.
 See the [recipe](../examples/change_review_crew.py) and
 [compatible binding experiment](../tests/e2e/test_change_review_crew.py).
 
+## Watch a waiting run
+
+Follow one run in the terminal and on a local page. Both show the same roles.
+
+```bash
+uv run --offline python -m examples.run_view --state "$case_dir" \
+  --run-id "$run" --canvas "$case_dir/run.html" --interval 5
+```
+
+Open `run.html` in a browser. Each stalled role shows its state, the request it
+waits for, how long it has waited and the next step. When the step is to answer
+a request, the view prints the command. Replace `STATE`, `ADVICE` and `KEY`.
+After an interruption, replay your original command with the same arguments and
+key. A blocked role names the role that blocks it.
+
+Watching reads the journal. It starts no worker and changes no run. The page
+reloads itself, but it cannot tell that the watcher died. Compare its observed
+time with the clock. Without `--interval`, the command observes once. A worker
+that dies still reads as live until its lease of up to 30 seconds expires.
+
 ## Try the single-file demo
 
 From a checkout with Git and its own `uv sync --dev --python 3.11` environment, run this in
