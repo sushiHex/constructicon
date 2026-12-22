@@ -16,6 +16,29 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Source execution and private delivery (#589)
+
+The [operator window](../scripts/ops/source_review_window.py) spends the
+approved slot before requesting placement. The trusted operator must place
+the identical permit at a fresh root-owned sibling of the service parent
+and remove it on exit. The service checks the bytes before intent, at
+admission, before reservation and through invocation. A rehearsal permit
+alone cannot dispatch. The source route now uses the existing Claude meter.
+After withdrawal the collector checks the retained reply and one journal
+attempt before writing usage once. Missing counters and price stay unknown.
+
+The installed test uses separate processes for qualification, execution and
+recovery. It substitutes root placement and ownership, the store, transport,
+host assembly and Claude peer. It does not override admission or the native
+meter in the operator window. The older rehearsal still uses test doubles.
+The shared provider revision changed for Claude READ and WRITE. Reconcile
+old attempts with their pinned controller before replacing it.
+
+No deployed placement driver or live host qualification is established.
+Keep the owner record, store and controller in custody on uncertain cleanup.
+A live selection still requires explicit installation, subject and cost
+authority under ADR 0030. Earlier entries describe their tested revisions.
+
 ## Source transfer and qualification (#589)
 
 The [operator transport](../scripts/ops/source_review_transfer.py) streams

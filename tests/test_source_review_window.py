@@ -90,6 +90,7 @@ async def test_source_window_stops_before_transfer(tmp_path, monkeypatch, fault)
         await window.run_window(
             subject, parent, record_path=path, record_sha256=record.sha256, selected=selected,
             store=store, transfer=unexpected, command=unexpected, collect=unexpected,
+            placement=unexpected,
             controller=("b" if fault == "controller" else "a") * 40,
             boot="boot", installation="install",
         )
@@ -168,7 +169,8 @@ async def test_provisioned_only_window_withdraws_before_any_permit(tmp_path, mon
         await window.run_window(
             subject, parent, record_path=record_path, record_sha256=record.sha256,
             store=DedicatedSourceStore(binding, 1), transfer=transfer, command=command,
-            collect=forbidden, selected=selected, controller=selected["controller"],
+            collect=forbidden, placement=forbidden, selected=selected,
+            controller=selected["controller"],
             boot=operator.boot, installation=operator.installation,
         )
     assert phases == ["prepare", "qualify"]

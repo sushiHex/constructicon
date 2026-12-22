@@ -9,7 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1231,11 +1231,21 @@ async def _source_phase(assembled, monkeypatch, parent, boot, installation, raw,
 
     def assemble(host, custody, commit):
         assert host is assembled
+        provider = assemble_source_review(host, custody, commit, scripted=True)[0]
         if json.loads(raw)["phase"] == "run":
-            return _allow_scripted_source_peer(host, monkeypatch)(custody, commit)
-        return assemble_source_review(host, custody, commit, scripted=True)[0]
+            assert provider.launcher.claude.expected_tree == SCRIPTED_SOURCE_TREE
+            assembled.state.source_launcher = provider.launcher
+        return provider
 
     monkeypatch.setattr(operator, "assemble_source_review", assemble)
+
+    def read_placement(path):
+        assert path == parent.parent / ("source-permit-" + json.loads(raw)["window_id"])
+        if not path.is_file():
+            raise ContractViolation("missing root placement")
+        return path.read_bytes()
+
+    monkeypatch.setattr(native.qualification, "_read_authorization_bytes", read_placement)
     phases = operator.SourceReviewOperator(assembled, parent, boot, installation)
     return await operator.source_command(phases, raw, staged=staged)
 
@@ -1267,7 +1277,6 @@ async def _phase_child(assembled, monkeypatch, tmp_path, entry, install):
     world, store = _reserved_store(
         assembled, tmp_path, monkeypatch, root=Path(settings["store"]),
     )
-    _simulate_meter(monkeypatch)
     phase = json.loads(data["raw"])["phase"]
     running = phase == "run"
     if phase == "recover":
@@ -1302,7 +1311,8 @@ async def _phase_child(assembled, monkeypatch, tmp_path, entry, install):
 
 
 @pytest.mark.parametrize(
-    "fault", ["approved", "revoked", "missing", "permit", "deadline", "interrupt", "reply"],
+    "fault", ["approved", "revoked", "missing", "unplaced", "different", "permit",
+              "deadline", "interrupt", "reply"],
 )
 async def test_source_review_consumer_operator_window(
     assembled, tmp_path, monkeypatch, fault, scripted_source_transfer, request,
@@ -1349,7 +1359,6 @@ async def test_source_review_consumer_operator_window(
         monkeypatch.setattr(m9_owner_approval, "_check_windows_acl", lambda *a, **kw: None)
     world, store = _reserved_store(assembled, tmp_path, monkeypatch)
     binding = store.binding
-    _simulate_meter(monkeypatch)
 
     selected = selection(
         subject, assembled.grants.model_copy(update={"timeout_s": READ_SECONDS}),
@@ -1440,20 +1449,37 @@ async def test_source_review_consumer_operator_window(
         with pytest.raises(ContractViolation, match="selection"):
             binding.open_candidate()
         assert delivery.subject == subject and delivery.approval_id == record_sha256
-        assert delivery.simulated and delivery.cost_usd is None
-        assert delivery.usage.simulated and delivery.usage.cost_usd is None
-        assert (delivery.usage.input_tokens, delivery.usage.output_tokens) == (1, 1)
+        assert not delivery.simulated and delivery.cost_usd is None
+        assert delivery.usage.intent.source == "claude_main_loop_v1"
+        outcome = delivery.usage.outcome
+        assert (outcome.input_tokens, outcome.output_tokens) == (1, 1)
+        assert not list(parent.parent.glob("source-permit-*"))
         deliveries.append(delivery.reply)
+
+    @contextmanager
+    def place(path, data):
+        assert path == parent.parent / ("source-permit-" + windows[0].name)
+        if fault == "unplaced":
+            yield
+            return
+        with path.open("xb") as stream:
+            stream.write(data + b" " if fault == "different" else data)
+        try:
+            yield
+        finally:
+            path.unlink()
 
     async def run():
         return await run_window(
             subject, parent, record_path=record_path, record_sha256=record_sha256,
-            selected=selected, store=store, command=command, transfer=transfer,
+            selected=selected, store=store, command=command, transfer=transfer, placement=place,
             controller="a" * 40, installation=installation, boot=boot, collect=collect,
         )
 
     if fault != "approved":
         error, reason = {
+            "unplaced": (ContractViolation, "placement mismatch"),
+            "different": (ContractViolation, "placement mismatch"),
             "revoked": (ValueError, "approval-revoked"),
             "missing": (ValueError, "approval-observation"),
             "permit": (ContractViolation, "permit readback mismatch"),
@@ -1464,7 +1490,7 @@ async def test_source_review_consumer_operator_window(
         with pytest.raises(error, match=reason):
             await run()
         assert (parent / f"suspended-{record_sha256}").is_file()
-        spent = fault in {"permit", "deadline", "interrupt", "reply"}
+        spent = fault in {"unplaced", "different", "permit", "deadline", "interrupt", "reply"}
         assert len(list(parent.glob("selection-*"))) == int(spent)
         assert not deliveries and not (parent / "active").exists()
         window, = windows
