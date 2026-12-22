@@ -16,6 +16,25 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Source transfer and qualification (#589)
+
+The [operator transport](../scripts/ops/source_review_transfer.py) streams
+one document to the installed service child through the maintenance helper.
+It requires an exclusively reserved, freshly provisioned fixture. A separate
+process checks the controller before transfer. A fresh lock checks the
+physical binding, withdrawal, registered window and Git bytes afterward.
+A missing receipt leaves the result unresolved. Recover a registered window
+by ID without resending. Keep incomplete registrations for operator review.
+
+The [Linux proof](../tests/substrate/test_source_review_linux.py) substitutes
+the SSH connection and service account name. It runs the generated commands,
+sudo and the installed controller. It establishes no deployed host state.
+The [qualification comparison](../tests/api/test_source_review_qualification.py)
+uses synthetic startup evidence. The fixed fixture cannot qualify a derived
+commit, and a source permit does not transfer between commits. Production
+admission and materialization remain disabled. No disclosure or live authority
+follows from these proofs.
+
 ## Installed preparation under real Linux ownership (#589)
 
 The [prepare-only entry](../src/constructicon/api/source_review_preparation.py)
