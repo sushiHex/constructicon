@@ -89,6 +89,26 @@ def main() -> None:
     parser.add_argument("--sealed", type=Path)
     parser.add_argument("--qualification", type=Path)
     args = parser.parse_args()
+    try:
+        _execute(args)
+    except Exception as exc:
+        # Never reflect vendor data, paths, request values or validation text.
+        reasons = {
+            "invalid source host": "host",
+            "source-review-observation-controller": "controller",
+            "source-review-observation-boot": "boot",
+            "source store generation mismatch": "generation",
+            "source review store generation mismatch": "generation",
+            "source review provider store mismatch": "provider-store",
+            "source permit still present": "permit-present",
+            "unexpected retained source reply": "reply-digest",
+            "native store retained lock is held": "store-busy",
+        }
+        reason = reasons.get(str(exc), "busy" if isinstance(exc, BlockingIOError) else "failed")
+        sys.exit(f"source-review-{args.action}-{reason}")
+
+
+def _execute(args: argparse.Namespace) -> None:
     if sys.platform != "linux" or not re.fullmatch(ROOT_PATTERN, args.root):
         raise ContractViolation("invalid source host")
     require_source_review_observation(
@@ -137,7 +157,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        sys.exit("source service refused")
+    main()

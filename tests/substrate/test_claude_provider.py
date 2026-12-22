@@ -2007,8 +2007,8 @@ async def test_source_review_recovers_after_process_death(
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="guest paths require POSIX")
-@pytest.mark.parametrize("loss", [False, True])
-async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch, tmp_path, loss):
+@pytest.mark.parametrize("fault", ["none", "lost", "park"])
+async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch, tmp_path, fault):
     from scripts.ops.source_review_remote import RemoteWindow
     from scripts.ops.source_review_window import selection
 
@@ -2058,6 +2058,8 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
         path = parent.parent / ("source-permit-" + window)
         if action == "place":
             path.write_bytes(data)
+            if fault == "park":
+                (work / "PARK-NOW").touch()
         elif action == "remove":
             assert hashlib.sha256(path.read_bytes()).hexdigest() == expected
             path.unlink()
@@ -2089,7 +2091,7 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
                     assembled, monkeypatch, parent, boundary.boot, boundary.installation,
                     envelope, None,
                 )).result()
-            if name == "run" and loss:
+            if name == "run" and fault == "lost":
                 raise RuntimeError("response lost")
             return result
         assert action in ("collect", "close")
@@ -2111,7 +2113,14 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
             controller=selected["controller"], collect=delivered.append,
         )
 
-    if loss:
+    if fault == "park":
+        with pytest.raises(ValueError, match="park-requested"):
+            await execute()
+        assert not delivered and not assembled.state.exchanges
+        assert actions[-4:] == ["remove", "absent", "close", "withdraw"]
+        assert "run" not in actions and (work / ("suspended-" + approval)).exists()
+        return
+    if fault == "lost":
         with pytest.raises(ValueError, match="approval-custody"):
             await execute()
         assert (work / "active").exists() and not delivered
@@ -2123,7 +2132,7 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
         assert delivery.usage.outcome.input_tokens == 1
         assert not (work / "active").exists()
     assert actions == ["prepare", "qualify", "verify", "place", "run", "remove", "absent",
-                       "close", "withdraw"] + ([] if loss else ["collect"])
+                       "close", "withdraw"] + ([] if fault == "lost" else ["collect"])
     assert len(list(work.glob("selection-*"))) == len(assembled.state.exchanges) == 1
     assert not list(parent.glob("selection-*"))
     assert not list(work.glob("*/review.sqlite"))

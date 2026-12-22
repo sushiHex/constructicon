@@ -1,5 +1,6 @@
 """One operator-reserved window. The trusted supervisor owns permit placement."""
 
+import os
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -43,7 +44,13 @@ def selection(subject, grants, *, controller, runtime, host_key_alias):
     }
 
 
+def _check_park(parent):
+    if os.path.lexists(parent / "PARK-NOW"):
+        raise ValueError("park-requested")
+
+
 def _check(approval, parent, holder=None):
+    _check_park(parent)
     refusal = approval._standing(parent, datetime.now(UTC), holder)
     if refusal:
         raise ValueError(refusal)
@@ -142,6 +149,7 @@ async def supervise(
         if controller != pins["controller"]:
             raise ValueError("approval-controller")
         boundary.observe(boot, installation, pins["host_key_alias"])
+        _check_park(parent)
         staged = boundary.transfer(document, request, pins["host_key_alias"])
 
         async def phase(name, *, directory=None, **fields):
@@ -190,6 +198,10 @@ async def supervise(
             if bounded(parent / ("selection-" + claim[1]), COMMAND_LIMIT) != data:
                 raise ValueError("approval-placement")
             with boundary.place(window, data):
+                if (bounded(active, 64) != holder.encode("ascii")
+                        or bounded(suspension, 64) != holder.encode("ascii")):
+                    raise ValueError("approval-custody")
+                _check_park(parent)
                 result = await phase(
                     "run", **prepared, slot=claim[1], permit_sha256=sha(data),
                     revision=revision, approval_id=record.sha256, store_pin=observed_store,

@@ -356,3 +356,30 @@ def test_remote_source_cleanup_after_operator_loss(installation, tmp_path, lost)
             assert not path.exists()
         finally:
             shutil.rmtree(root)
+
+
+@pytest.mark.parametrize(("fault", "reason"), [
+    ("invalid source host", "host"),
+    ("source-review-observation-boot", "boot"),
+    ("source-review-observation-controller", "controller"),
+    ("source store generation mismatch", "generation"),
+    ("unexpected retained source reply", "reply-digest"),
+    ("private vendor data", "failed"),
+])
+def test_service_refusal_is_closed_and_names_stage(monkeypatch, fault, reason):
+    import sys
+
+    from constructicon.api import source_review_service as service
+
+    args = ["service", "--action", "collect", "--generation", "1"]
+    for name in ("root", "boot", "installation", "store-root", "key", "identity"):
+        args.extend(["--" + name, "fixture"])
+    monkeypatch.setattr(sys, "argv", args)
+
+    def fail(options):
+        raise ValueError(fault)
+
+    monkeypatch.setattr(service, "_execute", fail)
+    with pytest.raises(SystemExit) as exc:
+        service.main()
+    assert exc.value.code == "source-review-collect-" + reason
