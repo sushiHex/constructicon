@@ -22,7 +22,7 @@ _ATTEMPT_LIMIT = 32768
 
 def settle_source_review(
     custody: SourceReviewCustody, approval_id: str, permit: QualificationAuthorization,
-    reply: source.SourceReviewReply,
+    reply: source.SourceReviewReply, *, replay: bool = False,
 ) -> MeteringAttempt:
     """Verify the retained reply and write the one-meter usage record once."""
     if permit.authorization_id != approval_id:
@@ -87,8 +87,15 @@ def settle_source_review(
             or attempt_record.get("acquisition_id") != intent.acquisition_id):
         raise ValueError("source-review-delivery-attempt-binding")
 
-    write_once(custody.directory / "usage.json", canonical_json({
+    path = custody.directory / "usage.json"
+    evidence = canonical_json({
         "approval_id": approval_id, "window_id": custody.window_id, "simulated": False,
         "cost_usd": None, "usage": usage.model_dump(mode="json"),
-    }).encode("utf-8"))
+    }).encode("utf-8")
+    try:
+        write_once(path, evidence)
+    except FileExistsError:
+        # Transport loss after publication permits only an exact journal-backed replay.
+        if not replay or read_bounded(path, len(evidence)) != evidence:
+            raise
     return usage

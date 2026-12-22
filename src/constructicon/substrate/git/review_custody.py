@@ -65,8 +65,8 @@ class SourceReviewCustody:
         return self.directory / "e"
 
     @classmethod
-    def create(cls, parent: Path) -> Self:
-        window = cls(parent, secrets.token_hex(16))
+    def create(cls, parent: Path, *, window_id: str | None = None) -> Self:
+        window = cls(parent, secrets.token_hex(16) if window_id is None else window_id)
         # The exclusive directory is itself the durable preparation inventory.
         window.directory.mkdir(mode=0o700)
         _sync_directory(parent)

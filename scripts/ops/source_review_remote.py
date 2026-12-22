@@ -1,6 +1,7 @@
 """One reserved SSH target. No provisioning, login, start, retry or park."""
 
 import re
+import secrets
 import shlex
 from contextlib import contextmanager
 from pathlib import PurePosixPath
@@ -51,6 +52,10 @@ class RemoteWindow:
             name, self.captures, [*self.ssh, guard + " && " + shlex.join(argv)],
             timeout, limit, run=self.run, input_bytes=data,
         )
+        if (name == "run" and status == {"completed": True, "returncode": 1, "timed_out": False}
+                and not out and re.fullmatch(rb"source-review-before-dispatch-[a-z-]+\n", err)):
+            self.dispatch_unresolved = False
+            raise ValueError(err.decode("ascii").strip())
         require(completed_zero(status) and not err)
         return out
 
@@ -88,9 +93,11 @@ class RemoteWindow:
         fields = parsed(raw)
         phase = fields["phase"]
         if phase == "prepare":
+            self.window = secrets.token_hex(16)
+            _retain(self.captures / "window", self.window.encode())
             self.uncertain = True
             return self._service(
-                phase, phase, "--metadata", session.json_bytes(fields["request"]).decode(),
+                phase, phase, "--window", self.window, "--metadata", session.json_bytes(fields["request"]).decode(),
                 data=staged,
             )
         require(phase in ("qualify", "run", "recover") and staged is None)
@@ -115,8 +122,7 @@ class RemoteWindow:
         return response
 
     def register(self, window):
-        _retain(self.captures / "window", window.encode())
-        self.window = window
+        require(window == self.window)
         return self.parent / window
 
     def verify(self, observed):
@@ -154,13 +160,19 @@ class RemoteWindow:
         require(self._service("close", "close", "--window", window) == b"ok")
         self.uncertain = self.pending or self.dispatch_unresolved
 
-    def cleanup(self, window, expected):
+    def cleanup(self, window=None, expected=None):
         """Fresh capture directory after operator loss. Never issue or dispatch."""
-        require(re.fullmatch("[a-f0-9]{32}", window) and re.fullmatch("[a-f0-9]{64}", expected))
         require(not any(self.captures.iterdir()))
+        self.uncertain = True
         try:
-            self.remove(window, expected)
-            self.close(window)
+            if window is None:
+                require(expected is None)
+            else:
+                require(re.fullmatch("[a-f0-9]{32}", window))
+                if expected is not None:
+                    require(re.fullmatch("[a-f0-9]{64}", expected))
+                    self.remove(window, expected)
+                self.close(window)
         finally:
             receipt = self.withdraw()
         return receipt

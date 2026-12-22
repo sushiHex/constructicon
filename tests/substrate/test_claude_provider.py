@@ -2007,7 +2007,7 @@ async def test_source_review_recovers_after_process_death(
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="guest paths require POSIX")
-@pytest.mark.parametrize("fault", ["none", "lost", "park"])
+@pytest.mark.parametrize("fault", ["none", "lost", "park", "refused"])
 async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch, tmp_path, fault):
     from scripts.ops.source_review_remote import RemoteWindow
     from scripts.ops.source_review_window import selection
@@ -2073,6 +2073,7 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
             request = SourceReviewInput.model_validate_json(args["--metadata"])
             custody = prepare_document(
                 data, parent, size=request.document_bytes, sha256=request.document_sha256,
+                window_id=args["--window"],
                 commit=request.review_commit,
             )
             return json.dumps({"window_id": custody.window_id}).encode()
@@ -2084,6 +2085,33 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
         if action == "command":
             envelope = args["--metadata"].encode()
             assert b'"slot"' not in envelope
+            if name == "run" and fault == "refused":
+                def refuse(argv, **kw):
+                    from concurrent.futures import ThreadPoolExecutor
+
+                    fields = json.loads(envelope)
+                    fields["store_pin"] = str(mark("different-store"))
+
+                    def mismatch(options):
+                        asyncio.run(_source_phase(
+                            assembled, monkeypatch, parent, boundary.boot, boundary.installation,
+                            json.dumps(fields).encode(), None,
+                        ))
+
+                    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as patch:
+                        patch.setattr(service, "_execute", mismatch)
+                        args = ["service", "--action", "command", "--generation", "1"]
+                        keys = ("root", "boot", "installation", "store-root", "key", "identity")
+                        for key in keys:
+                            args.extend(["--" + key, "fixture"])
+                        patch.setattr(sys, "argv", args)
+                        with pytest.raises(SystemExit) as exc:
+                            pool.submit(service.main).result()
+                        kw["stderr"].write((exc.value.code + "\n").encode())
+                    return SimpleNamespace(returncode=1)
+
+                boundary.run = refuse
+                return boundary._call(name, ["fixture"])
             from concurrent.futures import ThreadPoolExecutor
 
             with ThreadPoolExecutor(max_workers=1) as pool:
@@ -2113,6 +2141,13 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
             controller=selected["controller"], collect=delivered.append,
         )
 
+    if fault == "refused":
+        with pytest.raises(ValueError, match="before-dispatch-provider-store"):
+            await execute()
+        assert not delivered and not assembled.state.exchanges
+        assert actions[-4:] == ["remove", "absent", "close", "withdraw"]
+        assert not (work / "active").exists() and (work / ("suspended-" + approval)).exists()
+        return
     if fault == "park":
         with pytest.raises(ValueError, match="park-requested"):
             await execute()
@@ -2137,3 +2172,20 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
     assert not list(parent.glob("selection-*"))
     assert not list(work.glob("*/review.sqlite"))
     assert (parent / boundary.window / "withdrawn").is_file()
+    if fault == "none":
+        from constructicon.core.qualification import QualificationAuthorization
+
+        permit = QualificationAuthorization.model_validate_json(next(work.glob(
+            "selection-*",
+        )).read_bytes())
+        directory = parent / boundary.window
+        reply = (directory / "reply.json").read_bytes()
+        result = {"sha256": hashlib.sha256(reply).hexdigest()}
+        usage = directory / "usage.json"
+        inode = usage.stat().st_ino
+        assert boundary.payload(boundary.window, result, permit) == reply
+        assert usage.stat().st_ino == inode and len(assembled.state.exchanges) == 1
+        usage.write_bytes(b"{}")
+        with pytest.raises(FileExistsError):
+            boundary.payload(boundary.window, result, permit)
+        assert usage.read_bytes() == b"{}"

@@ -23,6 +23,7 @@ from constructicon.api.source_review_observation import require_source_review_ob
 from constructicon.api.source_review_operator import (
     COMMAND_LIMIT,
     SourceReviewOperator,
+    SourceRunRefused,
     source_command,
 )
 from constructicon.api.source_review_placement import ROOT_PATTERN
@@ -43,11 +44,14 @@ REPLY_LIMIT = 6 * REPLY_MAX_BYTES + COMMAND_LIMIT
 
 def _service(operator: SourceReviewOperator, args: argparse.Namespace) -> bytes:
     if args.action == "prepare":
+        if args.window is None:
+            raise ContractViolation("missing source window")
         request = SourceReviewInput.model_validate_json(args.metadata)
         document = _receive(0, request.document_bytes)
         custody = prepare_document(
             document, operator.parent, size=request.document_bytes,
             sha256=request.document_sha256, commit=request.review_commit,
+            window_id=args.window,
         )
         return canonical_json({"window_id": custody.window_id}).encode()
     if args.action == "command":
@@ -66,7 +70,7 @@ def _service(operator: SourceReviewOperator, args: argparse.Namespace) -> bytes:
     if hashlib.sha256(payload).hexdigest() != args.metadata:
         raise ContractViolation("unexpected retained source reply")
     reply = SourceReviewReply.model_validate_json(payload)
-    usage = settle_source_review(custody, permit.authorization_id, permit, reply)
+    usage = settle_source_review(custody, permit.authorization_id, permit, reply, replay=True)
     return canonical_json({
         "window_id": custody.window_id, "approval": permit.authorization_id,
         "reply": reply.model_dump(mode="json"), "usage": usage.model_dump(mode="json"),
@@ -105,6 +109,8 @@ def main() -> None:
             "native store retained lock is held": "store-busy",
         }
         reason = reasons.get(str(exc), "busy" if isinstance(exc, BlockingIOError) else "failed")
+        if isinstance(exc, SourceRunRefused):
+            sys.exit(f"source-review-before-dispatch-{reason}")
         sys.exit(f"source-review-{args.action}-{reason}")
 
 

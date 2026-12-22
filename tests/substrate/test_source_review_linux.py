@@ -264,7 +264,7 @@ def test_stream_deadline_includes_eof():
         os.close(read)
 
 
-@pytest.mark.parametrize("lost", [False, True])
+@pytest.mark.parametrize("lost", [False, True, "prepare", "qualify", "start"])
 def test_remote_source_cleanup_after_operator_loss(installation, tmp_path, lost):
     import secrets
     import shutil
@@ -295,7 +295,9 @@ def test_remote_source_cleanup_after_operator_loss(installation, tmp_path, lost)
             "pwd.getpwnam=lambda name:lookup(\"nobody\") if name==\"m8-service\" else lookup(name);"
         ))
         result = subprocess.run(["/bin/sh", "-c", script], **kwargs)
-        if lost and "--action place " in script and result.returncode == 0:
+        if lost == "prepare" and "--action prepare " in script and result.returncode == 0:
+            kwargs["stdout"].truncate(0)
+        if lost is True and "--action place " in script and result.returncode == 0:
             kwargs["stdout"].truncate(0)
         return result
 
@@ -320,10 +322,27 @@ def test_remote_source_cleanup_after_operator_loss(installation, tmp_path, lost)
             os.chown(parent, *f.service)
             first = remote("first")
             first.observe(boot, pin, "fixture")
-            result = first._service("prepare", "prepare", "--metadata",
-                                    request.model_dump_json(), data=DOCUMENT)
-            window = json.loads(result)["window_id"]
-            directory = Path(first.register(window))
+            if lost == "start":
+                cleanup = remote("cleanup")
+                assert cleanup.cleanup().generation_floor == 1 and cleanup.uncertain
+                return
+            import asyncio
+
+            envelope = json.dumps({"phase": "prepare", "request": request.model_dump(
+                mode="json",
+            )}).encode()
+            result = asyncio.run(first.command(envelope, staged=DOCUMENT))
+            window = (first.captures / "window").read_text()
+            directory = parent / window
+            if lost == "prepare":
+                assert result == b""
+            else:
+                assert Path(first.register(json.loads(result)["window_id"])) == directory
+            if lost in ("prepare", "qualify"):
+                assert remote("cleanup").cleanup(window).generation_floor == 1
+                assert (directory / "withdrawn").is_file()
+                assert not (directory / "intent.json").exists()
+                return
             head = directory / "git/refs/heads/review"
             assert head.read_text().strip() == request.review_commit
             socket = provider.AcquisitionPaths(directory / "e", "acq-" + "a" * 32).payload

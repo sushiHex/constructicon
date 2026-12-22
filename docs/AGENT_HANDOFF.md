@@ -28,11 +28,13 @@ on Windows. Reserve the store exclusively through withdrawal. The
 prepare-only generation-one fixture remains a separate, closed route.
 
 Keep the private captures. The collection stream can contain source.
-After operator loss, use the retained window and permit digest with
-`cleanup` on the same pinned host and a fresh capture directory. This
-fences delayed placement and withdraws the store. It neither resumes
-delivery nor proves the outcome of a lost dispatch. Retain custody on
-uncertainty and reconcile any lost leases with the original controller.
+After operator loss, call `cleanup` on the same pinned host with fresh
+captures. Supply the retained window ID and permit digest as available.
+They are saved before preparation and placement respectively. Cleanup
+withdraws the store even before placement. Retain custody on missing or
+uncertain evidence and reconcile lost leases with the original controller.
+Never repeat dispatch. If only collection was lost, `payload` can read
+the same journal-verified result using the retained permit and run digest.
 
 Isolated Linux tests substitute SSH and the account name for preparation,
 placement and withdrawal. The separate scripted lifecycle substitutes

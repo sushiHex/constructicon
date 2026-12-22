@@ -60,6 +60,10 @@ def observed_pins(route: guest.SourceQualification) -> dict[str, object]:
     )
 
 
+class SourceRunRefused(ContractViolation):
+    """The run stopped during reassembly, before entering the executor."""
+
+
 @dataclass(frozen=True)
 class SourceReviewOperator:
     """Inputs come from protected operator configuration, never the staging area."""
@@ -106,8 +110,10 @@ class SourceReviewOperator:
                 raise ContractViolation("source review provider store mismatch")
             if str(route.provider.identity.revision) != revision or permit.revision != revision:
                 raise ContractViolation("source review revision changed")
-        except BaseException:
+        except BaseException as exc:
             guest.withdraw_source(custody)
+            if isinstance(exc, Exception):
+                raise SourceRunRefused(str(exc)) from exc
             raise
         return await guest.run_qualified(
             route, permit, approval_id=approval_id, expires_at=expires_at,
