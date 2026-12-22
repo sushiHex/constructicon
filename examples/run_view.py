@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
@@ -392,8 +392,8 @@ async def watch(args: argparse.Namespace) -> int:
             view = observe(system, control, journal, RunId(args.run_id), now=datetime.now(UTC))
             done = interval is None or view.status in FINAL
             published = publish(canvas, render_canvas(view, None if done else interval))
-            if shown != (view.through_event_seq, view.liveness, view.step):
-                shown = view.through_event_seq, view.liveness, view.step
+            # A stored reply changes a role without adding a run event. Ignore only the clock.
+            if shown != (shown := replace(view, observed_at=view.since)):
                 print(render_text(view), flush=True)
             if done:
                 failed = view.step == "review_failure" or not published

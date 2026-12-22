@@ -15,6 +15,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from html import unescape
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from examples import change_review_batch as batch
@@ -232,6 +233,34 @@ def test_watch_rewrites_the_page_until_the_run_ends(tmp_path, capsys):
     final = canvas.read_text(encoding="utf-8")
     assert "The watcher has stopped" in final and "http-equiv=\"refresh\"" not in final
     assert not list(tmp_path.glob(".run-view-*"))
+
+
+def test_the_terminal_prints_each_change_and_not_the_clock(tmp_path, monkeypatch, capsys):
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    waiting = run_view.Role("root/a", "a", "waiting", now, "awaiting_advisor",
+                            step="answer_request")
+    first = run_view.RunView(RunId("run-1"), RunStatus.PARKED, "not_applicable", now, 1, False,
+                             now, "resume_original", (waiting, replace(waiting, path="root/b")), ())
+    later = replace(first, observed_at=now + timedelta(minutes=5))
+    # Two replies stored at once change a role without a new run event or another next step.
+    answered = replace(later, roles=(waiting, replace(
+        waiting, path="root/b", state="reply_recorded", step="resume_original")))
+    views = [first, later, answered, replace(answered, status=RunStatus.SUCCEEDED, roles=())]
+    looks = iter(views)
+    printed = []
+
+    async def nothing(*_):
+        printed.append(capsys.readouterr().out)
+
+    (tmp_path / "review.db").touch()
+    world = None, SimpleNamespace(shutdown=nothing), None
+    monkeypatch.setattr(run_view.batch, "assemble_batch", lambda _: world)
+    monkeypatch.setattr(run_view, "observe", lambda *_, **__: next(looks))
+    monkeypatch.setattr(run_view.asyncio, "sleep", nothing)
+    args = SimpleNamespace(state=tmp_path, run_id="run-1", canvas=tmp_path / "run.html", interval=1)
+    assert asyncio.run(run_view.watch(args)) == 0
+    assert printed == [
+        "" if view is later else f"{run_view.render_text(view)}\n" for view in views]
 
 
 async def test_interrupted_watch_marks_the_page_stopped(tmp_path, monkeypatch, capsys):
