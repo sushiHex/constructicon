@@ -1312,7 +1312,7 @@ async def _phase_child(assembled, monkeypatch, tmp_path, entry, install):
 
 @pytest.mark.parametrize(
     "fault", ["approved", "revoked", "missing", "unplaced", "different", "permit",
-              "deadline", "interrupt", "reply"],
+              "deadline", "interrupt", "reply", "withdrawn", "removed", "during-probe"],
 )
 async def test_source_review_consumer_operator_window(
     assembled, tmp_path, monkeypatch, fault, scripted_source_transfer, request,
@@ -1464,10 +1464,23 @@ async def test_source_review_consumer_operator_window(
             return
         with path.open("xb") as stream:
             stream.write(data + b" " if fault == "different" else data)
+        if fault in ("withdrawn", "removed"):
+            acquire = native.ClaudeOperatorProvider.acquire
+
+            async def lose_placement(provider, context):
+                if fault == "withdrawn":
+                    (windows[0] / "withdrawn").touch()
+                else:
+                    path.unlink()
+                return await acquire(provider, context)
+
+            monkeypatch.setattr(native.ClaudeOperatorProvider, "acquire", lose_placement)
+        if fault == "during-probe":
+            assembled.state.probe_hook = path.unlink
         try:
             yield
         finally:
-            path.unlink()
+            path.unlink(missing_ok=True)
 
     async def run():
         return await run_window(
@@ -1480,6 +1493,9 @@ async def test_source_review_consumer_operator_window(
         error, reason = {
             "unplaced": (ContractViolation, "placement mismatch"),
             "different": (ContractViolation, "placement mismatch"),
+            "withdrawn": (ContractViolation, "source review did not succeed"),
+            "removed": (ContractViolation, "source review did not succeed"),
+            "during-probe": (ContractViolation, "source review did not succeed"),
             "revoked": (ValueError, "approval-revoked"),
             "missing": (ValueError, "approval-observation"),
             "permit": (ContractViolation, "permit readback mismatch"),
@@ -1490,7 +1506,7 @@ async def test_source_review_consumer_operator_window(
         with pytest.raises(error, match=reason):
             await run()
         assert (parent / f"suspended-{record_sha256}").is_file()
-        spent = fault in {"unplaced", "different", "permit", "deadline", "interrupt", "reply"}
+        spent = fault not in {"revoked", "missing"}
         assert len(list(parent.glob("selection-*"))) == int(spent)
         assert not deliveries and not (parent / "active").exists()
         window, = windows
@@ -1508,6 +1524,14 @@ async def test_source_review_consumer_operator_window(
             assert list(parent.glob("selection-*")) == [slot] and slot.read_bytes() == before
             assert calls == ["prepare", "qualify", "run", "recover"]
             assert not (window / "usage.json").exists() and not deliveries
+        elif fault in ("removed", "withdrawn", "during-probe"):
+            assert not assembled.state.exchanges and not assembled.state.workers
+            assert (window / "intent.json").is_file()
+            assert (window / "attempt.json").exists() == (fault == "during-probe")
+            if fault != "during-probe":
+                assert not world.credential_opens and not assembled.state.probes
+            else:
+                assert len(assembled.state.probes) == 1
         elif fault != "reply":
             assert not assembled.state.exchanges and not assembled.state.workers
             assert not world.credential_opens

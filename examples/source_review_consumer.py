@@ -116,7 +116,7 @@ def deliver_source_review(
     if (intent.path != run_path or intent.binding_id != EXECUTOR
             or intent.revision != permit.revision or intent.acquisition_epoch != 1
             or intent.source != reply.metering_source
-            or (usage.outcome is not None and usage.outcome.result != "success")):
+            or usage.outcome is None or usage.outcome.result != "success"):
         raise ValueError("source-review-delivery-metering-binding")
     if (not isinstance(attempt_record, dict) or attempt_record.get("phase") != "outcome"
             or attempt_record.get("dispatch") != "completed"

@@ -29,7 +29,7 @@ from tests.run_worlds import sealed_test_manifest, start_test_run
 
 
 @pytest.mark.parametrize("case", ["partial", "unknown", "rehearsal", "subject", "reply", "missing",
-                                 "multiple", "other-attempt"])
+                                 "multiple", "other-attempt", "intent-only"])
 def test_private_delivery_requires_the_review_and_its_one_native_attempt(tmp_path, case):
     subject = _subject(tmp_path, AFTER)
     custody = SourceReviewCustody.create(tmp_path.resolve())
@@ -84,9 +84,11 @@ def test_private_delivery_requires_the_review_and_its_one_native_attempt(tmp_pat
         if case != "missing":
             meter.intend()
             meter.check_dispatch()
-            meter.settle(ExecutorSuccess(
-                requested_model=model, usage=Usage(input_tokens=0 if case == "partial" else None),
-            ))
+            if case != "intent-only":
+                meter.settle(ExecutorSuccess(
+                    requested_model=model,
+                    usage=Usage(input_tokens=0 if case == "partial" else None),
+                ))
         journal.transition_capability_lease(
             lease, lease_id=logical, acquisition_epoch=1, expected=frozenset({"active"}),
             target="closed", disposition="released",
@@ -126,6 +128,7 @@ def test_private_delivery_requires_the_review_and_its_one_native_attempt(tmp_pat
     refusal = {
         "rehearsal": "intent", "subject": "subject", "reply": "reply", "missing": "metering-count",
         "multiple": "metering-count", "other-attempt": "attempt-binding",
+        "intent-only": "metering-binding",
     }.get(case)
     if refusal:
         with pytest.raises(ValueError, match=rf"source-review-delivery-{refusal}$"):
