@@ -77,7 +77,11 @@ from constructicon.substrate.git.review_custody import SourceReviewCustody
 from constructicon.substrate.journal.sqlite import SqliteJournal
 from tests.e2e.test_source_review_rehearsal import AFTER, BEFORE, _document, _read_worker, _subject
 from tests.gitworld import push_to_main
-from tests.substrate.source_review_fixture import SCRIPTED_SOURCE_TREE, assemble_source_review
+from tests.substrate.source_review_fixture import (
+    SCRIPTED_SOURCE_TREE,
+    assemble_source_review,
+    placed_for_reservation,
+)
 from tests.substrate.source_review_installed import assert_wheel_imports, wheel_command
 from tests.substrate.test_claude_read import NATIVE_UUID, SESSION, Peer, lifecycle
 from tests.substrate.test_claude_write_worker import custody as write_custody  # noqa: F401
@@ -909,17 +913,6 @@ async def test_assembled_provider_preserves_worker_refusal_through_callback_norm
         assert outcome.raw_reply is None and outcome.output is None
 
 
-@contextmanager
-def _placed_for_reservation(executor, monkeypatch):
-    def read(path):
-        assert path == executor.source_authorization
-        return executor.qualification.model_dump_json().encode()
-
-    with monkeypatch.context() as placement:
-        placement.setattr(native.qualification, "_read_authorization_bytes", read)
-        yield
-
-
 async def test_source_review_recovery_requires_original_registered_window(
     assembled, tmp_path, monkeypatch,
 ):
@@ -966,7 +959,7 @@ async def test_source_review_recovery_requires_original_registered_window(
     with pytest.raises(ContractViolation, match="separate authorization"):
         await executor.acquire(old)
     assert not (first.directory / "attempt.json").exists()
-    with _placed_for_reservation(executor, monkeypatch):
+    with placed_for_reservation(executor):
         execution = await executor.acquire(old)
     view = await workspace.acquire(ws_old)
     assert view.resource.git_ref().repository == str(first.authority)
@@ -994,7 +987,7 @@ async def test_source_review_recovery_requires_original_registered_window(
             await recovery_provider.reconcile(ctx, (row,))
         assert not recovery_provider.closure.is_closed(paths)
 
-    with _placed_for_reservation(sibling_executor, monkeypatch):
+    with placed_for_reservation(sibling_executor):
         later_execution = await sibling_executor.acquire(old)
     later_view = await sibling_workspace.acquire(ws_old)
     recovered_exec, recovered_ws = restart(first)
@@ -1071,7 +1064,7 @@ async def test_source_review_rehearsal_closes_both_leases_before_collection(
         ws_context = replace(old, binding=context().binding)
         for name, owner in (("executor", executor), ("workspace", workspace)):
             async def track(ctx, acquire=owner.acquire):
-                with _placed_for_reservation(executor, monkeypatch):
+                with placed_for_reservation(executor):
                     item = await acquire(ctx)
                 acquired.append(item)
                 return item

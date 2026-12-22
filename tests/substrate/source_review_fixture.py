@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import shutil
+from contextlib import contextmanager
 from dataclasses import replace
+
+import pytest
 
 from constructicon.core.grants import Posture
 from constructicon.core.identity import digest
@@ -13,6 +16,25 @@ from constructicon.substrate.git.authority import GitAuthority
 from constructicon.substrate.git.review_custody import SourceReviewCustody
 
 SCRIPTED_SOURCE_TREE = digest("scripted-source-review", 1, "offline")
+
+
+@contextmanager
+def placed_for_reservation(executor):
+    def read(path):
+        assert path == executor.source_authorization
+        return executor.qualification.model_dump_json().encode()
+
+    with pytest.MonkeyPatch.context() as placement:
+        placement.setattr(native.qualification, "_read_authorization_bytes", read)
+        yield
+
+
+def reservation_permit(authorization, custody, revision):
+    return authorization.model_copy(update={
+        "revision": revision, "authorization_id": "a" * 64,
+        "journal": str(custody.directory / "review.sqlite"),
+        "attempt_record": str(custody.directory / "attempt.json"),
+    })
 
 
 def assemble_source_review(
@@ -42,11 +64,7 @@ def assemble_source_review(
     }
     fields = native.identity_fields(launcher, a.executor.worker_launcher, **recipe)
     identity = a.executor.identity.model_copy(update=fields)
-    authorization = a.executor.qualification.model_copy(update={
-        "revision": identity.revision, "authorization_id": "a" * 64,
-        "journal": str(custody.directory / "review.sqlite"),
-        "attempt_record": str(custody.directory / "attempt.json"),
-    })
+    authorization = reservation_permit(a.executor.qualification, custody, identity.revision)
     executor = native.ClaudeOperatorProvider(**(a.kwargs | recipe | {
         "launcher": launcher, "identity": identity,
         "qualification": None if scripted else authorization,
