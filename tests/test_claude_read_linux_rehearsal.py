@@ -345,12 +345,34 @@ def test_generated_phases_carry_actual_receipts_through_withdrawal(
         binding_path = window.work / phase / "next-bindings.json"
         record = json.loads(binding_path.read_bytes())
         values = record["values"]
+        if phase == "activate":
+            from scripts.ops.source_review_entry import activated, claim
+
+            remote, observed = activated(window)
+            assert remote["generation"] == int(values["GENERATION"])
+            assert remote["boot"] == values["EXPECTED_BOOT"]
+            assert remote["host"].sealed.as_posix() == values["AUTH"] + "/sealed.json"
+            assert remote["host"].qualification.as_posix() == values["QUAL"]
+            assert observed["grants"].model_selection.model == "fixture-ready"
+            assert observed["controller"] == record["controller_commit"]
+            assert observed["host_key_alias"] == ALIAS
         if phase == "activate" and abort_after_activation:
             assert (evidence / "activation-may-have-completed.json").is_file()
             receipt = evidence / "qualify.stdout"
             assert receipt.read_bytes() == commands.PHASES["qualify"].stdout
             active_bindings = commands.Bindings.from_dict(record)
             assert commands.compile_phase(active_bindings, "mint", evidence)
+            launch = evidence / "launch-verify.verification.json"
+            saved = launch.read_bytes()
+            launch.write_bytes(b"{}")
+            with pytest.raises(commands.Refused):
+                activated(window)
+            launch.write_bytes(saved)
+            claim(window, "a" * 64, tmp_path, "/srv/csr1", "sha256:" + "b" * 64)
+            with pytest.raises(commands.Refused):
+                window.prepare_next()
+            with pytest.raises(commands.Refused):
+                activated(window)
             receipt.write_bytes(b"damaged receipt\n")
             with pytest.raises(commands.Refused):
                 window.prepare_next()

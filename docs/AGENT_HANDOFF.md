@@ -16,6 +16,15 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## From READ activation to source review (#589)
+
+The [operator entry](../scripts/ops/README.md#source-review-after-activation)
+checks the existing activation receipts, source selection and independently
+pinned installation before claiming the same next step as the fixture.
+A successful source review leaves the reply and native usage in private
+captures. The Linux rehearsal checks activation separately from the scripted
+delivery tests. Neither proves live host compatibility or authorizes spend.
+
 ## Source review across separate hosts (#589)
 
 [RemoteWindow](../scripts/ops/source_review_remote.py) keeps the published

@@ -185,3 +185,30 @@ async def test_provisioned_only_window_withdraws_before_any_permit(tmp_path, mon
     assert receipt["generation_floor"] == 1
     assert world.events.count("lock") == 2 and world.holder is None
     assert not world.credential_opens
+
+
+def test_source_entry_refuses_crlf_before_activation(tmp_path, monkeypatch):
+    from scripts.ops import source_review_entry as entry
+
+    monkeypatch.setattr(entry.commands, "ROOT", tmp_path)
+    for name in ("api/change_review_source", "core/control", "core/identity"):
+        path = tmp_path / "src" / "constructicon" / (name + ".py")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x = 1\n")
+    entry.check_sources()
+    path.write_bytes(b"x = 1\r\n")
+    with pytest.raises(ValueError, match="requires-lf"):
+        entry.check_sources()
+
+
+def test_source_entry_isolated_help():
+    import subprocess
+    import sys
+
+    from scripts.ops import source_review_entry as entry
+
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", entry.__file__, "--help"],
+        check=True, capture_output=True, timeout=30,
+    )
+    assert b"--dispatch-sha256" in result.stdout and not result.stderr
