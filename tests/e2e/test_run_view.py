@@ -24,13 +24,20 @@ from examples import run_view
 from examples.change_review import assemble_local
 
 from constructicon.core.address import RunId
+from constructicon.core.control import RunOrigin
 from constructicon.core.graph import Connection, Graph, GraphNode, Loop, Ref
 from constructicon.core.identity import Digest
 from constructicon.core.ports import Port
 from constructicon.core.run import RunStatus
 from tests.conftest import FakeClock, InjectedCrash, atomic
 from tests.e2e.test_change_review_batch_example import source_commits
-from tests.runtime.test_loops import SEED, STATE, loop_graph, register_loop_component
+from tests.runtime.test_loops import (
+    CONTINUE,
+    SEED,
+    STATE,
+    loop_graph,
+    register_loop_component,
+)
 
 ROOT = Path(__file__).parents[2]
 CRASH = "channels_reply.after_domain_mutation"
@@ -237,26 +244,42 @@ async def test_interrupted_watch_marks_the_page_stopped(tmp_path, monkeypatch, c
     canvas = tmp_path / "run.html"
     args = run_view.argparse.Namespace(state=state, run_id="cancelled-watch", canvas=canvas,
                                        interval=600)
-    refused = [PermissionError()]
     replace_file = os.replace
+    waiting = asyncio.Event()
 
     def busy(*names):
-        if refused:
-            raise refused.pop()
-        replace_file(*names)
+        raise PermissionError
 
-    monkeypatch.setattr(run_view.os, "replace", busy)
-    monkeypatch.setattr(run_view.asyncio, "sleep", lambda _: release.wait())
-    release = asyncio.Event()
-    task = asyncio.create_task(run_view.watch(args))
-    while "canvas_busy" not in capsys.readouterr().err:
-        await asyncio.wait({task}, timeout=0.01)
-        assert not task.done()
-    assert not canvas.exists() and not list(tmp_path.glob(".run-view-*"))
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    async def tick(_):
+        waiting.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(run_view.time, "sleep", lambda _: None)
+    monkeypatch.setattr(run_view.asyncio, "sleep", tick)
+
+    async def interrupt(at_start, at_stop) -> str:
+        waiting.clear()
+        monkeypatch.setattr(run_view.os, "replace", at_start)
+        task = asyncio.create_task(run_view.watch(args))
+        async with asyncio.timeout(30):
+            await waiting.wait()
+        monkeypatch.setattr(run_view.os, "replace", at_stop)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not list(tmp_path.glob(".run-view-*"))
+        return capsys.readouterr().err
+
+    assert "canvas_busy" in await interrupt(busy, replace_file)
     assert "The watcher has stopped" in canvas.read_text(encoding="utf-8")
+    # A page that stays locked keeps its own warning about age, and the interrupt still ends.
+    assert "canvas_busy" in await interrupt(replace_file, busy)
+    assert "this page is out of date" in canvas.read_text(encoding="utf-8")
+    # Another file that takes the page's place while watching is never overwritten.
+    canvas.write_text("notes")
+    with pytest.raises(ValueError, match="canvas_is_another_file"):
+        run_view.publish(canvas, "page")
+    assert canvas.read_text() == "notes" and not list(tmp_path.glob(".run-view-*"))
 
 
 SOURCE = Port(name="seed", type_id="view/Value", schema_hash="v1")
@@ -268,6 +291,11 @@ hooks: list = []
 async def work_impl(ctx, inputs):
     hooks.pop(0)()
     return {"middle": 1}
+
+
+async def first_impl(ctx, inputs):
+    hooks.pop(0)()
+    return {"state": 1, "continue": True}
 
 
 async def finish_impl(ctx, inputs):
@@ -391,6 +419,77 @@ async def test_a_policy_limit_offers_no_false_recovery(tmp_path):
                                ("limit/counter", "limit/sink")}
 
 
+async def test_exact_paths_keep_names_and_iterations_apart(tmp_path):
+    clock = FakeClock()
+    world = build(tmp_path, clock)
+    system = world[0]
+
+    def fail():
+        raise RuntimeError
+
+    # A plain node may end like an iteration, beside a node with the shorter name.
+    hooks[:] = [lambda: None, fail]
+    work, finish = chain().nodes
+    named = chain().model_copy(update={
+        "name": crew.ROOT_NAME,
+        "nodes": (work, work.model_copy(update={"id": "work[0]"}), finish),
+        "connections": (Connection(src="work", dst="finish"),),
+    })
+    await system._start_direct(named, {"seed": 1}, run_id=RunId("run-" + "0" * 32))
+    view = run_view.observe(*world, RunId("run-" + "0" * 32), now=clock.now())
+    roles = by_path(view)
+    assert roles[f"{crew.ROOT_NAME}/work"].state == "completed"
+    assert roles[f"{crew.ROOT_NAME}/work[0]"].state == "failed"
+    assert view.recipe is None  # The name alone does not make this the crew recipe.
+
+    # One member fails in the second iteration. The other completed only the first.
+    hooks[:] = [lambda: None, fail]
+    for name, inputs, outputs, impl in (
+        ("view/first", (STATE,), (STATE, CONTINUE), first_impl),
+        ("view/second", (STATE,), (LAST,), finish_impl),
+    ):
+        definition, _ = atomic(name, inputs, outputs, impl)
+        system._promote_initial(component=name, version=system._register(definition, impl))
+    body = Graph(
+        name="body", inputs=(STATE,), outputs=(STATE, CONTINUE, LAST),
+        nodes=(GraphNode(id="first", body=Ref(component="view/first")),
+               GraphNode(id="second", body=Ref(component="view/second"))),
+        connections=(),
+    )
+    graph = Graph(
+        name="loop", inputs=(STATE,), outputs=(LAST,),
+        nodes=(GraphNode(id="repeat", body=Loop(
+            body=body, feedback={"state": "state"}, continue_from="continue",
+            max_iterations=3)),),
+    )
+    run_id = RunId("skipped")
+    result = await system._start_direct(graph, {"state": 1}, run_id=run_id)
+    assert result.status is RunStatus.FAILED
+    view = run_view.observe(*world, run_id, now=clock.now())
+    roles = by_path(view)
+    assert roles["loop/repeat/body/first"].state == "failed"
+    assert roles["loop/repeat/body/second"].state == "skipped"
+    assert roles["loop/repeat"].blocked_by == ("loop/repeat/body/first",)
+    assert [item["stalled_role"] for item in run_view.callouts(view)] == [
+        "loop/repeat/body/first"]
+
+
+async def test_a_simulated_run_says_so(tmp_path, monkeypatch):
+    world = build(tmp_path)
+    run_id = RunId("simulated")
+    hooks[:] = [lambda: None]
+    await world[0]._start_direct(chain(), {"seed": 1}, run_id=run_id)
+    summary = world[1].runs_status(run_view.OPERATOR, run_id)
+    origin = RunOrigin(kind="counterfactual", actor_id="local:operator", command_id="command",
+                       effects="simulated")
+    assert run_view.observe(*world, run_id, now=datetime.now(UTC)).effects == "unrecorded"
+    monkeypatch.setattr(world[1], "runs_status",
+                        lambda *_: summary.model_copy(update={"origin": origin}))
+    view = run_view.observe(*world, run_id, now=datetime.now(UTC))
+    assert 'effects: "simulated"' in run_view.render_text(view)
+    assert "Effects: simulated" in run_view.render_canvas(view, None)
+
+
 async def test_one_snapshot_and_an_incomplete_one(tmp_path, monkeypatch):
     clock = FakeClock()
     world = build(tmp_path, clock)
@@ -444,5 +543,9 @@ def test_untrusted_names_cannot_add_a_line_or_a_tag():
         assert hostile.count("\n") == honest.count("\n")
         assert not {"\x1b", "\u202e"} & set(hostile)
     assert "<script" not in run_view.render_canvas(view, 5)
-    known = replace(role, path=f"{batch.ROOT_NAME}/$(reboot)/review")
-    assert run_view._command(view, known) is None
+    # A printed command needs a run that the recipe's reader accepted, with a safe identifier.
+    known = replace(role, path=f"{crew.ROOT_NAME}/first/review")
+    accepted = replace(view, run_id=RunId("run-" + "0" * 32), recipe=crew.ROOT_NAME)
+    assert run_view._command(accepted, known)
+    assert run_view._command(replace(accepted, recipe=None), known) is None
+    assert run_view._command(replace(accepted, run_id=RunId("run-1; reboot")), known) is None

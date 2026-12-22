@@ -94,8 +94,8 @@ PREPARE_COMPONENT = "example/prepare-python-review"
 BatchInput = ReviewInput | PatchReviewInput | AddedReviewInput
 COMPLETED_EVENTS = {"NodeCompleted", "NodeRestored", "LoopCompleted", "LoopRestored"}
 UNIT_EVENTS = COMPLETED_EVENTS | {
-    "NodeStarted", "NodeFailed", "NodeParked", "NodeBlocked", "LoopFailed", "LoopParked",
-    "LoopBlocked", "LoopPolicyExhausted", "LoopPolicyReobserved",
+    "NodeStarted", "NodeFailed", "NodeParked", "NodeBlocked", "NodeSkipped", "LoopFailed",
+    "LoopParked", "LoopBlocked", "LoopPolicyExhausted", "LoopPolicyReobserved",
 }
 EXTRA_PREPARERS = {PATCH_COMPONENT: patch_inspection, ADDED_COMPONENT: added_inspection}
 
@@ -373,7 +373,7 @@ def events_for(control: ControlPlane, run_id: RunId) -> tuple[list[EventSummary]
 
 
 def current_events(events: Sequence[EventSummary]) -> dict[str, EventSummary]:
-    """The event that decides each unit's state now, by path without loop iterations.
+    """The event that decides each unit's state now, by its exact execution path.
 
     A new attempt runs every unfinished unit again, so it supersedes an earlier
     start, park or failure. A completion survives because its checkpoint does.
@@ -383,7 +383,7 @@ def current_events(events: Sequence[EventSummary]) -> dict[str, EventSummary]:
         if event.kind in {"RunStarted", "RunResumed", "RunReclaimed"}:
             current = {path: e for path, e in current.items() if e.kind in COMPLETED_EVENTS}
         elif event.path is not None and event.kind in UNIT_EVENTS:
-            current[re.sub(r"(\[\d+\])+$", "", event.path)] = event
+            current[event.path] = event
     return current
 
 

@@ -154,10 +154,12 @@ a request, the view prints the command. Replace `STATE`, `ADVICE` and `KEY`.
 After an interruption, replay your original command with the same arguments and
 key. A blocked role names the role that blocks it.
 
-Watching reads the journal. It starts no worker and changes no run. The page
-reloads itself, but it cannot tell that the watcher died. Compare its observed
-time with the clock. Without `--interval`, the command observes once. A worker
-that dies still reads as live until its lease of up to 30 seconds expires.
+Watching starts no worker and changes no run. As with `status`, opening a store
+from an older version upgrades it first. The terminal prints again when the run
+changes. The page updates on every tick and reloads itself, but it cannot tell
+that the watcher died. Compare its observed time with the clock. Without
+`--interval`, the command observes once. A worker that dies still reads as live
+until its lease of up to 30 seconds expires.
 
 ## Try the single-file demo
 

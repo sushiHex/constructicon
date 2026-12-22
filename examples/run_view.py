@@ -1,7 +1,7 @@
 """Watch one retained run and name its stalled role in the terminal and on a canvas.
 
-Each tick makes one read-only observation. Both views render it, so they cannot
-disagree. Watching starts no worker and writes nothing to the run's store.
+Both views render the same read-only observation. The page is rewritten on every
+tick. The terminal prints again when the run changes. Watching starts no worker.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -69,6 +70,8 @@ class RunView:
     step: str | None
     roles: tuple[Role, ...]
     edges: tuple[Edge, ...]
+    effects: str = "unrecorded"
+    recipe: str | None = None
 
 
 def _step(status: RunStatus, *, live: bool, partial: bool = False,
@@ -97,6 +100,18 @@ def _edges(manifest: ExecutionManifest, paths: set[str]) -> tuple[Edge, ...]:
     return tuple(found)
 
 
+def _recipe(system: Constructicon, control: ControlPlane, run_id: RunId, name: str) -> str | None:
+    """Name a recipe only when its own reader accepts the run. A graph can copy a name."""
+    readers = {batch.ROOT_NAME: batch.retained_batch, crew.ROOT_NAME: crew._retained}
+    if name not in readers:
+        return None
+    try:
+        readers[name](system, control, run_id)
+    except ValueError:
+        return None
+    return name
+
+
 def observe(
     system: Constructicon, control: ControlPlane, journal: batch._BatchJournal, run_id: RunId,
     *, now: datetime,
@@ -106,7 +121,19 @@ def observe(
         summary = checked(control.runs_status(OPERATOR, run_id))
         manifest = system.manifest_for_run(run_id)
         events, through, partial = batch.events_for(control, run_id)
-        current = batch.current_events(events)
+        recipe = _recipe(system, control, run_id, manifest.source_graph.name)
+        recorded = batch.current_events(events)
+        loops = {loop.scope: loop.member_order for loop in manifest.resolved_loops}
+        members = {member for order in loops.values() for member in order}
+        atomic = [b.scope for b in manifest.capability_bindings if b.binding == SELF_BINDING]
+        current = {}
+        for scope in (*atomic, *loops):
+            path = scope.render()
+            # A loop member's path carries one iteration. A plain name may end the same way.
+            pattern = re.escape(path) + (r"\[\d+\]" if scope in members else "")
+            found = [event for key, event in recorded.items() if re.fullmatch(pattern, key)]
+            if found:
+                current[path] = max(found, key=lambda event: event.seq)
         parked = {
             path: ParkedUnit.model_validate(event.payload) for path, event in current.items()
             if event.kind in {"NodeParked", "LoopParked", "LoopPolicyExhausted",
@@ -124,9 +151,7 @@ def observe(
             asked.setdefault(str(event.payload["waiting_on"]), event.created_at)
 
     status, live = summary.status, summary.liveness == "live"
-    loops = {loop.scope: loop.member_order for loop in manifest.resolved_loops}
     components = {item.scope: item.component for item in manifest.resolved_components}
-    atomic = [b.scope for b in manifest.capability_bindings if b.binding == SELF_BINDING]
 
     def describe(scope: ScopePath) -> Role:
         path, component = scope.render(), components.get(scope)
@@ -139,12 +164,14 @@ def observe(
         blocked_by: tuple[str, ...] = ()
         if event is None:
             # The journal has no loop start event, so a loop takes its members' progress.
-            members = [m.render() for m in loops.get(scope, ()) if m.render() in current]
-            blocked_by = tuple(m for m in members if current[m].kind == "NodeFailed")
-            if members:
+            seen = [m.render() for m in loops.get(scope, ()) if m.render() in current]
+            blocked_by = tuple(m for m in seen if current[m].kind == "NodeFailed")
+            if seen:
                 state = "blocked" if blocked_by else "running" if live else "stopped"
         elif event.kind in batch.COMPLETED_EVENTS:
             state = "completed"
+        elif event.kind == "NodeSkipped":
+            state = "skipped"
         elif event.kind in {"NodeFailed", "LoopFailed"}:
             state = "failed"
         elif event.kind == "NodeStarted":
@@ -180,18 +207,20 @@ def observe(
         run_id, status, summary.liveness, now, through, partial,
         events[-1].created_at if events else summary.created_at, step, roles,
         _edges(manifest, {role.path for role in roles}),
+        summary.origin.effects if summary.origin else "unrecorded", recipe,
     )
 
 
 def _command(view: RunView, role: Role) -> str | None:
     """The existing command that answers this role, when its recipe is known."""
-    if role.step != "answer_request":
+    # A run started outside the control plane can have an identifier a shell would act on.
+    if role.step != "answer_request" or not re.fullmatch(r"run-[0-9a-f]{32}", view.run_id):
         return None
-    root, member, *_ = f"{role.path}/".split("/")
-    if root == crew.ROOT_NAME:
+    member = role.path.split("/")[1]
+    if view.recipe == crew.ROOT_NAME:
         return (f"python -m examples.change_review_report --state STATE crew-reply "
                 f"--run-id {view.run_id} --request-id {role.request} --advice ADVICE --key KEY")
-    if root == batch.ROOT_NAME and re.fullmatch(r"file_[0-9a-f]{64}", member):
+    if view.recipe == batch.ROOT_NAME:
         return (f"python -m examples.change_review_batch --state STATE reply "
                 f"--run-id {view.run_id} --file-id {member} --advice ADVICE --key KEY")
     return None
@@ -229,6 +258,7 @@ def render_text(view: RunView) -> str:
     lines = ["Run view"]
     for name, value in (
         ("run_id", view.run_id), ("status", view.status.value), ("liveness", view.liveness),
+        ("effects", view.effects),
         ("observed_at", view.observed_at.isoformat(timespec="seconds")),
         ("through_event_seq", view.through_event_seq), ("partial", view.partial),
         ("next_step", view.step),
@@ -320,48 +350,54 @@ def render_canvas(view: RunView, interval: int | None) -> str:
 {TITLE} · {view.status.value}</title><style>{_STYLE}{_CANVAS_STYLE}</style>
 <header>Constructicon / Run view <span>event {view.through_event_seq}</span></header>
 <main><section><div><small>Run</small><h1>{view.status.value}</h1>
-<p><code>{escape(view.run_id)}</code></p><p>Liveness: {escape(view.liveness)}</p></div>
+<p><code>{escape(view.run_id)}</code></p>
+<p>Liveness: {escape(view.liveness)} · Effects: {escape(view.effects)}</p></div>
 <div><small>Observed</small><b>{observed}</b><p>{age}</p></div></section>
 {panels}<article>{_graph(view)}</article></main>
 <footer>Read only. This view starts no worker and changes no run.</footer></html>"""
 
 
-def publish(canvas: Path, page: str) -> None:
-    """Replace the page in one step, so a browser never reads half of it."""
+def publish(canvas: Path, page: str) -> bool:
+    """Replace our own page in one step, so a browser never reads half of it.
+
+    Windows refuses to replace a file while another program reads it. Retry for
+    a second, then report that the older page is still there.
+    """
     handle, name = tempfile.mkstemp(prefix=".run-view-", dir=canvas.parent)
     try:
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(page)
-        os.replace(name, canvas)
-    except BaseException:
+        for _ in range(10):
+            try:
+                if canvas.exists() and TITLE.encode() not in canvas.read_bytes()[:1024]:
+                    raise ValueError("canvas_is_another_file")
+                os.replace(name, canvas)
+                return True
+            except PermissionError:
+                time.sleep(0.1)
+        print(json.dumps({"warning": "canvas_busy"}), file=sys.stderr, flush=True)
+        return False
+    finally:
         Path(name).unlink(missing_ok=True)
-        raise
 
 
 async def watch(args: argparse.Namespace) -> int:
     store, canvas, interval = args.state / "review.db", args.canvas, args.interval
     if not store.is_file():
         raise ValueError("review_store_missing")
-    if canvas.exists() and TITLE.encode() not in canvas.read_bytes()[:1024]:
-        raise ValueError("canvas_is_another_file")
     system, control, journal = batch.assemble_batch(store)
     shown = None
     try:
         while True:
             view = observe(system, control, journal, RunId(args.run_id), now=datetime.now(UTC))
             done = interval is None or view.status in FINAL
-            try:
-                publish(canvas, render_canvas(view, None if done else interval))
-            except PermissionError:
-                # Windows refuses to replace a file while another program reads it.
-                if done:
-                    raise ValueError("canvas_busy") from None
-                print(json.dumps({"warning": "canvas_busy"}), file=sys.stderr, flush=True)
+            published = publish(canvas, render_canvas(view, None if done else interval))
             if shown != (view.through_event_seq, view.liveness, view.step):
                 shown = view.through_event_seq, view.liveness, view.step
                 print(render_text(view), flush=True)
             if done:
-                return 1 if view.step == "review_failure" else 2 if view.partial else 0
+                failed = view.step == "review_failure" or not published
+                return 1 if failed else 2 if view.partial else 0
             try:
                 await asyncio.sleep(interval)
             except asyncio.CancelledError:
