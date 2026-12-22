@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from scripts import change_trace
+from scripts.ci.m8_host_artifacts import controller_closure, select_wheel
 
 from constructicon.substrate.git.review_process import git
 from tests.gitworld import push_to_main, seed_authority
@@ -19,24 +20,48 @@ ROOT = Path(__file__).parents[1]
 SOURCE = "src/constructicon/__init__.py"
 ABSENT = "1" * 40
 OTHER = "2" * 40
-LOCK = """version = 1
+
+
+def lock(linux: str = "a", windows: str = "b", pure: str = "c", more: str = "") -> str:
+    """A uv.lock with one digest letter for each wheel."""
+
+    def wheel(name: str, letter: str) -> str:
+        return (f'{{ url = "https://example.invalid/{name}.whl", '
+                f'hash = "sha256:{letter * 64}" }}')
+
+    return f"""version = 1
 [[package]]
 name = "constructicon"
-source = { editable = "." }
-dependencies = [{ name = "dep" }]
+source = {{ editable = "." }}
+dependencies = [{{ name = "native" }}, {{ name = "pure" }}]
 [[package]]
-name = "dep"
-wheels = [{ url = "https://example.invalid/dep-1-py3-none-any.whl", hash = "sha256:one" }]
-"""
-DEV_LOCK = LOCK + '[[package]]\nname = "devtool"\nwheels = [{ hash = "sha256:dev" }]\n'
+name = "native"
+wheels = [
+    {wheel("native-1.0-cp312-cp312-manylinux_2_17_x86_64", linux)},
+    {wheel("native-1.0-cp312-cp312-win_amd64", windows)},
+]
+[[package]]
+name = "pure"
+wheels = [{wheel("pure-2.0-py3-none-any", pure)}]
+{more}"""
+
+
+DEV = '[[package]]\nname = "devtool"\nwheels = []\n'
+LOCKS = {"dev_lock": lock(more=DEV), "windows": lock(windows="d"), "swapped": lock("c", "b", "a")}
+
+
+def test_the_lock_fixtures_are_ones_the_installer_accepts():
+    for text in (lock(), *LOCKS.values()):
+        chosen = [select_wheel(package, 39) for package in controller_closure(text.encode())]
+        assert [wheel["name"] for wheel in chosen] == ["native", "pure"]
 
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
-    """main: base, merge, docs, dev_lock, wheel, later. The change: early, then head."""
+    """main: base, merge, docs, dev_lock, windows, swapped, later. The change: early, head."""
 
-    root = tmp_path_factory.mktemp("trace")
-    repo = seed_authority(root, {SOURCE: "base\n", "uv.lock": LOCK, "README.md": "base\n"})
+    repo = seed_authority(tmp_path_factory.mktemp("trace"), {
+        SOURCE: "base\n", "uv.lock": lock(), "README.md": "base\n"})
 
     def read(*arguments: str) -> str:
         return git(repo, *arguments, max_stdout=4096).decode().strip()
@@ -46,7 +71,7 @@ def world(tmp_path_factory):
         return read(*identity, "commit-tree", f"{tree_of}^{{tree}}", "-m", message,
                     *(part for parent in parents for part in ("-p", parent)))
 
-    found = SimpleNamespace(root=root, repo=repo, read=read, base=read("rev-parse", "main"))
+    found = SimpleNamespace(repo=repo, read=read, base=read("rev-parse", "main"))
     found.early = str(push_to_main(repo, {SOURCE: "early\n", "notes.md": "x\n"}, "early"))
     found.head = str(push_to_main(repo, {SOURCE: "final\n", "README.md": "final\n"}, "head"))
     found.merge = commit(found.head, "squash", found.base)
@@ -54,9 +79,15 @@ def world(tmp_path_factory):
     found.unrelated = commit(found.early, "unrelated")
     read("update-ref", "refs/heads/main", found.merge)
     found.docs = str(push_to_main(repo, {"README.md": "docs\n"}, "docs"))
-    found.dev_lock = str(push_to_main(repo, {"uv.lock": DEV_LOCK}, "dev lock"))
-    found.wheel = str(push_to_main(repo, {"uv.lock": LOCK.replace(":one", ":two")}, "wheel"))
+    for name, text in LOCKS.items():
+        setattr(found, name, str(push_to_main(repo, {"uv.lock": text}, name)))
     found.later = str(push_to_main(repo, {SOURCE: "later\n"}, "later"))
+    # The twin is reachable from main, but only through a second parent.
+    read("update-ref", "refs/remotes/origin/main",
+         commit(found.later, "join", found.later, found.twin))
+    read("merge-base", "--is-ancestor", found.twin, "refs/remotes/origin/main")
+    # Git resolves a bare origin/main to this tag before the remote branch.
+    read("update-ref", "refs/tags/origin/main", found.base)
     return found
 
 
@@ -64,9 +95,12 @@ def revision(world, commit: str) -> dict:
     return {"commit": commit, "tree": world.read("rev-parse", f"{commit}^{{tree}}")}
 
 
-def review(commit: str, kind: str = "bot", state: str = "COMMENTED", minute: int = 0) -> dict:
-    return {"commit": commit, "state": state, "author_kind": kind,
-            "submitted_at": f"2026-01-01T00:{minute:02}:00Z"}
+def review(commit: str | None, kind: str = "bot", state: str = "COMMENTED", minute: int = 0,
+           reviewer: int = 1) -> dict:
+    """The merge is at minute 60."""
+
+    return {"commit": commit, "state": state, "author_kind": kind, "reviewer": reviewer,
+            "submitted_at": f"2026-01-01T{minute // 60:02}:{minute % 60:02}:00Z"}
 
 
 def check(commit: str, conclusion: str | None = "success", name: str = "unit", runs: int = 1):
@@ -80,11 +114,11 @@ def record(world):
 
     head = revision(world, world.head)
     return {
-        "schema_version": 1, "pull_request": 7, "issues": [{"issue": 5, "link": "closes"}],
+        "schema_version": 1, "pull_request": 7, "issues": {"5": "closes"},
         "commits": [revision(world, world.early), head], "head": head,
         "merge": revision(world, world.merge), "merged_at": "2026-01-01T01:00:00Z",
-        "reviews": [review(world.head), review(world.head, "human", "APPROVED")],
-        "required_at_capture": {"checks": ["unit"], "approvals": 1},
+        "reviews": [review(world.head), review(world.head, "human", "APPROVED", reviewer=2)],
+        "required_checks_at_capture": ["unit"], "required_approvals_at_capture": 1,
         "checks": [check(world.head), check(world.merge)],
     }
 
@@ -109,8 +143,7 @@ def trace(world, tmp_path, monkeypatch, capsys):
             patch.setattr(subprocess, "Popen", local_only)
             code = change_trace.main([
                 "trace", "--record", str(path), "--repository", str(repo or world.repo),
-                "--main", "main", *(["--installed", installed, "--basis", basis]
-                                    if installed else []),
+                *(["--installed", installed, "--basis", basis] if installed else []),
                 *([] if text else ["--format", "json"]), *options])
         output = capsys.readouterr()
         if code == 1:
@@ -131,12 +164,15 @@ def trace(world, tmp_path, monkeypatch, capsys):
 
 
 def test_complete_evidence_is_exact_after_main_moved_on(world, record, trace):
+    """The default main is the remote branch, even beside a tag named origin/main."""
+
     found = trace(record, world.merge)
     assert found.code == 0
     assert {stage["answer"] for stage in found.result["stages"]} == {"exact"}
-    assert (found.result["merged"], found.result["installed"]) == ("yes", "yes")
+    assert (found.result["merged"], found.result["controller"]) == ("yes", "yes")
     text = trace(record, world.merge, text=True).text
-    assert "Merged?     yes: " in text and "Installed?  yes: " in text
+    assert f"Merged?     yes: {world.merge[:12]} is on origin/main with" in text
+    assert "Controller? yes: " in text and "Installed?" not in text
     assert "First gap:  none" in text
     assert "a digest was checked elsewhere; this script did not verify it" in text
 
@@ -149,8 +185,7 @@ def test_complete_evidence_is_exact_after_main_moved_on(world, record, trace):
     (None, "missing", "names no commit"),
 ])
 def test_review_answer_against_the_final_head(world, record, trace, where, answer, detail):
-    record["reviews"][0] = review(getattr(world, where, where) if where else None)
-    record["reviews"].pop()
+    record["reviews"] = [review(getattr(world, where, where) if where else None)]
     found = trace(record, world.merge)
     assert found.review.answer == answer
     assert detail in found.review.detail
@@ -167,59 +202,121 @@ def test_the_authors_reply_on_the_head_is_not_a_review(world, record, trace):
     record["reviews"] = [review(world.early), review(world.head, "author", minute=5)]
     found = trace(record).review
     assert found.answer == "stale"
-    assert "ignored 1 review object(s) by the pull request author" in found.detail
+    assert "ignored 1, dismissed or by the pull request author" in found.detail
+    assert f"author COMMENTED at {world.head}: ignored" in found.evidence
     record["reviews"] = [review(world.head, "author", "APPROVED")]
     found = trace(record)
     assert (found.review.answer, found.approval.answer) == ("missing", "missing")
 
 
-@pytest.mark.parametrize(("runs", "answer", "said"), [
-    ([], "missing", "no completed run on the head"),
-    ([("head", None)], "missing", "no completed run on the head"),
-    ([("head", "failure")], "mismatch", "failure on the head"),
-    ([("head", "skipped")], "mismatch", "skipped on the head"),
-    ([("merge", "success")], "missing", "the merge commit was checked itself: success"),
-    ([("head", "success")], "exact", "covered only by the head's identical tree"),
-    ([("head", "success"), ("merge", "failure")], "mismatch", "checked itself: failure"),
+def test_a_dismissed_review_counts_for_nothing(world, record, trace):
+    record["reviews"] = [review(world.head, "human", "DISMISSED")]
+    found = trace(record)
+    assert (found.review.answer, found.approval.answer) == ("missing", "missing")
+    assert f"human DISMISSED at {world.head}: ignored" in found.review.evidence
+
+
+@pytest.mark.parametrize(("decisions", "answer"), [
+    ([(1, "APPROVED")], "exact"),
+    ([(1, "APPROVED"), (1, "COMMENTED")], "exact"),
+    ([(1, "CHANGES_REQUESTED"), (1, "COMMENTED")], "mismatch"),
+    ([(1, "APPROVED"), (1, "CHANGES_REQUESTED")], "mismatch"),
+    ([(1, "CHANGES_REQUESTED"), (1, "APPROVED")], "exact"),
+    ([(1, "CHANGES_REQUESTED"), (2, "APPROVED")], "mismatch"),
+    ([(1, "APPROVED"), (1, "DISMISSED")], "missing"),
+    ([(1, "CHANGES_REQUESTED"), (1, "DISMISSED"), (2, "APPROVED")], "exact"),
 ])
-def test_a_required_check_is_judged_on_the_head(world, record, trace, runs, answer, said):
-    record["checks"] = [check(getattr(world, where), conclusion) for where, conclusion in runs]
-    found = trace(record, world.merge).checks
-    assert found.answer == answer
-    assert found.evidence[0].startswith(f"unit: {answer}: ") and said in found.evidence[0]
-
-
-def test_combined_checks_are_the_worst_and_never_vacuous(world, record, trace):
-    required = record["required_at_capture"]
-    required["checks"] = ["unit", "absent", "failed"]
-    record["checks"].append(check(world.head, "failure", "failed"))
-    found = trace(record).checks
-    assert found.answer == "mismatch"
-    assert [line.split(": ")[1] for line in found.evidence] == ["exact", "missing", "mismatch"]
-    assert "at capture, not at the merge" in found.detail
-    required["checks"].remove("failed")
-    record["checks"].pop()
-    assert trace(record).checks.answer == "missing"
-    required["checks"], record["checks"] = [], []
-    assert trace(record).checks.answer == "missing"
+def test_approval_follows_each_reviewers_latest_decision(world, record, trace, decisions, answer):
+    ordered = [review(world.head, "human", state, minute, reviewer)
+               for minute, (reviewer, state) in enumerate(decisions)]
+    for reviews in (ordered, ordered[::-1]):  # Time decides, not the order in the record.
+        record["reviews"] = reviews
+        found = trace(record).approval
+        assert found.answer == answer
+        assert ("requests changes" in found.detail) == (answer == "mismatch")
 
 
 def test_approval_is_never_inferred(world, record, trace):
-    record["required_at_capture"]["approvals"] = 0
-    record["reviews"] = [review(world.head, "bot", "APPROVED"), review(world.head, "human")]
+    record["required_approvals_at_capture"] = 0
+    record["reviews"] = [review(world.head, "bot", "APPROVED"),
+                         review(world.head, "human", reviewer=2)]
     found = trace(record, world.merge)
     assert (found.merge.answer, found.approval.answer) == ("exact", "missing")
     assert "the ruleset at capture required 0" in found.approval.detail
     record["reviews"] = [review(world.early, "human", "APPROVED")]
     assert trace(record).approval.answer == "stale"
-    record["reviews"] = [review(world.head, "human", "APPROVED"),
-                         review(world.head, "human", "CHANGES_REQUESTED", 5)]
-    assert trace(record).approval.answer == "mismatch"
+
+
+def test_evidence_from_after_the_merge_says_so(world, record, trace):
+    on_time, late = (review(world.head, "human", "APPROVED", minute) for minute in (60, 61))
+    record["reviews"] = [late]
+    found = trace(record)
+    for stage in (found.review, found.approval):
+        assert stage.answer == "exact"
+        assert "after the merge" in stage.detail and "after the merge" in stage.evidence[0]
+    record["reviews"] = [on_time, late]
+    found = trace(record).review  # Evidence from before the merge is preferred.
+    assert "after the merge" not in found.detail
+    assert ["after the merge" in line for line in found.evidence] == [True, False]
+    late["state"] = "CHANGES_REQUESTED"
+    found = trace(record).approval
+    assert found.answer == "mismatch" and "after the merge" in found.detail
+
+
+@pytest.mark.parametrize(("head", "merge", "answer"), [
+    ("none", "none", "missing"),
+    ("success", "none", "matching_tree"),
+    ("success", "success", "exact"),
+    ("none", "success", "exact"),
+    ("failure", "none", "mismatch"),
+    ("skipped", "none", "mismatch"),
+    ("failure", "success", "mismatch"),
+    ("success", "failure", "mismatch"),
+    (None, "none", "missing"),
+    ("success", None, "matching_tree"),
+    ("none", None, "missing"),
+])
+def test_a_check_is_judged_for_the_revision_that_merged(world, record, trace, head, merge, answer):
+    record["checks"] = [check(commit, conclusion, runs=2) for commit, conclusion in (
+        (world.head, head), (world.merge, merge)) if conclusion != "none"]
+    found = trace(record, world.merge).checks
+    said = [f"{where} no run" if conclusion == "none"
+            else f"{where} {conclusion or 'unfinished'} (latest of 2)"
+            for where, conclusion in (("head", head), ("merge commit", merge))]
+    assert found.evidence == [f"unit: {answer}: {said[0]}; {said[1]}"]
+    assert found.answer == answer
+
+
+def test_a_head_check_carries_over_only_with_the_tree(world, record, trace):
+    record["checks"] = [check(world.head)]
+    record["merge"] = revision(world, world.later)
+    found = trace(record).checks
+    assert found.answer == "stale" and "differs from the head" in found.detail
+    record["merge"] = {"commit": ABSENT, "tree": OTHER}
+    found = trace(record).checks
+    assert found.answer == "missing" and "cannot be compared" in found.detail
+    record.update(merge=None, merged_at=None)
+    assert trace(record).checks.answer == "exact"
+
+
+def test_combined_checks_are_the_worst_and_never_vacuous(world, record, trace):
+    record["required_checks_at_capture"] = ["unit", "absent", "failed"]
+    record["checks"].append(check(world.head, "failure", "failed"))
+    found = trace(record).checks
+    assert found.answer == "mismatch"
+    assert [line.split(": ")[1] for line in found.evidence] == ["exact", "missing", "mismatch"]
+    assert "1 of 3 required contexts hold" in found.detail
+    assert "at capture, not at the merge" in found.detail
+    record["required_checks_at_capture"].remove("failed")
+    record["checks"].pop()
+    assert trace(record).checks.answer == "missing"
+    record["required_checks_at_capture"], record["checks"] = [], []
+    assert trace(record).checks.answer == "missing"
 
 
 @pytest.mark.parametrize(("where", "answer", "detail"), [
-    ("later", "mismatch", "differs from the final head"),
-    ("twin", "mismatch", "not on the first-parent line of local main"),
+    ("later", "mismatch", "differs from the head"),
+    ("twin", "mismatch", "not on the first-parent line of local origin/main"),
     (ABSENT, "missing", "absent locally"),
 ])
 def test_merge_is_compared_with_main_and_the_head(world, record, trace, where, answer, detail):
@@ -254,7 +351,8 @@ def test_a_record_that_contradicts_local_git_is_a_mismatch(world, record, trace)
     ("merge", "exact", "it is the merge commit"),
     ("docs", "matching_tree", "the installed commit is newer"),
     ("dev_lock", "matching_tree", "the installed commit is newer"),
-    ("wheel", "mismatch", "newer and its history includes this merge"),
+    ("windows", "mismatch", "newer and its history includes this merge"),
+    ("swapped", "mismatch", "newer and its history includes this merge"),
     ("later", "mismatch", "newer and its history includes this merge"),
     ("base", "stale", "the installed commit is older"),
     ("unrelated", "mismatch", "neither older on this line of main nor a descendant"),
@@ -273,11 +371,31 @@ def test_installation_is_answered_apart_from_the_merge(
                    for line in found.installation.evidence)
 
 
-def test_an_older_commit_with_the_same_installable_content_matches(world, record, trace):
-    record["merge"] = revision(world, world.docs)
+def test_the_installation_says_what_it_cannot_show(world, record, trace):
+    nothing, outside = "contains nothing the controller installs", "outside the controller"
+    found = trace(record, world.merge).installation.detail
+    assert nothing not in found and f"2 of 3 changed paths are {outside}" in found
+    assert "does not show whether they were delivered" in found
+
     record["checks"].pop()
-    found = trace(record, world.merge).installation
-    assert found.answer == "matching_tree" and "the installed commit is older" in found.detail
+    record["merge"] = revision(world, world.docs)
+    found = trace(record, world.merge)
+    assert found.installation.answer == "matching_tree"
+    assert "the installed commit is older" in found.installation.detail
+    assert nothing in found.installation.detail
+    assert f"1 of 1 changed paths are {outside}" in found.installation.detail
+    assert not found.result["controller"].startswith("yes")
+
+    for where in ("later", "dev_lock"):
+        record["merge"] = revision(world, getattr(world, where))
+        found = trace(record, getattr(world, where)).installation.detail
+        assert nothing not in found and outside not in found
+
+    # After a rebase merge, the first parent already holds part of the change.
+    record["merge"] = record["head"]
+    found = trace(record, world.head, "--main", world.head)
+    assert (found.merge.answer, found.installation.answer) == ("exact", "exact")
+    assert "which paths this change touched is unknown" in found.installation.detail
 
 
 def test_an_absent_head_stays_absent_and_is_not_success(world, record, trace, tmp_path):
@@ -290,18 +408,19 @@ def test_an_absent_head_stays_absent_and_is_not_success(world, record, trace, tm
                               stdin=subprocess.DEVNULL, check=False)
 
     partial.mkdir()
-    for arguments in (("init", "-q", "--bare"), ("fetch", "-q", str(world.repo), "main:main"),
+    for arguments in (("init", "-q", "--bare"),
+                      ("fetch", "-q", str(world.repo), "main:refs/remotes/origin/main"),
                       ("config", "core.repositoryformatversion", "1"),
                       ("config", "extensions.partialClone", "origin"),
                       ("config", "remote.origin.promisor", "true"),
                       ("config", "remote.origin.url", str(world.repo))):
         assert plain(*arguments).returncode == 0
     record["reviews"] = [review(world.early)]
+    record["checks"].pop()
     found = trace(record, world.merge, repo=partial)
     assert found.merge.answer == "missing" and "the head is absent" in found.merge.detail
     assert "an unknown number of paths" in found.review.detail
-    record["checks"].pop()
-    assert "its tree could not be compared" in trace(record, repo=partial).checks.evidence[0]
+    assert found.checks.answer == "missing" and "cannot be compared" in found.checks.detail
     held = plain("cat-file", "--batch-all-objects", "--batch-check").stdout
     assert world.merge.encode() in held and world.head.encode() not in held
     # Control: ordinary Git does fetch the object from this origin.
@@ -314,17 +433,24 @@ def damaged(record: dict) -> dict[str, bytes]:
     def changed(**fields: object) -> bytes:
         return json.dumps({**record, **fields}).encode()
 
+    def reviewed(**fields: object) -> bytes:
+        return changed(reviews=[{**record["reviews"][0], **fields}])
+
     return {
         "empty": b"", "truncated": whole[:-20], "not utf-8": b"\xff" + whole, "list": b"[]",
         "trailing": whole + b"{}",
         "repeated key": whole.replace(b"{", b'{"pull_request": 7, ', 1),
         "unknown field": changed(login="someone"),
-        "unknown nested field": changed(reviews=[{**record["reviews"][0], "login": "someone"}]),
+        "unknown nested field": reviewed(login="someone"),
         "wrong schema": changed(schema_version=2),
         "missing field": json.dumps({k: v for k, v in record.items() if k != "checks"}).encode(),
         "wrong type": changed(pull_request="7"),
-        "short commit": changed(reviews=[review("abc")]),
-        "unknown author": changed(reviews=[review(ABSENT, "someone")]),
+        "short commit": reviewed(commit="abc"),
+        "unknown author": reviewed(author_kind="someone"),
+        "unknown state": reviewed(state="PENDING"),
+        "reviewer is not an ordinal": reviewed(reviewer="someone"),
+        "impossible time": reviewed(submitted_at="2026-99-99T25:00:00Z"),
+        "time without a zone": changed(merged_at="2026-01-01T01:00:00"),
         "head not last": changed(commits=record["commits"][:1]),
         "no commits": changed(commits=[]),
         "merge without time": changed(merged_at=None),
@@ -345,7 +471,7 @@ def test_a_damaged_record_is_refused_without_a_partial_trace(world, record, trac
     raw = json.dumps(record).encode()
     monkeypatch.setattr(change_trace, "MAX_BYTES", len(raw))
     assert trace(raw, world.merge).code == 0
-    assert trace(raw + b" ", world.merge).refusal == "refused: record_invalid: too large\n"
+    assert "of bounded size" in trace(raw + b" ", world.merge).refusal
 
 
 def test_unusable_input_is_a_named_refusal_and_never_a_gap(world, record, trace, tmp_path, capsys):
@@ -356,7 +482,7 @@ def test_unusable_input_is_a_named_refusal_and_never_a_gap(world, record, trace,
     shallow = tmp_path / "shallow.git"
     subprocess.run(["git", "clone", "-q", "--bare", "--depth", "1", world.repo.as_uri(),
                     str(shallow)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
-    assert "repository_shallow" in trace(record, repo=shallow).refusal
+    assert "repository_shallow" in trace(record, None, "--main", "main", repo=shallow).refusal
     assert change_trace.main(["trace"]) == 1
     assert change_trace.main(["trace", "--record", str(tmp_path / "none"),
                               "--repository", str(world.repo)]) == 1
@@ -365,7 +491,7 @@ def test_unusable_input_is_a_named_refusal_and_never_a_gap(world, record, trace,
 
 def test_record_text_cannot_write_to_the_terminal(world, record, trace):
     hostile = "unit\x1b[2J\r\nMerged? yes\u202e\x7f"
-    record["required_at_capture"]["checks"] = [hostile]
+    record["required_checks_at_capture"] = [hostile]
     record["checks"] = []
     text = trace(record, world.merge, text=True).text
     assert all(" " <= char <= "~" for char in text.replace("\n", ""))
@@ -394,49 +520,56 @@ print(json.dumps(answer))
 """
 PRIVATE = "PRIVATE-login"
 PERSON = {"login": PRIVATE, "html_url": f"https://example.invalid/{PRIVATE}"}
+AUTHOR, BOT, HUMAN = ({**PERSON, "id": 7700000 + number, "type": kind}
+                      for number, kind in enumerate(("User", "Bot", "User")))
+API = "repos/owner/name"
+RULES = f"{API}/rules/branches/main"
+
+
+def run(identity: int, commit: str, conclusion: str | None = "success", minute: int = 0,
+        app: int = 9) -> dict:
+    return {"id": identity, "name": "unit / a", "head_sha": commit,
+            "app": {"id": app, "owner": PERSON}, "conclusion": conclusion,
+            "status": "completed" if conclusion else "in_progress", "output": {"text": PRIVATE},
+            "completed_at": conclusion and f"2026-01-01T00:{minute:02}:00Z"}
+
+
+def requires(ruleset: int, app: int | None) -> dict:
+    return {"type": "required_status_checks", "ruleset_id": ruleset, "parameters": {
+        "required_status_checks": [{"context": "unit / a", "integration_id": app}]}}
 
 
 def api(world, record) -> dict:
     """GitHub's answers for the complete record, with the text that must not be saved."""
 
-    author, bot = {**PERSON, "id": 1, "type": "User"}, {**PERSON, "id": 2, "type": "Bot"}
-    human = {**PERSON, "id": 3, "type": "User"}
-    root = "repos/owner/name"
-
-    def run(commit: str, conclusion: str | None = "success", minute: int = 0, app: int = 9):
-        return {"name": "unit / a", "head_sha": commit, "app": {"id": app, "owner": PERSON},
-                "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
-                "completed_at": conclusion and f"2026-01-01T00:{minute:02}:00Z",
-                "output": {"text": PRIVATE}}
-
-    def posted(user: dict, commit: str, state: str, minute: int):
-        return {"user": user, "commit_id": commit, "state": state, "body": PRIVATE,
-                "submitted_at": f"2026-01-01T00:{minute:02}:00Z"}
+    def posted(identity: int, user: dict, commit: str, state: str):
+        return {"id": identity, "user": user, "commit_id": commit, "state": state,
+                "body": PRIVATE, "submitted_at": f"2026-01-01T00:{identity:02}:00Z"}
 
     return {
-        f"{root}/pulls/7": {
-            "user": author, "commits": 2, "merged": True, "merged_at": record["merged_at"],
+        f"{API}/pulls/7": {
+            "user": AUTHOR, "commits": 2, "merged": True, "merged_at": record["merged_at"],
             "merge_commit_sha": world.merge, "head": {"sha": world.head, "label": PRIVATE},
             "base": {"ref": "main"}, "title": PRIVATE,
-            "body": f"Closes #5, #6. {PRIVATE}\nRefs #8, #5 and refs: #9. unfixes #10"},
-        f"{root}/pulls/7/commits": [
+            "body": f"Closes #5, #6. {PRIVATE}\nRefs #8, #5"},
+        f"{API}/pulls/7/commits": [
             {"sha": item["commit"], "author": PERSON, "commit": {
                 "tree": {"sha": item["tree"]}, "message": PRIVATE, "author": {"email": PRIVATE}}}
             for item in record["commits"]],
-        f"{root}/git/commits/{world.merge}": {
+        f"{API}/git/commits/{world.merge}": {
             "tree": {"sha": record["merge"]["tree"]}, "author": {"email": PRIVATE}},
-        f"{root}/pulls/7/reviews": [
-            posted(bot, world.early, "COMMENTED", 1), posted(human, world.head, "APPROVED", 2),
-            posted(author, world.head, "COMMENTED", 3), posted(author, world.head, "PENDING", 4)],
-        f"{root}/rules/branches/main": [
-            {"type": "deletion"},
-            {"type": "pull_request", "parameters": {"required_approving_review_count": 0}},
-            {"type": "required_status_checks", "parameters": {"required_status_checks": [
-                {"context": "unit / a", "integration_id": 9}]}}],
-        f"{root}/commits/{world.head}/check-runs unit / a": [
-            run(world.head, "success", 3), run(world.head, "failure", 1),
-            run(world.head, None), run(world.head, "failure", 5, app=8)],
-        f"{root}/commits/{world.merge}/check-runs unit / a": [run(world.merge, None)],
+        f"{API}/pulls/7/reviews": [
+            posted(1, BOT, world.early, "COMMENTED"), posted(2, HUMAN, world.head, "APPROVED"),
+            posted(3, AUTHOR, world.head, "COMMENTED"), posted(4, HUMAN, world.head, "COMMENTED"),
+            posted(5, AUTHOR, world.head, "PENDING")],
+        RULES: [
+            {"type": "deletion"}, requires(1, 9), requires(2, 9),
+            {"type": "pull_request", "parameters": {"required_approving_review_count": 0}}],
+        # The newest run finished first, and another application posted a later one.
+        f"{API}/commits/{world.head}/check-runs unit / a": [
+            run(12, world.head, "success", 3), run(11, world.head, "failure", 9),
+            run(13, world.head, "failure", 9, app=8)],
+        f"{API}/commits/{world.merge}/check-runs unit / a": [],
     }
 
 
@@ -447,59 +580,84 @@ def capture(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(change_trace, "GH", (sys.executable, "-I", "-B", str(script)))
     out = tmp_path / "captured.json"
 
-    def run(answers: dict) -> SimpleNamespace:
+    def captured(answers: dict) -> SimpleNamespace:
         script.with_suffix(".json").write_text(json.dumps(answers), encoding="utf-8")
         code = change_trace.main(
             ["capture", "--repo", "owner/name", "--pr", "7", "--out", str(out)])
         return SimpleNamespace(code=code, out=out, error=capsys.readouterr().err)
 
-    return run
+    return captured
 
 
 def test_capture_saves_public_facts_that_trace_accepts(world, record, capture, trace):
     found = capture(api(world, record))
     assert (found.code, found.error) == (0, "")
     raw = found.out.read_bytes()
-    assert PRIVATE.encode() not in raw and b"http" not in raw
+    assert PRIVATE.encode() not in raw and b"http" not in raw and b"77000" not in raw
     assert json.loads(raw) == {
         **{key: record[key] for key in (
             "schema_version", "pull_request", "commits", "head", "merge", "merged_at")},
-        "issues": [{"issue": 5, "link": "closes"}, {"issue": 8, "link": "refs"},
-                   {"issue": 9, "link": "refs"}],
-        "reviews": [review(world.early, minute=1), review(world.head, "human", "APPROVED", 2),
-                    review(world.head, "author", minute=3)],
-        "required_at_capture": {"checks": ["unit / a"], "approvals": 0},
-        # The latest completed run of the required application, and how many it had.
-        "checks": [{**check(world.head, "success", "unit / a", 3),
-                    "completed_at": "2026-01-01T00:03:00Z"},
-                   check(world.merge, None, "unit / a")],
+        "issues": {"5": "closes", "8": "refs"},
+        "reviews": [review(world.early, "bot", "COMMENTED", 1, 1),
+                    review(world.head, "human", "APPROVED", 2, 2),
+                    review(world.head, "author", "COMMENTED", 3, 3),
+                    review(world.head, "human", "COMMENTED", 4, 2)],
+        "required_checks_at_capture": ["unit / a"], "required_approvals_at_capture": 0,
+        "checks": [{**check(world.head, "success", "unit / a", 2),
+                    "completed_at": "2026-01-01T00:03:00Z"}],
     }
     traced = trace(raw, world.merge)
-    assert (traced.checks.answer, traced.review.answer) == ("exact", "exact")
-    assert "success on the head (runs: 3)" in traced.checks.evidence[0]
-    assert "covered only by the head's identical tree" in traced.checks.evidence[0]
+    assert (traced.checks.answer, traced.review.answer, traced.approval.answer) == (
+        "matching_tree", "exact", "exact")
 
     again = capture(api(world, record))
     assert again.code == 1 and again.error.startswith("refused: record_exists: ")
     assert found.out.read_bytes() == raw
 
 
+def test_an_unfinished_rerun_replaces_an_older_success(world, record, capture, trace):
+    answers = api(world, record)
+    answers[f"{API}/commits/{world.head}/check-runs unit / a"] = [
+        run(21, world.head), run(22, world.head, None)]
+    raw = capture(answers).out.read_bytes()
+    assert json.loads(raw)["checks"] == [check(world.head, None, "unit / a", 2)]
+    found = trace(raw, world.merge).checks
+    assert found.answer == "missing"
+    assert "head unfinished (latest of 2)" in found.evidence[0]
+
+
+@pytest.mark.parametrize("app", [8, None])
+def test_one_context_bound_to_two_applications_is_refused(world, record, capture, app):
+    answers = api(world, record)
+    answers[RULES][2] = requires(2, app)
+    found = capture(answers)
+    assert found.code == 1 and "required_check_ambiguous" in found.error
+    assert not found.out.exists()
+
+
 def test_capture_reads_every_page_or_refuses(world, record, capture, monkeypatch):
     answers = api(world, record)
-    key = "repos/owner/name/pulls/7/reviews"
-    answers[key] = answers[key][:1] * 199
+    key = f"{API}/pulls/7/reviews"
+    many = [{**answers[key][0], "id": number} for number in range(1, 201)]
     monkeypatch.setattr(change_trace, "PAGES", 2)
+    answers[key] = many[:199]
     found = capture(answers)
     assert found.code == 0 and len(json.loads(found.out.read_bytes())["reviews"]) == 199
     found.out.unlink()
-    answers[key] = answers[key][:1] * 200
-    found = capture(answers)
-    assert found.code == 1 and "github_page_limit" in found.error and not found.out.exists()
+    for listed, reason in (
+        (many, "github_page_limit: repos/owner/name/pulls/7/reviews fills 2 pages"),
+        # A shift between two reads repeats the last item of page one on page two.
+        ([*many[:100], {**many[99], "body": "edited"}, *many[101:150]], "repeats an item"),
+        ({}, "is not a list"),
+    ):
+        answers[key] = listed
+        found = capture(answers)
+        assert found.code == 1 and reason in found.error and not found.out.exists()
 
 
 def test_capture_does_not_take_the_test_merge_for_a_merge(world, record, capture):
     answers = api(world, record)
-    answers["repos/owner/name/pulls/7"] |= {"merged": False, "merged_at": None}
+    answers[f"{API}/pulls/7"] |= {"merged": False, "merged_at": None}
     result = capture(answers)
     assert (result.code, result.error) == (0, "")
     found = json.loads(result.out.read_bytes())
@@ -517,9 +675,9 @@ def test_capture_does_not_take_the_test_merge_for_a_merge(world, record, capture
 def test_capture_refuses_an_incomplete_answer(world, record, capture, path, change, name):
     answers = api(world, record)
     if change is None:
-        del answers[f"repos/owner/name/{path}"]
+        del answers[f"{API}/{path}"]
     else:
-        answers[f"repos/owner/name/{path}"] |= change
+        answers[f"{API}/{path}"] |= change
     found = capture(answers)
     assert found.code == 1 and found.error.startswith(f"refused: {name}: ")
     assert PRIVATE not in found.error and not found.out.exists()
@@ -527,20 +685,40 @@ def test_capture_refuses_an_incomplete_answer(world, record, capture, path, chan
 
 def test_capture_bounds_one_answer_and_refuses_foreign_runs(world, record, capture, monkeypatch):
     answers = api(world, record)
-    runs = answers[f"repos/owner/name/commits/{world.head}/check-runs unit / a"]
-    runs[0]["head_sha"] = world.early
+    answers[f"{API}/commits/{world.head}/check-runs unit / a"][0]["head_sha"] = world.early
     assert "github_response_unrecognized" in capture(answers).error
     monkeypatch.setattr(change_trace, "MAX_BYTES", 64)
     assert "github_output_exceeded" in capture(answers).error
 
 
-def test_the_documented_command_starts(world, record, tmp_path):
+@pytest.mark.parametrize(("body", "found"), [
+    ("Closes #1, #2 and refs: #3. unfixes #4", {"1": "closes", "3": "refs"}),
+    ("Refs #1, #2\nFixes #2", {"1": "refs", "2": "closes"}),
+    ("`Closes #1` and ``Refs ` #2``", {}),
+    ("Closes `the` #1", {}),
+    ("```text\nCloses #1\n```\r\nRefs #2", {"2": "refs"}),
+    ("~~~\r\nCloses #1\r\n~~~\r\nRefs #2", {"2": "refs"}),
+    ("Refs #2\n```\nCloses #1", {"2": "refs"}),
+    ("<!-- Closes #1 -->\n<!--\nRefs #3\n-->Refs #2", {"2": "refs"}),
+    ("one ` mark\n\nCloses #1\n\nanother ` mark", {"1": "closes"}),
+])
+def test_an_issue_link_is_text_and_not_an_example(body, found):
+    assert change_trace.links(body) == found
+
+
+def test_the_documented_command_runs(world, record, tmp_path):
+    """The command in the tracking guide, with its placeholders filled and nothing added."""
+
+    guide = (ROOT / "docs/WORK_TRACKING.md").read_text(encoding="utf-8")
+    (line,) = (line for line in guide.splitlines() if "scripts.change_trace trace" in line)
     path = tmp_path / "record.json"
     path.write_text(json.dumps(record), encoding="utf-8")
-    found = subprocess.run(
-        [sys.executable, "-B", "-m", "scripts.change_trace", "trace", "--record", str(path),
-         "--repository", str(world.repo), "--main", "main"],
-        cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
-        check=False)
-    assert (found.returncode, found.stderr) == (2, "")
-    assert "First gap:  installation is missing" in found.stdout
+    values = {"<file>": str(path), ".": str(world.repo), "<commit>": world.merge}
+    command = [values.get(word, word) for word in line.split()]
+    assert command[:3] == ["uv", "run", "python"] and "--main" not in command
+    found = subprocess.run([sys.executable, "-B", *command[3:]], cwd=ROOT, timeout=60, text=True,
+                           stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    assert (found.returncode, found.stderr) == (0, "")
+    assert f"Merged?     yes: {world.merge[:12]} is on origin/main" in found.stdout
+    for text in (" ".join(guide.split()), " ".join(str(change_trace.__doc__).split())):
+        assert "required check names are kept as configured" in text.lower()

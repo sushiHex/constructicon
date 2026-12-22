@@ -18,15 +18,19 @@ contains the original freeze cited in the revision-unit decision.
 
 ## One merged change, traced to installation (#649)
 
-[change_trace](../scripts/change_trace.py) answers "merged?" and "installed?"
+[change_trace](../scripts/change_trace.py) answers "merged?" and "controller?"
 separately from a captured record and local Git. [Work tracking](WORK_TRACKING.md#trace-a-merged-change)
 has the commands. Against an installation that an operator stated as `607bc8b`:
 
-| Change | Review | Installed |
-| --- | --- | --- |
-| #645 | `stale`: it covered an earlier commit, and 12 paths changed after it | `exact` |
-| #646 | `missing` | `matching_tree`: an older commit with the same installable content |
-| #647 | `missing` | `stale`: the installed content differs |
+| Change | Review | Controller | Changed paths outside the controller |
+| --- | --- | --- | --- |
+| #645 | `stale`: it covered an earlier commit, and 12 paths changed after it | `exact` | 12 of 20 |
+| #646 | `missing` | `matching_tree`: the change contains nothing the controller installs | 7 of 7 |
+| #647 | `missing` | `stale`: the installed content differs | 2 of 3 |
+
+The installed commit does not show whether the outside paths, such as operator
+scripts, were delivered. Checks are `matching_tree` for all three: `qualify` and
+`containment` ran only on the head, whose files are identical to the merge.
 
 No human approval is recorded on any of the three, and the ruleset requires
 none. The trace still reports `missing`, so it exits 2. The record is unsigned:
