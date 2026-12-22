@@ -16,6 +16,22 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## One merged change, traced to installation (#649)
+
+[change_trace](../scripts/change_trace.py) answers "merged?" and "installed?"
+separately from a captured record and local Git. [Work tracking](WORK_TRACKING.md#trace-a-merged-change)
+has the commands. Against an installation that an operator stated as `607bc8b`:
+
+| Change | Review | Installed |
+| --- | --- | --- |
+| #645 | `stale`: it covered an earlier commit, and 12 paths changed after it | `exact` |
+| #646 | `missing` | `matching_tree`: an older commit with the same installable content |
+| #647 | `missing` | `stale`: the installed content differs |
+
+No human approval is recorded on any of the three, and the ruleset requires
+none. The trace still reports `missing`, so it exits 2. The record is unsigned:
+Git confirms its commits and trees, but not its reviews or check results.
+
 ## Operator-store lane dispatch (#601)
 
 Only explicit `maintain` dispatches a lane. The CLI tests verified that
