@@ -1651,7 +1651,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="operator_store", allow_abbrev=False,
         description="Offline store commands: provision, maintain, publish, activate.",
     )
-    parser.add_argument("helper", choices=("maintain", "provision", "publish", "activate"))
+    parser.add_argument("helper", choices=("maintain",))
     parser.add_argument("--store-root", type=Path, required=True)
     parser.add_argument("--key", required=True)
     parser.add_argument("--wait", type=float, default=0.0)
