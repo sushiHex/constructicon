@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import pytest
 from scripts.ops import m9_owner_approval
 from scripts.ops import source_review_window as window
-from scripts.ops.source_review_store import DedicatedSourceStore
 
 from constructicon.api import source_review_assembly, source_review_operator
 from constructicon.api.source_review_record import SourceReviewRecord, issue
+from constructicon.api.source_review_store import DedicatedSourceStore
 from constructicon.core.errors import ContractViolation
 from constructicon.core.grants import EffectiveGrants
 from constructicon.substrate.executors import claude_host, operator_store

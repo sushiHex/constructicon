@@ -9,7 +9,7 @@ import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from constructicon.api import change_review_source as source
 from constructicon.api._control_commands import _CommandExecutor
@@ -241,9 +241,21 @@ def permit_for_observation(
     """One permit law for the supervisor and the independent guest check."""
     if os.path.lexists(custody.directory / "withdrawn"):
         raise ContractViolation("source review withdrawn")
+    return permit_for_directory(
+        custody.directory, request, approval_id, expires_at,
+        grants=grants, revision=revision, binding=binding,
+    )
+
+
+def permit_for_directory(
+    directory: PurePath, request: source.SourceReviewInput,
+    approval_id: str, expires_at: datetime, *,
+    grants: EffectiveGrants, revision: str, binding: Digest,
+) -> QualificationAuthorization:
+    """The supervisor names guest paths without opening the guest filesystem."""
     instruction = source.instruction_for(request)
     graph = source.source_graph(grants)
-    path = custody.directory / "review.sqlite"
+    path = directory / "review.sqlite"
     deadline = expires_at - timedelta(seconds=grants.timeout_s)
     if datetime.now(UTC) >= deadline:
         raise ContractViolation("insufficient source review window")
@@ -254,7 +266,7 @@ def permit_for_observation(
         capability_id=CAPABILITY, revision=revision,
         operator_binding_digest=binding,
         journal=str(path), max_epoch=1, not_after=deadline, grants=grants,
-        attempt_record=str(custody.directory / "attempt.json"),
+        attempt_record=str(directory / "attempt.json"),
     )
 
 
