@@ -16,6 +16,20 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## One stalled role in the terminal and the canvas (#650)
+
+[run_view](../examples/run_view.py) reads one journal snapshot per tick and
+renders it twice, so the terminal and the page name the same role, request and
+next step. The batch and crew readers now share `current_events` in place of
+their own two scans. A new attempt supersedes an earlier park or failure, so a
+recovered role no longer reads as failed.
+
+[The tests](../tests/e2e/test_run_view.py) run the printed command in fresh
+processes on both recipes, including a crash after the reply is stored. The run
+kept one completion per role and one reply per request. An exact replay changed
+no database row. The view resumes nothing itself. Its waiting times come from
+scripted local runs, so they say nothing about where a real run spends time.
+
 ## Operator-store lane dispatch (#601)
 
 Only explicit `maintain` dispatches a lane. The CLI tests verified that
