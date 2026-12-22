@@ -29,10 +29,7 @@ from constructicon.substrate.git.review_process import git
 GH = ("gh",)
 PER_PAGE, PAGES, MAX_BYTES = 100, 10, 16 << 20
 LINK = re.compile(r"\b(?:(close[sd]?|fix(?:e[sd])?|resolve[sd]?)|refs?)\b:?\s+"
-                  r"(#[1-9]\d*(?:,\s*#[1-9]\d*)*)", re.IGNORECASE)
-# HTML comments, fenced code and code spans hold examples, not links.
-QUOTED = re.compile(r"(?ms)<!--.*?(?:-->|\Z)|^ {0,3}(`{3,}|~{3,})[^`\n]*\n.*?(?:^ {0,3}\1|\Z)"
-                    r"|(?<!`)(`+)(?!`)(?:(?!\n[ \t\r]*\n).)+?(?<!`)\2(?!`)")
+                  r"(\0\d+(?:,\s*\0\d+)*)", re.IGNORECASE)
 # Best to worst. A known contradiction outranks an absence, so none is hidden by one.
 VERDICT = {"exact": "yes", "matching_tree": "the same content under another commit",
            "stale": "an older revision", "missing": "not shown", "mismatch": "not this revision"}
@@ -118,9 +115,10 @@ def parse(raw: bytes) -> Record:
         raise ValueError("record_invalid: not one complete JSON value of bounded size") from None
 
 
-def github(path: str) -> Any:
-    with subprocess.Popen([*GH, "api", "--method", "GET", path], stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+def github(path: str, *options: str) -> Any:
+    with subprocess.Popen([*GH, "api", "--method", "GET", *options, path],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as child:
         assert child.stdout is not None
         timer = Timer(60, child.kill)
         timer.start()
@@ -155,9 +153,12 @@ def pages(path: str, key: str | None = None) -> list[Any]:
     raise ValueError(f"github_page_limit: {path} fills {PAGES} pages, so more may follow")
 
 
-def links(body: str) -> dict[str, str]:
+def links(html: str, issues_url: str) -> dict[str, str]:
+    """GitHub renders a link only for a real reference, never inside code or a comment."""
+    marked = re.sub(rf'<a class="issue-link[^>]* href="{re.escape(issues_url)}/(\d+)"[^>]*>'
+                    "[^<]*</a>", "\0\\1", html)
     found: dict[str, str] = {}
-    for closes, listed in LINK.findall(QUOTED.sub("`", body)):
+    for closes, listed in LINK.findall(re.sub("<[^>]*>", "", marked)):
         issues = re.findall(r"\d+", listed)
         # GitHub closes only the issue beside a closing keyword.
         found |= {issues[0]: "closes"} if closes else {i: found.get(i, "refs") for i in issues}
@@ -166,7 +167,7 @@ def links(body: str) -> dict[str, str]:
 
 def capture(repo: str, number: int) -> bytes:
     root = f"repos/{repo}"
-    pull = github(f"{root}/pulls/{number}")
+    pull = github(f"{root}/pulls/{number}", "-H", "Accept: application/vnd.github.html+json")
     commits = [{"commit": item["sha"], "tree": item["commit"]["tree"]["sha"]}
                for item in pages(f"{root}/pulls/{number}/commits")]
     # GitHub lists at most 250 commits, and a push can land between two reads.
@@ -208,7 +209,8 @@ def capture(repo: str, number: int) -> bytes:
                 checks.append({"name": name, "commit": commit, "runs": len(runs),
                                **{key: latest[key] for key in ("conclusion", "completed_at")}})
     raw = json.dumps({
-        "schema_version": 1, "pull_request": number, "issues": links(pull["body"] or ""),
+        "schema_version": 1, "pull_request": number,
+        "issues": links(pull["body_html"] or "", pull["base"]["repo"]["html_url"] + "/issues"),
         "commits": commits, "head": head, "merge": merge, "merged_at": pull["merged_at"],
         "reviews": reviews, "required_checks_at_capture": list(required),
         "required_approvals_at_capture": approvals, "checks": checks,

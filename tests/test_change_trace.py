@@ -506,9 +506,11 @@ STAND_IN = """
 import json, sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-assert sys.argv[1:4] == ["api", "--method", "GET"] and len(sys.argv) == 5
+*options, path = sys.argv[1:]
+rendered = ["-H", "Accept: application/vnd.github.html+json"] if path.endswith("/pulls/7") else []
+assert options == ["api", "--method", "GET", *rendered]
 assert sys.stdin.read() == ""
-url = urlsplit(sys.argv[4])
+url = urlsplit(path)
 query = {key: value[0] for key, value in parse_qs(url.query).items()}
 key = url.path + (" " + query["check_name"] if "check_name" in query else "")
 answer = json.loads(Path(sys.argv[0]).with_suffix(".json").read_text())[key]
@@ -523,7 +525,14 @@ PERSON = {"login": PRIVATE, "html_url": f"https://example.invalid/{PRIVATE}"}
 AUTHOR, BOT, HUMAN = ({**PERSON, "id": 7700000 + number, "type": kind}
                       for number, kind in enumerate(("User", "Bot", "User")))
 API = "repos/owner/name"
+SITE = "https://github.example/owner/name"
 RULES = f"{API}/rules/branches/main"
+
+
+def issue(number: int, site: str = SITE, kind: str = "issues") -> str:
+    """A reference as GitHub renders it. Only ``href`` tells a pull request from an issue."""
+    return (f'<a class="issue-link js-issue-link" data-id="1" data-url="{site}/issues/{number}" '
+            f'href="{site}/{kind}/{number}">#{number}</a>')
 
 
 def run(identity: int, commit: str, conclusion: str | None = "success", minute: int = 0,
@@ -550,8 +559,9 @@ def api(world, record) -> dict:
         f"{API}/pulls/7": {
             "user": AUTHOR, "commits": 2, "merged": True, "merged_at": record["merged_at"],
             "merge_commit_sha": world.merge, "head": {"sha": world.head, "label": PRIVATE},
-            "base": {"ref": "main"}, "title": PRIVATE,
-            "body": f"Closes #5, #6. {PRIVATE}\nRefs #8, #5"},
+            "base": {"ref": "main", "repo": {"html_url": SITE}}, "title": PRIVATE,
+            "body_html": f'<p><span class="issue-keyword">Closes</span> {issue(5)}, {issue(6)}. '
+                         f"{PRIVATE}<br>\nRefs {issue(8)}, {issue(5)}</p>"},
         f"{API}/pulls/7/commits": [
             {"sha": item["commit"], "author": PERSON, "commit": {
                 "tree": {"sha": item["tree"]}, "message": PRIVATE, "author": {"email": PRIVATE}}}
@@ -691,19 +701,17 @@ def test_capture_bounds_one_answer_and_refuses_foreign_runs(world, record, captu
     assert "github_output_exceeded" in capture(answers).error
 
 
-@pytest.mark.parametrize(("body", "found"), [
-    ("Closes #1, #2 and refs: #3. unfixes #4", {"1": "closes", "3": "refs"}),
-    ("Refs #1, #2\nFixes #2", {"1": "refs", "2": "closes"}),
-    ("`Closes #1` and ``Refs ` #2``", {}),
-    ("Closes `the` #1", {}),
-    ("```text\nCloses #1\n```\r\nRefs #2", {"2": "refs"}),
-    ("~~~\r\nCloses #1\r\n~~~\r\nRefs #2", {"2": "refs"}),
-    ("Refs #2\n```\nCloses #1", {"2": "refs"}),
-    ("<!-- Closes #1 -->\n<!--\nRefs #3\n-->Refs #2", {"2": "refs"}),
-    ("one ` mark\n\nCloses #1\n\nanother ` mark", {"1": "closes"}),
+@pytest.mark.parametrize(("html", "found"), [
+    (f"Closes {issue(1)}, {issue(2)} and refs: {issue(3)}. unfixes {issue(4)}",
+     {"1": "closes", "3": "refs"}),
+    (f"Refs {issue(1)}, {issue(2)}<br>\nFixes {issue(2)}", {"1": "refs", "2": "closes"}),
+    # GitHub leaves a number in any kind of code as plain text.
+    (f"<pre><code>Closes #1\n</code></pre><code>Refs #3</code> Refs {issue(2)}", {"2": "refs"}),
+    (f"Closes the {issue(1)}", {}),
+    (f"Refs {issue(1, SITE + '2')} Refs {issue(3, kind='pull')}", {}),
 ])
-def test_an_issue_link_is_text_and_not_an_example(body, found):
-    assert change_trace.links(body) == found
+def test_an_issue_link_is_one_that_github_rendered(html, found):
+    assert change_trace.links(html, f"{SITE}/issues") == found
 
 
 def test_the_documented_command_runs(world, record, tmp_path):
