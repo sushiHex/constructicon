@@ -262,3 +262,144 @@ def test_stream_deadline_includes_eof():
     finally:
         os.close(write)
         os.close(read)
+
+
+@pytest.mark.parametrize("lost", [False, True, "prepare", "qualify", "start"])
+def test_remote_source_cleanup_after_operator_loss(installation, tmp_path, lost):
+    import secrets
+    import shutil
+    from datetime import UTC, datetime, timedelta
+
+    from scripts.ops.source_review_remote import RemoteWindow
+
+    from constructicon.api.source_review_guest import permit_for_directory
+    from constructicon.core.grants import EffectiveGrants
+    from constructicon.core.identity import Digest
+    from constructicon.substrate.executors import claude_provider as provider
+    from constructicon.substrate.executors.claude_host import ClaudeHostSession
+    from tests.api.test_source_review_record import selected_record
+
+    boot, pin = installation
+    root = Path("/srv") / ("csr" + secrets.token_hex(2))
+    request = SourceReviewInput(
+        review_commit=expected_review_objects(DOCUMENT)[1],
+        document_bytes=len(DOCUMENT), document_sha256=hashlib.sha256(DOCUMENT).hexdigest(),
+    )
+
+    def local_ssh(argv, **kwargs):
+        # Substitute only SSH and the service account, including its primary GID.
+        assert argv[0] == transfer.session.SSH and DOCUMENT.decode() not in argv[-1]
+        script = argv[-1].replace("-u m8-service", "-u nobody")
+        script = script.replace("import runpy;", (
+            "import runpy, pwd; lookup=pwd.getpwnam; "
+            "pwd.getpwnam=lambda name:lookup(\"nobody\") if name==\"m8-service\" else lookup(name);"
+        ))
+        result = subprocess.run(["/bin/sh", "-c", script], **kwargs)
+        if lost == "prepare" and "--action prepare " in script and result.returncode == 0:
+            kwargs["stdout"].truncate(0)
+        if lost is True and "--action place " in script and result.returncode == 0:
+            kwargs["stdout"].truncate(0)
+        return result
+
+    with linux_fixture() as f:
+        host = ClaudeHostSession(root, "unused", f.store, f.key, root, root, root)
+
+        def remote(name):
+            directory = tmp_path / name
+            directory.mkdir(mode=0o700)
+            return RemoteWindow(
+                target="fixture@192.0.2.1", alias="fixture", root=str(root), host=host,
+                identity=f.sealed, generation=1, boot=boot, installation=pin,
+                captures=directory, run=local_ssh,
+            )
+
+        root.mkdir(mode=0o750)
+        try:
+            os.chown(root, 0, f.service[1])
+            root.chmod(0o750)
+            parent = root / "p"
+            parent.mkdir(mode=0o700)
+            os.chown(parent, *f.service)
+            first = remote("first")
+            first.observe(boot, pin, "fixture")
+            if lost == "start":
+                cleanup = remote("cleanup")
+                assert cleanup.cleanup().generation_floor == 1 and cleanup.uncertain
+                return
+            import asyncio
+
+            envelope = json.dumps({"phase": "prepare", "request": request.model_dump(
+                mode="json",
+            )}).encode()
+            result = asyncio.run(first.command(envelope, staged=DOCUMENT))
+            window = (first.captures / "window").read_text()
+            directory = parent / window
+            if lost == "prepare":
+                assert result == b""
+            else:
+                assert Path(first.register(json.loads(result)["window_id"])) == directory
+            if lost in ("prepare", "qualify"):
+                assert remote("cleanup").cleanup(window).generation_floor == 1
+                assert (directory / "withdrawn").is_file()
+                assert not (directory / "intent.json").exists()
+                return
+            head = directory / "git/refs/heads/review"
+            assert head.read_text().strip() == request.review_commit
+            socket = provider.AcquisitionPaths(directory / "e", "acq-" + "a" * 32).payload
+            assert len(os.fsencode(socket / provider.SOCKET_NAME)) == provider.MAX_SOCKET_PATH_BYTES
+            permit = permit_for_directory(
+                directory, request, "a" * 64, datetime.now(UTC) + timedelta(hours=1),
+                grants=EffectiveGrants.model_validate(selected_record()["grants"]),
+                revision=str(Digest("sha256:" + "a" * 64)),
+                binding=f.sealed.operator_binding_digest,
+            )
+            data = permit.model_dump_json().encode()
+            expected = hashlib.sha256(data).hexdigest()
+            if lost:
+                with pytest.raises(Refused):
+                    first._permit("place", window, expected, data)
+            else:
+                first._permit("place", window, expected, data)
+            path = root / ("source-permit-" + window)
+            assert path.read_bytes() == data
+            assert path.stat().st_uid == 0
+            assert not (directory / "withdrawn").exists()
+            # New supervisor and captures. No state from the old process is needed.
+            cleanup = remote("cleanup")
+            receipt = cleanup.cleanup(window, expected)
+            assert cleanup.uncertain and cleanup.dispatch_unresolved
+            assert receipt.generation_floor == 1
+            assert not path.exists() and (directory / "withdrawn").is_file()
+            assert not (directory / "intent.json").exists()
+            with pytest.raises(Refused):
+                remote("late")._permit("place", window, expected, data)
+            assert not path.exists()
+        finally:
+            shutil.rmtree(root)
+
+
+@pytest.mark.parametrize(("fault", "reason"), [
+    ("invalid source host", "host"),
+    ("source-review-observation-boot", "boot"),
+    ("source-review-observation-controller", "controller"),
+    ("source store generation mismatch", "generation"),
+    ("unexpected retained source reply", "reply-digest"),
+    ("private vendor data", "failed"),
+])
+def test_service_refusal_is_closed_and_names_stage(monkeypatch, fault, reason):
+    import sys
+
+    from constructicon.api import source_review_service as service
+
+    args = ["service", "--action", "collect", "--generation", "1"]
+    for name in ("root", "boot", "installation", "store-root", "key", "identity"):
+        args.extend(["--" + name, "fixture"])
+    monkeypatch.setattr(sys, "argv", args)
+
+    def fail(options):
+        raise ValueError(fault)
+
+    monkeypatch.setattr(service, "_execute", fail)
+    with pytest.raises(SystemExit) as exc:
+        service.main()
+    assert exc.value.code == "source-review-collect-" + reason

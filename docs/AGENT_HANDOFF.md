@@ -16,6 +16,33 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Source review across separate hosts (#589)
+
+[RemoteWindow](../scripts/ops/source_review_remote.py) keeps the published
+repository, owner record and spent slot on the operator. The installed
+[service](../src/constructicon/api/source_review_service.py) receives the
+bounded document on stdin. Its private parent is `/srv/csr<suffix>/p`
+with one to four lowercase letters or digits. Four uses all 107 bytes of
+the relay socket path. Use POSIX paths for the guest configuration, even
+on Windows. Reserve the store exclusively through withdrawal. The
+prepare-only generation-one fixture remains a separate, closed route.
+
+Keep the private captures. The collection stream can contain source.
+After operator loss, call `cleanup` on the same pinned host with fresh
+captures. Supply the retained window ID and permit digest as available.
+They are saved before preparation and placement respectively. Cleanup
+withdraws the store even before placement. Retain custody on missing or
+uncertain evidence and reconcile lost leases with the original controller.
+Never repeat dispatch. If only collection was lost, `payload` can read
+the same journal-verified result with fresh captures, the retained permit
+and the run digest.
+
+Isolated Linux tests substitute SSH and the account name for preparation,
+placement and withdrawal. The separate scripted lifecycle substitutes
+host assembly, transport, store and native peer. No deployed host,
+qualification, vendor disclosure or live result is established. A live
+window needs the specific approvals in ADR 0030.
+
 ## Source execution and private delivery (#589)
 
 The [operator window](../scripts/ops/source_review_window.py) spends the

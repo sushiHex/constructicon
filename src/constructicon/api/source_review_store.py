@@ -1,4 +1,6 @@
-"""Operator-store withdrawal evidence for the offline source-review route."""
+"""Operator-store withdrawal evidence for the source-review route."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass
 
@@ -26,7 +28,7 @@ class SourceStoreWithdrawal:
 
 @dataclass(frozen=True)
 class DedicatedSourceStore:
-    """The store reserved exclusively for this offline window.
+    """The store reserved exclusively for this window.
 
     The operator must exclude publication and activation for the entire window.
     Maintenance writes withdrawal before it exposes the floor. The receipt
@@ -66,16 +68,23 @@ class DedicatedSourceStore:
         try:
             _require_same_objects(current, original)
             _anchor_is_current(current, self.binding.key, after_reboot=False)
+            self.check_generation(current)
             withdrawal = _current_withdrawal(current, self.binding.key)
-            names = operator_store._descriptor_names(current)
-            floor = int(names[-1].removesuffix(".json")) if names else 0
-            if (
-                withdrawal.generation_floor != self.expected_generation
-                or floor != self.expected_generation
-            ):
+            if withdrawal.generation_floor != self.expected_generation:
                 raise ContractViolation("source store withdrawal generation mismatch")
         except (OSError, ValueError) as exc:
             raise ContractViolation(refusal) from exc
         finally:
             _close_opened(current)
         return SourceStoreWithdrawal(withdrawal.generation_floor, str(check.binding_digest))
+
+    def check_generation(self, opened: operator_store.OpenedBundle) -> None:
+        name = f"{self.expected_generation}.json"
+        names = operator_store._descriptor_names(opened)
+        if not names or names[-1] != name:
+            raise ContractViolation("source store generation mismatch")
+        descriptor = operator_store._descriptor(operator_store._read_metadata(opened, name))
+        operator_store._check_descriptor(
+            opened, descriptor, key=self.binding.key, generation=self.expected_generation,
+            sealed=self.binding.sealed,
+        )

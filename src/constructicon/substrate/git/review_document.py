@@ -88,6 +88,7 @@ def verify_review_objects(scratch: Path, document: bytes) -> None:
 
 def prepare_document(
     document: bytes, parent: Path, *, size: int, sha256: str, commit: str,
+    window_id: str | None = None,
 ) -> SourceReviewCustody:
     """Rebuild and register a fresh authority from the approved bytes and pins."""
     if type(document) is not bytes or type(size) is not int or not 0 < size <= DOCUMENT_MAX_BYTES:
@@ -96,7 +97,7 @@ def prepare_document(
         raise ValueError("review_subject_mismatch: document length or SHA-256 differs")
     if expected_review_objects(document)[1] != commit:
         raise ValueError("review_subject_mismatch: review commit differs")
-    window = SourceReviewCustody.create(parent)
+    window = SourceReviewCustody.create(parent, window_id=window_id)
     window.authority.mkdir(mode=0o700)
     git(window.authority, "init", "--quiet", "--bare", "--template=", "--object-format=sha1",
         max_stdout=0)

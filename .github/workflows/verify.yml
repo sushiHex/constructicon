@@ -188,7 +188,7 @@ jobs:
             M8_SOURCE_PREPARATION_REQUIRED=1 \
             unshare --mount --propagation private sh -ec '
               mount -t tmpfs -o mode=0755,nodev,nosuid tmpfs /opt
-              exec /usr/bin/python3.12 -B -S -m pytest -q -p no:cacheprovider tests/substrate/test_source_review_linux.py
+              exec /usr/bin/python3.12 -B -S -m pytest -q -p no:cacheprovider tests/substrate/test_source_review_linux.py tests/api/test_source_review_placement.py
             '
 
   # The portable mutation inventories, one job each, so one failure never hides

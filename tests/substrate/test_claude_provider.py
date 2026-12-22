@@ -1189,8 +1189,7 @@ def scripted_source_transfer(request):
 
 
 def _reserved_store(assembled, tmp_path, monkeypatch, *, root=None):
-    from scripts.ops.source_review_store import DedicatedSourceStore
-
+    from constructicon.api.source_review_store import DedicatedSourceStore
     from tests.operator_store_world import StoreWorld
 
     world = StoreWorld(tmp_path / "operator-store")
@@ -2005,3 +2004,188 @@ async def test_source_review_recovers_after_process_death(
     assert not (custody.directory / "usage.json").exists()
     assert not assembled.state.probes and not assembled.state.exchanges
     assert not world.credential_opens
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="guest paths require POSIX")
+@pytest.mark.parametrize("fault", ["none", "lost", "park", "refused"])
+async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch, tmp_path, fault):
+    from scripts.ops.source_review_remote import RemoteWindow
+    from scripts.ops.source_review_window import selection
+
+    from constructicon.api import source_review_operator as operator
+    from constructicon.api import source_review_service as service
+    from constructicon.api.source_review_record import issue
+    from constructicon.substrate.executors.claude_host import READ_SECONDS, ClaudeHostSession
+    from constructicon.substrate.git.review_document import prepare_document
+
+    subject = _subject(tmp_path, AFTER)
+    work = tmp_path / "local"
+    work.mkdir(mode=0o700)
+    parent = tmp_path / "guest"
+    parent.mkdir(mode=0o700)
+    captures = work / "captures"
+    captures.mkdir(mode=0o700)
+    world, store = _reserved_store(assembled, tmp_path, monkeypatch)
+    peer = assembled.state.peer
+    peer.read_path = "review.txt"
+    peer.reply_text = _document(BEFORE, AFTER).decode()
+    peer.result_text = "Private review"
+    selected = selection(
+        subject, assembled.grants.model_copy(update={"timeout_s": READ_SECONDS}),
+        controller="a" * 40, runtime=str(mark("runtime")), host_key_alias="fixture",
+    )
+    raw = issue(selected, not_after=datetime.now(UTC) + timedelta(minutes=10))
+    approval = hashlib.sha256(raw).hexdigest()
+    record = work / "approval"
+    record.write_bytes(raw)
+    record.chmod(0o600)
+    host = ClaudeHostSession(parent, "unused", store.binding.root, store.binding.key,
+                             parent, parent, parent)
+    boundary = RemoteWindow(
+        target="fixture@192.0.2.1", alias="fixture", root="/srv/csr1", host=host,
+        identity=world.sealed, generation=1, boot="a" * 8 + "-aaaa" * 3 + "-" + "a" * 12,
+        installation=str(mark("install")), captures=captures,
+    )
+    boundary.parent = parent
+    monkeypatch.setattr(boundary, "_inventory", lambda name: None)
+    monkeypatch.setattr(operator, "require_source_review_observation", lambda **kw: None)
+    monkeypatch.setattr(operator, "_read_authorization_bytes", Path.read_bytes)
+    monkeypatch.setattr(native.qualification, "_read_authorization_bytes", Path.read_bytes)
+    actions = []
+
+    def permit(action, window, expected, data=None):
+        actions.append(action)
+        path = parent.parent / ("source-permit-" + window)
+        if action == "place":
+            path.write_bytes(data)
+            if fault == "park":
+                (work / "PARK-NOW").touch()
+        elif action == "remove":
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == expected
+            path.unlink()
+        else:
+            assert not path.exists()
+
+    def invoke(name, action, *extra, data=None, **bounds):
+        actions.append(name)
+        args = dict(zip(extra[::2], extra[1::2], strict=True))
+        if action == "prepare":
+            request = SourceReviewInput.model_validate_json(args["--metadata"])
+            custody = prepare_document(
+                data, parent, size=request.document_bytes, sha256=request.document_sha256,
+                window_id=args["--window"],
+                commit=request.review_commit,
+            )
+            return json.dumps({"window_id": custody.window_id}).encode()
+        if action == "verify":
+            store.verify(args["--metadata"])
+            return b"ok"
+        if action == "withdraw":
+            return json.dumps(asdict(store.withdraw())).encode()
+        if action == "command":
+            envelope = args["--metadata"].encode()
+            assert b'"slot"' not in envelope
+            if name == "run" and fault == "refused":
+                def refuse(argv, **kw):
+                    from concurrent.futures import ThreadPoolExecutor
+
+                    fields = json.loads(envelope)
+                    fields["store_pin"] = str(mark("different-store"))
+
+                    def mismatch(options):
+                        asyncio.run(_source_phase(
+                            assembled, monkeypatch, parent, boundary.boot, boundary.installation,
+                            json.dumps(fields).encode(), None,
+                        ))
+
+                    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as patch:
+                        patch.setattr(service, "_execute", mismatch)
+                        args = ["service", "--action", "command", "--generation", "1"]
+                        keys = ("root", "boot", "installation", "store-root", "key", "identity")
+                        for key in keys:
+                            args.extend(["--" + key, "fixture"])
+                        patch.setattr(sys, "argv", args)
+                        with pytest.raises(SystemExit) as exc:
+                            pool.submit(service.main).result()
+                        kw["stderr"].write((exc.value.code + "\n").encode())
+                    return SimpleNamespace(returncode=1)
+
+                boundary.run = refuse
+                return boundary._call(name, ["fixture"])
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                result = pool.submit(asyncio.run, _source_phase(
+                    assembled, monkeypatch, parent, boundary.boot, boundary.installation,
+                    envelope, None,
+                )).result()
+            if name == "run" and fault == "lost":
+                raise RuntimeError("response lost")
+            return result
+        assert action in ("collect", "close")
+        if action == "collect":
+            assert (work / ("withdrawal-" + approval)).is_file()
+            monkeypatch.setattr(service, "_receive", lambda fd, size: data)
+        return service._service(SimpleNamespace(parent=parent), SimpleNamespace(
+            action=action, window=args["--window"], metadata=args.get("--metadata"),
+            size=int(args.get("--size", "0")),
+        ))
+
+    monkeypatch.setattr(boundary, "_permit", permit)
+    monkeypatch.setattr(boundary, "_service", invoke)
+    delivered = []
+
+    async def execute():
+        return await boundary.execute(
+            subject, work, record_path=record, record_sha256=approval, selected=selected,
+            controller=selected["controller"], collect=delivered.append,
+        )
+
+    if fault == "refused":
+        with pytest.raises(ValueError, match="before-dispatch-provider-store"):
+            await execute()
+        assert not delivered and not assembled.state.exchanges
+        assert actions[-4:] == ["remove", "absent", "close", "withdraw"]
+        assert not (work / "active").exists() and (work / ("suspended-" + approval)).exists()
+        return
+    if fault == "park":
+        with pytest.raises(ValueError, match="park-requested"):
+            await execute()
+        assert not delivered and not assembled.state.exchanges
+        assert actions[-4:] == ["remove", "absent", "close", "withdraw"]
+        assert "run" not in actions and (work / ("suspended-" + approval)).exists()
+        return
+    if fault == "lost":
+        with pytest.raises(ValueError, match="approval-custody"):
+            await execute()
+        assert (work / "active").exists() and not delivered
+        assert (work / ("suspended-" + approval)).exists()
+    else:
+        assert await execute() == source_run_id(instruction_for(subject))
+        delivery, = delivered
+        assert delivery.reply == peer.result_text and delivery.cost_usd is None
+        assert delivery.usage.outcome.input_tokens == 1
+        assert not (work / "active").exists()
+    assert actions == ["prepare", "qualify", "verify", "place", "run", "remove", "absent",
+                       "close", "withdraw"] + ([] if fault == "lost" else ["collect"])
+    assert len(list(work.glob("selection-*"))) == len(assembled.state.exchanges) == 1
+    assert not list(parent.glob("selection-*"))
+    assert not list(work.glob("*/review.sqlite"))
+    assert (parent / boundary.window / "withdrawn").is_file()
+    if fault == "none":
+        from constructicon.core.qualification import QualificationAuthorization
+
+        permit = QualificationAuthorization.model_validate_json(next(work.glob(
+            "selection-*",
+        )).read_bytes())
+        directory = parent / boundary.window
+        reply = (directory / "reply.json").read_bytes()
+        result = {"sha256": hashlib.sha256(reply).hexdigest()}
+        usage = directory / "usage.json"
+        inode = usage.stat().st_ino
+        assert boundary.payload(boundary.window, result, permit) == reply
+        assert usage.stat().st_ino == inode and len(assembled.state.exchanges) == 1
+        usage.write_bytes(b"{}")
+        with pytest.raises(FileExistsError):
+            boundary.payload(boundary.window, result, permit)
+        assert usage.read_bytes() == b"{}"

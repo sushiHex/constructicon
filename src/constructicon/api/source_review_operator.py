@@ -27,6 +27,7 @@ from constructicon.core.run import RunStatus
 from constructicon.substrate.executors.claude_host import ClaudeHostSession
 from constructicon.substrate.executors.claude_provider import source_permit_path
 from constructicon.substrate.executors.operator_store import BindingStore
+from constructicon.substrate.executors.qualification import _read_authorization_bytes
 from constructicon.substrate.git.review_custody import SourceReviewCustody
 
 
@@ -57,6 +58,10 @@ def observed_pins(route: guest.SourceQualification) -> dict[str, object]:
     return review_pins(
         route.request, fixed_grants(route.provider), str(route.provider.launcher.expected_runtime),
     )
+
+
+class SourceRunRefused(ContractViolation):
+    """The run stopped during reassembly, before entering the executor."""
 
 
 @dataclass(frozen=True)
@@ -105,8 +110,10 @@ class SourceReviewOperator:
                 raise ContractViolation("source review provider store mismatch")
             if str(route.provider.identity.revision) != revision or permit.revision != revision:
                 raise ContractViolation("source review revision changed")
-        except BaseException:
+        except BaseException as exc:
             guest.withdraw_source(custody)
+            if isinstance(exc, Exception):
+                raise SourceRunRefused(str(exc)) from exc
             raise
         return await guest.run_qualified(
             route, permit, approval_id=approval_id, expires_at=expires_at,
@@ -142,7 +149,7 @@ class _Run(_Phase):
     window_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     approval_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     expires_at: AwareDatetime
-    slot: str = Field(pattern=r"^[0-9a-f]{64}$")
+    slot: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     permit_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     revision: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     store_pin: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
@@ -180,8 +187,10 @@ async def source_command(
 
     custody = SourceReviewCustody.recover(operator.parent, window)
     try:
-        path = operator.parent / ("selection-" + command.slot)
-        data = read_bounded(path, COMMAND_LIMIT)
+        if command.slot is None:
+            data = _read_authorization_bytes(source_permit_path(custody))
+        else:
+            data = read_bounded(operator.parent / ("selection-" + command.slot), COMMAND_LIMIT)
         if hashlib.sha256(data).hexdigest() != command.permit_sha256:
             raise ContractViolation("source review permit readback mismatch")
         permit = QualificationAuthorization.model_validate_json(data)

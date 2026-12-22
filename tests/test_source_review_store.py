@@ -3,9 +3,9 @@
 from dataclasses import replace
 
 import pytest
-from scripts.ops.source_review_store import DedicatedSourceStore, SourceStoreWithdrawal
 
 from constructicon.api.source_review_operator import store_pin
+from constructicon.api.source_review_store import DedicatedSourceStore, SourceStoreWithdrawal
 from constructicon.core.errors import ContractViolation
 from constructicon.core.identity import digest
 from constructicon.substrate.executors import operator_store
