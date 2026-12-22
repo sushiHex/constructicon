@@ -23,6 +23,7 @@ from constructicon.substrate.git.acquisition import AcquisitionPaths
 from constructicon.substrate.git.authority import GitAuthority
 from constructicon.substrate.git.contained import ContainedWorkspaceProvider
 from constructicon.substrate.git.review_custody import SourceReviewCustody
+from tests.substrate.source_review_fixture import placed_for_reservation, reservation_permit
 from tests.substrate.test_claude_provider import ClaudeAuthMode
 from tests.substrate.test_contained_workspace import context
 
@@ -99,7 +100,9 @@ def _restart(window):
      grants, base, authorization) = _fixture_recipe(workspace, window.directory)
     # No sockets or credential operations in this fixture.
     native.MAX_SOCKET_PATH_BYTES = 4096
+    authorization = reservation_permit(authorization, window, identity.revision)
     executor = native.ClaudeOperatorProvider(
+        source_authorization=native.source_permit_path(window),
         launcher=launcher, worker_launcher=worker, profile=profile, identity=identity,
         binding_store=SimpleNamespace(root=window.directory / "binding", sealed=store),
         closure=workspace.closure, workspace_provider=workspace,
@@ -124,9 +127,10 @@ async def _child(mode, parent, window_id, source_id):
     window = SourceReviewCustody.recover(Path(parent), window_id)
     commit, executor, ctx, ws_ctx = _restart(window)
     if mode == "interrupt":
-        async with leased_window(window, commit, executor, ctx, ws_ctx) as snapshot:
-            assert (snapshot / "review.txt").read_bytes() == _DOCUMENT
-            os._exit(37)
+        with placed_for_reservation(executor):
+            async with leased_window(window, commit, executor, ctx, ws_ctx) as snapshot:
+                assert (snapshot / "review.txt").read_bytes() == _DOCUMENT
+                os._exit(37)
 
     for name, provider, old, root in (
         ("workspace", executor.workspace_provider, ws_ctx, window.workspace_root),

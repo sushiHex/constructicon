@@ -1,4 +1,4 @@
-"""Installed source-review phases for a trusted supervisor. Dispatch remains fenced."""
+"""Installed source-review phases for a trusted supervisor. Dispatch requires a root permit."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from constructicon.core.manifest import source_graph_hash_for
 from constructicon.core.qualification import QualificationAuthorization
 from constructicon.core.run import RunStatus
 from constructicon.substrate.executors.claude_host import ClaudeHostSession
+from constructicon.substrate.executors.claude_provider import source_permit_path
 from constructicon.substrate.executors.operator_store import BindingStore
 from constructicon.substrate.git.review_custody import SourceReviewCustody
 
@@ -94,6 +95,7 @@ class SourceReviewOperator:
     async def run(
         self, window_id: str, request: SourceReviewInput, permit: QualificationAuthorization,
         *, revision: str, approval_id: str, expires_at: datetime, expected_store: str,
+        source_authorization: Path | None = None,
     ) -> SourceReviewReply:
         """Reassemble independently and check the supervisor-supplied permit."""
         custody = SourceReviewCustody.recover(self.parent, window_id)
@@ -108,6 +110,7 @@ class SourceReviewOperator:
             raise
         return await guest.run_qualified(
             route, permit, approval_id=approval_id, expires_at=expires_at,
+            source_authorization=source_authorization,
         )
 
     async def recover(self, window_id: str, request: SourceReviewInput) -> RunStatus:
@@ -153,7 +156,7 @@ COMMAND_LIMIT = 8192
 async def source_command(
     operator: SourceReviewOperator, raw: bytes, *, staged: Path | None = None,
 ) -> bytes:
-    """Handle one private offline phase. Only metadata crosses the response channel."""
+    """Handle one private phase. Only metadata crosses the response channel."""
     if not 0 < len(raw) <= COMMAND_LIMIT:
         raise ContractViolation("invalid source review command size")
     try:
@@ -187,7 +190,7 @@ async def source_command(
         reply = await operator.run(
             window, request, permit, revision=command.revision,
             approval_id=command.approval_id, expires_at=command.expires_at,
-            expected_store=command.store_pin,
+            expected_store=command.store_pin, source_authorization=source_permit_path(custody),
         )
     except BaseException:
         guest.withdraw_source(custody)

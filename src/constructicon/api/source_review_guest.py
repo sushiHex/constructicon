@@ -1,4 +1,4 @@
-"""Installed offline source guest. No vendor selection, credential handling or live grant."""
+"""Installed source guest. No vendor selection, credential handling or live grant."""
 
 from __future__ import annotations
 
@@ -204,7 +204,7 @@ def qualify_source(
     custody: SourceReviewCustody, request: source.SourceReviewInput,
     assemble: Callable[[SourceReviewCustody, GitSha], ClaudeOperatorProvider],
 ) -> SourceQualification:
-    """Observe the assembled offline route independently of the host derivation."""
+    """Observe the assembled route independently of the host derivation."""
     provider = _provider(request, custody, assemble)
     observed = _observe(custody, provider)
     if observed != request:
@@ -213,7 +213,7 @@ def qualify_source(
 
 
 def withdraw_source(custody: SourceReviewCustody) -> None:
-    """Close this offline window to new permits without touching its recovery evidence."""
+    """Close this window to new permits without touching its recovery evidence."""
     marker = custody.directory / "withdrawn"
     try:
         marker.touch(exist_ok=False)
@@ -238,7 +238,7 @@ def permit_for_observation(
     approval_id: str, expires_at: datetime, *,
     grants: EffectiveGrants, revision: str, binding: Digest,
 ) -> QualificationAuthorization:
-    """One offline permit law for the supervisor and the independent guest check."""
+    """One permit law for the supervisor and the independent guest check."""
     if os.path.lexists(custody.directory / "withdrawn"):
         raise ContractViolation("source review withdrawn")
     instruction = source.instruction_for(request)
@@ -260,17 +260,17 @@ def permit_for_observation(
 
 async def run_qualified(
     route: SourceQualification, permit: QualificationAuthorization, *,
-    approval_id: str, expires_at: datetime,
+    approval_id: str, expires_at: datetime, source_authorization: Path | None = None,
 ) -> source.SourceReviewReply:
     try:
-        return await _execute(route, permit, approval_id, expires_at)
+        return await _execute(route, permit, approval_id, expires_at, source_authorization)
     finally:
         withdraw_source(route.custody)
 
 
 async def _execute(
     route: SourceQualification, permit: QualificationAuthorization,
-    approval_id: str, expires_at: datetime,
+    approval_id: str, expires_at: datetime, source_authorization: Path | None = None,
 ) -> source.SourceReviewReply:
     custody, request, p = route.custody, route.request, route.provider
     workspace = p.workspace_provider
@@ -287,10 +287,16 @@ async def _execute(
         workspace_provider=workspace, workspace_capability_id=p.workspace_capability_id,
         workspace_revision=p.workspace_revision, acquisition_root=p.acquisition_root,
         egress=p.egress, mode=p.mode, expected_base=p.expected_base, qualification=permit,
+        source_authorization=source_authorization,
     )
+    if source_authorization is not None and not executor.authorizes_admission(
+        source_graph_hash=source_graph_hash_for(graph), capability_id=CAPABILITY,
+    ):
+        raise ContractViolation("source review placement mismatch")
     with (custody.directory / "intent.json").open("xb") as intent:
         intent.write(json.dumps({
-            "approval": permit.authorization_id, "simulated": True, "run_id": str(permit.run_id),
+            "approval": permit.authorization_id, "simulated": source_authorization is None,
+            "run_id": str(permit.run_id),
             "cost_usd": None,
         }).encode())
         intent.flush()

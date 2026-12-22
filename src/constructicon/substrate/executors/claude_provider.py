@@ -63,6 +63,7 @@ from constructicon.substrate.executors import (
     claude_read_worker,
     claude_startup,
     claude_write_worker,
+    qualification,
 )
 from constructicon.substrate.executors.attempt_record import AttemptRecord, Dispatch
 from constructicon.substrate.executors.claude_native import (
@@ -188,6 +189,11 @@ def _recipe_fields(
     }
 
 
+def source_permit_path(window: review_custody.SourceReviewCustody) -> Path:
+    """A root-owned sibling of the service-owned parent, unique to this registration."""
+    return window.parent.parent / ("source-permit-" + window.window_id)
+
+
 class ClaudeOperatorProvider:
     """An unavailable-by-default READ provider with one trusted run exception."""
 
@@ -199,6 +205,7 @@ class ClaudeOperatorProvider:
         workspace_revision: str, acquisition_root: Path, egress: EgressPolicy,
         mode: ClaudeAuthMode, expected_base: GitSha,
         qualification: QualificationAuthorization | None = None,
+        source_authorization: Path | None = None,
     ) -> None:
         write = type(workspace_provider) is ContainedWriteWorkspaceProvider
         recipe = ClaudeNativeRecipe.STREAM_JSON_WRITE if write else ClaudeNativeRecipe.STREAM_JSON
@@ -269,6 +276,7 @@ class ClaudeOperatorProvider:
                         != workspace_provider.target_ref))):
                 raise ContractViolation("Claude READ authorization differs from its sealed recipe")
         self.qualification = qualification
+        self.source_authorization = source_authorization
         self._handles: weakref.WeakKeyDictionary[
             ClaudeOperatorHandle, tuple[LeaseContext, AttemptRecord]
         ] = (
@@ -295,7 +303,23 @@ class ClaudeOperatorProvider:
         return UNAVAILABLE
 
     def _source_dispatch_disabled(self) -> bool:
-        return self.identity.adapter_revision == SOURCE_REVIEW_ADAPTER_REVISION
+        if self.identity.adapter_revision != SOURCE_REVIEW_ADAPTER_REVISION:
+            return False
+        window = self.workspace_provider.source_review_custody
+        permit = self.qualification
+        if window is None or permit is None or self.source_authorization is None:
+            return True
+        if (self.source_authorization != source_permit_path(window)
+                or permit.journal != str(window.directory / "review.sqlite")
+                or permit.attempt_record != str(window.directory / "attempt.json")
+                or not re.fullmatch("[0-9a-f]{64}", permit.authorization_id)
+                or os.path.lexists(window.directory / "withdrawn")):
+            return True
+        try:
+            raw = qualification._read_authorization_bytes(self.source_authorization)
+        except ContractViolation:
+            return True
+        return raw != permit.model_dump_json().encode()
 
     def authorizes_admission(self, *, source_graph_hash: Digest, capability_id: str) -> bool:
         authorization = self.qualification
@@ -314,7 +338,8 @@ class ClaudeOperatorProvider:
                 workspace.source_review_custody,
                 workspace.launcher, self.write, self.recipe,
                 workspace.closure, workspace.closure.authority, self.acquisition_root,
-                self.qualification, self.egress, self.mode, self.expected_base)
+                self.qualification, self.egress, self.mode, self.expected_base,
+                self.source_authorization)
 
     def _check_sealed(self) -> None:
         if self._custody_facts() != self._custody:
@@ -347,6 +372,8 @@ class ClaudeOperatorProvider:
         authorization = self.qualification
         if authorization is None:
             raise ContractViolation("an unavailable Claude READ provider cannot acquire")
+        if self._source_dispatch_disabled():
+            raise ContractViolation("source review dispatch requires a separate authorization")
         faults = permit_faults(
             authorization,
             run_id=context.run_lease.run_id, path=context.path, binding=context.binding.binding,
@@ -942,4 +969,5 @@ SOURCE_REVIEW_ADAPTER_REVISION = digest("claude-source-review-adapter", 1, {
     "claude": ADAPTER_REVISION,
     "workspace": inspect.getsource(contained),
     "window_custody": inspect.getsource(review_custody),
+    "authorization": inspect.getsource(qualification),
 })

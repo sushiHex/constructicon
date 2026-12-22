@@ -1,11 +1,11 @@
-"""One offline, operator-reserved source window. No production dispatch entry."""
+"""One operator-reserved window. The trusted supervisor owns permit placement."""
 
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from examples.source_review_consumer import _deliver, _request
+from examples.source_review_consumer import _request, deliver_source_review
 from examples.source_review_rehearsal import _verified_document
 from scripts.ops.claude_read_commands import bounded, parsed, sha
 from scripts.ops.claude_read_session import json_bytes
@@ -25,6 +25,7 @@ from constructicon.api.source_review_operator import COMMAND_LIMIT, review_pins
 from constructicon.api.source_review_record import RECORD_LIMIT, SourceReviewRecord, issue
 from constructicon.core.grants import EffectiveGrants
 from constructicon.core.identity import Digest
+from constructicon.substrate.executors.claude_provider import source_permit_path
 from constructicon.substrate.git.review_custody import SourceReviewCustody
 
 
@@ -50,9 +51,9 @@ def _check(approval, parent, holder=None):
 async def run_window(
     subject, parent: Path, *, record_path: Path, record_sha256: str, selected,
     store: DedicatedSourceStore, controller: str, installation: str, boot: str,
-    command, transfer, collect,
+    command, transfer, collect, placement,
 ):
-    """Use a dedicated test store and scripted transport only.
+    """The placement context must install exclusively and remove on every exit.
 
     Maintenance is real. Every admitted window disables the reserved store,
     including failures before transfer. The caller excludes other operators.
@@ -131,11 +132,12 @@ async def run_window(
                 raise ValueError("approval-exhausted")
             if bounded(parent / ("selection-" + claim[1]), COMMAND_LIMIT) != data:
                 raise ValueError("approval-placement")
-            result = await phase(
-                "run", **prepared, slot=claim[1], permit_sha256=sha(data),
-                revision=revision, approval_id=record.sha256, store_pin=observed_store,
-                expires_at=record.not_after.isoformat(),
-            )
+            with placement(source_permit_path(custody), data):
+                result = await phase(
+                    "run", **prepared, slot=claim[1], permit_sha256=sha(data),
+                    revision=revision, approval_id=record.sha256, store_pin=observed_store,
+                    expires_at=record.not_after.isoformat(),
+                )
         except BaseException:
             guest.withdraw_source(custody)
             raise
@@ -150,12 +152,15 @@ async def run_window(
     payload = bounded(custody.directory / "reply.json", 6 * REPLY_MAX_BYTES + COMMAND_LIMIT)
     if json_bytes(result) != json_bytes({"bytes": len(payload), "sha256": sha(payload)}):
         raise ValueError("approval-reply-readback")
-    reply = SourceReviewReply.model_validate_json(payload)
+    try:
+        reply = SourceReviewReply.model_validate_json(payload)
+    except ValueError:
+        raise ValueError("approval-reply") from None
     if (reply.instruction_digest != instruction_digest(instruction_for(request))
             or reply.capability_revision != revision
             or reply.reply_bytes != len(reply.reply.encode("utf-8"))):
         raise ValueError("approval-reply")
-    _deliver(subject, custody, record.sha256, reply, collect)
+    deliver_source_review(subject, custody, record, permit, reply, collect)
     if bounded(suspension, 64) != holder.encode("ascii"):
         raise ValueError("approval-suspended")
     suspension.unlink()
