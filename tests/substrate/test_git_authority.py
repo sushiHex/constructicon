@@ -458,8 +458,11 @@ def test_a_changed_or_missing_attributes_file_is_put_right(
     path = authority._repo / "info/attributes"
     exact = path.read_bytes()
     path.write_bytes(b"* export-ignore\n")
+    os.link(path, tmp_path / "backup")  # Replaced, never rewritten under a reader.
     GitAuthority(authority.repository_id, tmp_path / "workspaces")
     assert path.read_bytes() == exact
+    assert (tmp_path / "backup").read_bytes() == b"* export-ignore\n"
+    assert "attributes" in os.listdir(path.parent) and not list(path.parent.glob("tmp*"))
     shutil.rmtree(path.parent)
     before = os.umask(0o002)
     try:

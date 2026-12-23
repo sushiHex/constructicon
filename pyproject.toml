@@ -11,6 +11,7 @@ dependencies = [
 
 [project.scripts]
 verify = "constructicon._verify:main"
+constructicon-land = "constructicon.api.land:main"
 constructicon-mcp = "constructicon.api.mcp.__main__:main"
 
 [project.optional-dependencies]
@@ -121,6 +122,7 @@ source_modules = [
     "constructicon.api.cursor",
     "constructicon.api.detail",
     "constructicon.api.introspection",
+    "constructicon.api.land",
     "constructicon.api.m9_offline",
     "constructicon.api.m9_trial",
     "constructicon.api.maintenance_entry",
@@ -141,6 +143,7 @@ name = "The MCP adapter never reaches the qualification entry"
 type = "forbidden"
 source_modules = ["constructicon.api.mcp"]
 forbidden_modules = [
+    "constructicon.api.land",
     "constructicon.api._claude_read_fixture",
     "constructicon.api._m9",
     "constructicon.api._maintenance_identity",

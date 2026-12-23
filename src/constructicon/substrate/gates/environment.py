@@ -70,6 +70,26 @@ for dist in distributions():
             sys.exit(entry.load()())
 sys.exit(f"no console script {name!r}")
 """
+# Notes each file of the merge that a Python of this environment runs. It is evidence for
+# the reader, never a guard: other programs and a Python with -S leave no note.
+_NOTE = """
+import os, sys
+sys.dont_write_bytecode = True  # No check may write into the merge that it tests.
+MERGE, NOTES, seen = {merge!r}, {notes!r}, set()
+def note(event, args):
+    if event == "exec":
+        name = getattr(args[0], "co_filename", "")
+        if name not in seen:
+            seen.add(name)
+            try:
+                path = os.path.normcase(os.path.realpath(name))
+                if path.startswith(MERGE):
+                    with open(os.path.join(NOTES, str(os.getpid())), "a", encoding="utf-8") as out:
+                        out.write(path + "\\0")
+            except Exception:
+                pass
+sys.addaudithook(note)
+"""
 _WINDOWS = os.name == "nt"
 _PYTHON = re.compile(r"(?i)(python|pypy)[\d.]*[tw]?")
 
@@ -86,6 +106,14 @@ class GateEnvironment:
     pythons: frozenset[Path]  # the folders of the caller's Python
     scripts: tuple[Path, ...]  # the folders of its programs
     launched: frozenset[str]
+    is_ours: Callable[[Path], bool]
+
+    def ran(self, merge: Path) -> set[str]:
+        """The files of the merge that ran, as Git names them."""
+        lines = (line for file in _notes(self.python).iterdir()
+                 for line in file.read_text("utf-8").split("\0") if line)
+        root = os.path.normcase(os.path.realpath(merge))
+        return {Path(os.path.relpath(line, root)).as_posix() for line in lines}
 
     def start(self, argv: tuple[str, ...],
               caller: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
@@ -140,6 +168,10 @@ class GateEnvironment:
                 for old in self.scripts):
             raise Unprovable(f"the command names the caller's environment in {part[:200]!r}. "
                              "Name the program alone, or use: python -m <module>")
+        place = Path(part.rpartition("=")[2])  # As in --rootdir=<folder>.
+        if place.is_absolute() and self.is_ours(place):
+            raise Unprovable(f"the command names a working copy in {part[:200]!r}. Write the path "
+                             "from the top of the repository, and the merge's own is used")
         return part
 
 
@@ -182,14 +214,17 @@ def build(python: Path, merge: Path, folder: Path, *,
     _run([described["python"], "-m", "venv", "--without-pip", str(folder)], clean, folder.parent)
     made = folder / ("Scripts/python.exe" if _WINDOWS else "bin/python")
     target = json.loads(_run([str(made), "-c", _DESCRIBE], clean, folder.parent))["packages"]
-    # The first line also holds in a child whose variables were cleared: no check may
-    # write bytecode into the merge that it tests.
-    lines = ["import sys; sys.dont_write_bytecode = True", *map(str, (*ours, *sites, *others))]
+    _notes(made).mkdir()
+    Path(target, "_constructicon_notes.py").write_text(_NOTE.format(
+        merge=os.path.join(os.path.normcase(os.path.realpath(merge)), ""),
+        notes=str(_notes(made))), "utf-8")
+    # The first line also holds in a child whose variables were cleared.
+    lines = ["import _constructicon_notes", *map(str, (*ours, *sites, *others))]
     Path(target, "merge.pth").write_text("\n".join(dict.fromkeys(lines)) + "\n", "utf-8")
     environment = GateEnvironment(
         made, frozenset({python.parent, Path(described["python"]).parent}),
         tuple(dict.fromkeys(map(Path, described["scripts"]))),
-        frozenset(name for dist in described["found"] for name in dist["scripts"]))
+        frozenset(name for dist in described["found"] for name in dist["scripts"]), is_ours)
     _copy_programs(environment)
     return environment
 
@@ -354,6 +389,10 @@ def _run(argv: list[str], env: dict[str, str], cwd: Path) -> str:
         raise Unprovable(f"{argv[0]} {argv[1]} could not describe or make an environment: "
                          f"{(done.stderr or done.stdout).strip()[-500:]}")
     return (done.stdout.strip().splitlines() or [""])[-1]
+
+
+def _notes(python: Path) -> Path:
+    return python.parents[1] / "notes"
 
 
 def _repository(folder: Path) -> Path | None:

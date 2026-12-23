@@ -143,15 +143,23 @@ async def test_read_workspace_refuses_lossy_git_archive(read_export, attribute):
     push_to_main(Path(provider.authority.repository_id), {
         ".gitattributes": f"stamp.txt {attribute}\n", "stamp.txt": "$Format:%H$\n",
     }, "lossy archive")
-    exact = await provider.acquire(context(run_id="exact-run"))
-    await exact.materialize()
-    assert (Path(exact.resource.path) / "stamp.txt").read_text() == "$Format:%H$\n"
     let_attributes_count(Path(provider.authority.repository_id))
     acquired = await provider.acquire(context())
     with pytest.raises(ContractViolation, match="differs from the exact Git tree"):
         await acquired.materialize()
     assert not acquired.resource.ready and not Path(acquired.resource.path).exists()
     assert not (acquired.resource.paths.payload / "snapshot.tar").exists()
+
+
+async def test_no_attribute_of_a_commit_changes_a_read_workspace(read_export):
+    push_to_main(Path(read_export.authority.repository_id), {
+        ".gitattributes": "gone.txt export-ignore\nstamp.txt export-subst\n",
+        "gone.txt": "still here\n", "stamp.txt": "$Format:%H$\n",
+    }, "attributes")
+    acquired = await read_export.acquire(context())
+    await acquired.materialize()
+    assert (Path(acquired.resource.path) / "gone.txt").read_text() == "still here\n"
+    assert (Path(acquired.resource.path) / "stamp.txt").read_text() == "$Format:%H$\n"
 
 
 @pytest.mark.parametrize("mode", ["100755", "120000"])

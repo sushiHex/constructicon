@@ -108,6 +108,7 @@ def git_world(
     workspaces_root: Path | str,
     target_ref: str = "refs/heads/main",
     checks: tuple[CheckSpec, ...] | None = None,
+    changes_must_run: bool = False,
 ) -> GitWorld:
     authority = GitAuthority(repo_path, workspaces_root)
     workspace = GitWorkspaceCapability(authority, target_ref=target_ref)
@@ -116,6 +117,7 @@ def git_world(
         authority=authority,
         target_ref=target_ref,
         checks=checks,
+        changes_must_run=changes_must_run,
     )
     capabilities: dict[str, object] = {
         "git-workspace": workspace,

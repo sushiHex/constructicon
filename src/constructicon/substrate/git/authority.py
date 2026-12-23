@@ -38,6 +38,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
@@ -311,10 +312,13 @@ class GitAuthority:
         info.mkdir(mode=0o755, exist_ok=True)
         attributes = info / "attributes"
         exact = b"* -export-ignore -export-subst -text -ident !filter !working-tree-encoding\n"
-        # Another process may export now, so a correct file is not written again.
         if not attributes.exists() or attributes.read_bytes() != exact:
-            attributes.write_bytes(exact)
-            os.chmod(attributes, 0o644)
+            # In one step, because another process may export or check custody now.
+            handle, made = tempfile.mkstemp(dir=info)
+            with os.fdopen(handle, "wb") as file:
+                file.write(exact)
+            os.chmod(made, 0o644)
+            os.replace(made, attributes)
 
     # -- plumbing -------------------------------------------------------------
 
@@ -386,6 +390,11 @@ class GitAuthority:
     def parents_of(self, commit: GitSha) -> tuple[GitSha, ...]:
         out = self._run("rev-list", "--parents", "-n", "1", commit).stdout.split()
         return tuple(GitSha(sha) for sha in out[1:])
+
+    def changed_files(self, old: GitSha, new: GitSha) -> tuple[str, ...]:
+        """The files that ``new`` adds or changes, without those that it deletes."""
+        names = self._run("diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", old, new)
+        return tuple(filter(None, names.stdout.split("\0")))
 
     def is_ancestor(self, commit: GitSha, ref: str) -> bool:
         result = self._run(
@@ -814,16 +823,13 @@ class GitWorkspaceCapability:
             self._authority.delete_ref_cas(candidate_ref, current)
 
 
-def _claim(lock: Path, slot: Path) -> IO[bytes] | None:
-    """Lock a slot and empty it; None while a live process uses it.
+def lock_file(path: Path) -> IO[bytes] | None:
+    """Hold a file's lock until it is closed; None while another process holds it.
 
     The operating system drops a lock with its last holder, so a dead owner
-    cannot keep a slot and a reused process id cannot pass for a live one. A
-    check may outlive its gate. On POSIX it inherits the lock. Windows refuses to
-    rename a folder, even to itself, while a process works in it.
+    cannot keep it and a reused process id cannot pass for a live one.
     """
-
-    claim = lock.open("ab")
+    claim = path.open("ab")
     try:
         if sys.platform == "win32":
             import msvcrt
@@ -833,9 +839,24 @@ def _claim(lock: Path, slot: Path) -> IO[bytes] | None:
             import fcntl
 
             fcntl.flock(claim, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError):
+        claim.close()
+        return None
+    return claim
+
+
+def _claim(lock: Path, slot: Path) -> IO[bytes] | None:
+    """Lock a slot and empty it; None while a live process uses it.
+
+    A check may outlive its gate. On POSIX it inherits the lock. Windows refuses to
+    rename a folder, even to itself, while a process works in it.
+    """
+    if (claim := lock_file(lock)) is None:
+        return None
+    try:
         if slot.exists():
             slot.rename(slot)
-    except (BlockingIOError, PermissionError):
+    except PermissionError:
         claim.close()
         return None
     if slot.exists():

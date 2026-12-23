@@ -2,11 +2,16 @@
 
 The expected contributor is an agent (I9). Follow the canonical
 [delivery policy](WORK_TRACKING.md#delivery-policy) for risk-proportionate local
-checks and review. The full code gate is:
+checks and review. Set up a clone with Python 3.11, which is the primary CI
+interpreter, and run the full code gate:
 
 ```bash
-uv run verify        # ruff + mypy --strict + import-linter + pytest
+uv sync --dev --python 3.11
+PYTHONIOENCODING=utf-8 uv run verify   # ruff + mypy --strict + import-linter + pytest
 ```
+
+In PowerShell, use `$env:PYTHONIOENCODING = "utf-8"` and then `uv run verify`. A
+test that is skipped locally leaves that behaviour unverified.
 
 CI runs this command for code changes. A pull request divides it over four
 shards: each collects the whole suite, and [all four must agree](M8_CI.md#stable-merge-checks).

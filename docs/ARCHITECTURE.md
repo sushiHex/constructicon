@@ -429,6 +429,16 @@ Windows a symbolic link becomes a text file with the link's target, as Git write
 without the privilege for links. Every export is still compared with the Git tree,
 and the tree is compared again after the checks.
 
+`constructicon-land` (`api/land.py`) puts this in one command. It is a graph of two
+components, the gate and `merge_verified`, over a private bare repository in the
+developer's home folder. An operating-system lock gives each developer repository
+one lane. A command line names its run, so the same line finishes a run whose
+process died. The private target follows the developer's branch, except when that
+would drop a landed commit: then the command refuses. The gate's option
+`changes_must_run` adds the check `changed-files`, which fails when no changed Python
+file ran. An audit hook in the gate's environment notes what ran. It is evidence for
+the reader, not a guard.
+
 ## Registry and release
 
 Registration appends an immutable exact-hash version and moves no pointer.

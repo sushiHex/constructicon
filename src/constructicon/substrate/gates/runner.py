@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import cast
 
 from constructicon.core.address import GitSha
-from constructicon.core.effect import AttestationDraft, CheckResult
+from constructicon.core.effect import AttestationDraft, CheckResult, MergeSubject
 from constructicon.core.errors import ContractViolation
 from constructicon.core.gates import MergeEvaluation as MergeEvaluation
 from constructicon.core.identity import Digest, digest
@@ -83,11 +83,13 @@ class GateRunner:
         authority: GitAuthority,
         target_ref: str,
         checks: tuple[CheckSpec, ...] | None = None,
+        changes_must_run: bool = False,
     ) -> None:
         self._journal = journal
         self._authority = authority
         self.target_ref = target_ref
         self._checks = checks if checks is not None else default_check_specs()
+        self._changes_must_run = changes_must_run
         self.check_set_hash = self._compute_check_set_hash()
 
     def _compute_check_set_hash(self) -> Digest:
@@ -96,6 +98,9 @@ class GateRunner:
         pyproject.toml, not which binaries ran."""
         versions: dict[str, str] = {}
         for spec in self._checks:
+            if os.path.dirname(spec.argv[0]) and not os.path.isabs(spec.argv[0]):
+                versions[spec.name] = "a file of the merge"  # The tested tree binds it.
+                continue
             probe = subprocess.run(
                 [*spec.argv[:3], "--version"] if spec.argv[1:2] == ("-m",) else
                 [spec.argv[0], "--version"],
@@ -114,7 +119,9 @@ class GateRunner:
                     for s in self._checks
                 ],
                 "env": {"PYTHONDONTWRITEBYTECODE": "1", "isolated_tmp": True,
-                        "hypothesis_in_tmp": True, "merge_environment": environment.RULE},
+                        "caches_in_tmp": True,
+                        "merge_environment": environment.RULE},
+                "changes_must_run": self._changes_must_run,
                 "versions": versions,
                 "git": self._authority.environment.model_dump(mode="json"),
             },
@@ -181,8 +188,12 @@ class GateRunner:
         env.update(
             PYTHONDONTWRITEBYTECODE="1",
             TMPDIR=tmp_dir,
+            # What the usual tools would write into the tree, which no check may change.
             RUFF_CACHE_DIR=os.path.join(tmp_dir, "ruff"),
             HYPOTHESIS_STORAGE_DIRECTORY=os.path.join(tmp_dir, "hypothesis"),
+            MYPY_CACHE_DIR=os.path.join(tmp_dir, "mypy"),
+            COVERAGE_FILE=os.path.join(tmp_dir, "coverage"),
+            TOX_ENV_DIR=tmp_dir,  # Pytest puts its cache there. A strict project refuses options.
         )
         try:
             process = subprocess.Popen(
@@ -214,12 +225,33 @@ class GateRunner:
                 detail=_bounded(f"timed out after {spec.timeout_s}s\n{partial or ''}"),
                 elapsed_s=time.monotonic() - started,
             )
+        except BaseException:  # An interrupted gate does not leave its check behind.
+            with_suppress_kill(process.pid)
+            raise
         elapsed = time.monotonic() - started
         return CheckResult(
             name=spec.name,
             status="passed" if process.returncode == 0 else "failed",
             detail=_bounded(output or ""),
             elapsed_s=elapsed,
+        )
+
+    def _changed_files(
+        self, subject: MergeSubject, snapshot: ReadSnapshot,
+        environments: dict[Path, environment.GateEnvironment],
+    ) -> CheckResult:
+        """Name the changed Python files that no check ran. A run is not a test of the change."""
+        changed = {name for name in self._authority.changed_files(
+            subject.expected_base, subject.merge_commit) if name.endswith(".py")}
+        ran = {os.path.normcase(name) for made in environments.values()
+               for name in made.ran(Path(snapshot.path))}
+        idle = sorted(name for name in changed if os.path.normcase(name) not in {
+            os.path.normcase(Path(name)) for name in ran})
+        return CheckResult(
+            name="changed-files",
+            status="failed" if changed and len(idle) == len(changed) else "passed",
+            detail=_bounded("\n".join(("not seen running:", *idle)) if idle else ""),
+            elapsed_s=0.0,
         )
 
     def _verify(self, context: LeaseContext, candidate: GitSha) -> MergeEvaluation:
@@ -263,6 +295,8 @@ class GateRunner:
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
                 for spec in self._checks:
                     checks.append(self._run_check(spec, snapshot, tmp_dir, environments))
+            if self._changes_must_run:
+                checks.append(self._changed_files(subject, snapshot, environments))
             after = self._authority.content_entries(snapshot.path)
             if after != before:
                 changed = sorted({Path(name).as_posix() for name, _ in {*before} ^ {*after}})
@@ -328,4 +362,6 @@ def _bounded(text: str) -> str:
     encoded = text.encode()
     if len(encoded) <= DETAIL_CAP:
         return text
-    return encoded[:DETAIL_CAP].decode(errors="replace") + "\n[truncated]"
+    half = DETAIL_CAP // 2  # A test run says at its end what failed.
+    return (encoded[:half].decode(errors="replace") + "\n[truncated]\n"
+            + encoded[-half:].decode(errors="replace"))
