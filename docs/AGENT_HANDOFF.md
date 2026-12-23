@@ -39,7 +39,7 @@ tests pass.
 - A run that was killed after it landed, and finished after another landing, printed its
   own older commit and said that the reference was there. It now names the newest one.
 
-The command was also killed 383 times at random moments, over 328 pieces of work with a
+The command was also killed 462 times at random moments, over 395 pieces of work with a
 known right answer, on Linux and Windows. The false sentence above was found this way.
 No broken merge landed, none landed twice or was lost, and the developer's branches, index
 and files did not change.

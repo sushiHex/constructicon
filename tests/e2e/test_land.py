@@ -30,6 +30,16 @@ def dying(path):
 {patch}
 land.main()
 """
+DIE_AFTER_ONE_REFERENCE = """
+import os
+from constructicon.api import land
+git = land._git
+def dying(cwd, *argv, **named):
+    done = git(cwd, *argv, **named)
+    return os._exit(9) if argv[0] == 'update-ref' else done
+land._git = dying
+land.main()
+"""
 CHECK = (sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider")
 PRICE = "def price(item):\n    return {{'tea': {0}}}[item]\n"
 PRICE_TEST = "from price import price\n\n\ndef test_tea():\n    assert price('tea') == {0}\n"
@@ -96,9 +106,9 @@ class Shop:
             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
             timeout=240)
 
-    def drop(self) -> subprocess.CompletedProcess[str]:
+    def drop(self, start: str = START) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-B", "-c", START, "--drop"], cwd=self.repo, env=self.env, text=True,
+            [sys.executable, "-B", "-c", start, "--drop"], cwd=self.repo, env=self.env, text=True,
             stdin=subprocess.DEVNULL, capture_output=True, timeout=240)
 
     def merges(self) -> list[str]:
@@ -282,6 +292,16 @@ def test_a_landing_that_was_dropped_is_not_offered_again(shop: Shop) -> None:
     assert shop.land("words").returncode == 0
 
 
+def test_a_drop_that_dies_halfway_drops_nothing(shop: Shop) -> None:
+    assert shop.land("cents").returncode == 0
+    commit, = shop.merges()
+    assert shop.drop(DIE_AFTER_ONE_REFERENCE).returncode == 9
+    assert shop.land("basket").returncode == 1
+    assert [shop.git("rev-parse", "refs/constructicon/main")] == shop.merges() == [commit]
+    assert shop.drop().stdout == f"Dropped: {commit}\n"
+    assert shop.git("for-each-ref", "refs/constructicon") == "" and shop.merges() == []
+
+
 def test_a_conflict_names_the_file_and_the_way_out(shop: Shop) -> None:
     shop.branch("euros", {"price.py": PRICE.format(4), "test_price.py": PRICE_TEST.format(4)})
     assert shop.land("cents").returncode == 0
@@ -434,6 +454,9 @@ def test_a_command_that_names_the_working_folder_is_refused(shop: Shop) -> None:
     shop.branch("setting", {"setting.txt": "bad\n"})
     done = shop.land("setting", sys.executable, str(shop.repo / "test_price.py"))
     assert done.returncode == 2 and "names a working copy" in done.stdout, done.stdout
+    # The check never ran, so that it did not reach the changed files is no news.
+    done = shop.land("cents", sys.executable, str(shop.repo / "test_price.py"))
+    assert done.returncode == 2 and "changed-files" not in done.stdout, done.stdout
 
 
 def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:

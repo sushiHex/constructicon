@@ -202,7 +202,9 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
 
 
 def _show(landing: Landing) -> None:
-    for name, status, detail in landing.checks:
+    # A check that could not run says nothing about the files that it did not reach.
+    broken = tuple(check for check in landing.checks if check[1] == "infrastructure_error")
+    for name, status, detail in broken or landing.checks:
         if status != "passed" or (name == "changed-files" and detail):
             print(f"\n{name}: {status}\n{detail.strip()}")
 
@@ -264,8 +266,9 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         target = f"refs/heads/{onto}"
         base = _commit(repo, target)
         if branch is None:
-            _prepare(state, common, target, base, base, drop=True)
+            # In this order: after a kill between the two, the next run delivers it again.
             _git(repo, "update-ref", "--no-deref", "-d", f"refs/constructicon/{onto}")
+            _prepare(state, common, target, base, base, drop=True)
             return 0
         candidate = _commit(repo, f"refs/heads/{branch}", branch)
         check = _program(repo, candidate, check[0]), *check[1:]
