@@ -133,6 +133,40 @@ Incidental prose corrections do not require a new handoff entry.
 PR templates and issue forms are prompts, not authorization or automatic gate
 enforcement. They also do not replace maintainer review for API-created issues.
 
+### Trace a merged change
+
+Run [change_trace](../scripts/change_trace.py) from the repository root to see
+which evidence covers a merged commit and whether the controller has its files.
+
+```bash
+git fetch origin main pull/<number>/head
+uv run python -m scripts.change_trace capture --repo sushiHex/constructicon --pr <number> --out <new-file>
+uv run python -m scripts.change_trace trace --record <file> --repository . --installed <commit> --basis statement
+```
+
+Only `capture` uses the network, through read-only `gh` requests. It saves no
+login or message text and never overwrites a file. Required check names are kept
+as configured. `trace` reads the record and local Git objects. Exit status 0
+means no gap, 2 names the first gap and 1 is a refusal.
+
+| Answer | Check | Review or approval | Controller |
+| --- | --- | --- | --- |
+| `exact` | Passed on the merge commit | Names the final head | Is the merge commit |
+| `matching_tree` | Passed only on the head, which has the same files | Another commit with the same files | Another commit with the same installed files |
+| `stale` | Passed only on a head with different files | An earlier commit of the change | Older, with different installed files |
+| `mismatch` | Failed on either commit | Unrelated commit, or a reviewer still requests changes | Newer or unrelated, with different installed files |
+| `missing` | No finished run, or nothing to compare | None recorded | Not supplied, or absent locally |
+
+The newest run of a check decides, even while it is unfinished. Dismissed reviews
+and the author's own replies do not count. Required checks come from the ruleset
+at capture, which can differ from the one that applied at the merge.
+
+You supply the installed commit. Use `--basis statement` when an operator named
+it and `--basis measured` when a digest was checked elsewhere. The script verifies
+neither. The controller holds only `src/constructicon` and locked wheels. For
+other changed files, such as operator scripts, the trace gives a count and cannot
+show delivery. It grants no approval.
+
 ## Fresh agent sessions
 
 Query current GitHub state rather than reconstructing it from chat or a cached
