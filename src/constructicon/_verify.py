@@ -20,8 +20,13 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 
 def main() -> None:
+    shard = sys.argv[1:]
+    if shard and (len(shard) != 2 or shard[0] != "--shard"):
+        sys.exit(f"verify refuses {' '.join(shard)}: it takes only --shard K/N")
     failures: list[str] = []
     for name, command in STEPS:
+        if name == "pytest":
+            command = (*command, *shard)
         print(f"== {name}: {' '.join(command)}", flush=True)
         result = subprocess.run(command, check=False)
         if result.returncode != 0:
@@ -29,7 +34,7 @@ def main() -> None:
     if failures:
         print(f"verify FAILED: {', '.join(failures)}")
         sys.exit(1)
-    print("verify OK: lint, types, layer contract, tests")
+    print("verify OK: lint, types, layer contract, tests", *shard)
 
 
 if __name__ == "__main__":

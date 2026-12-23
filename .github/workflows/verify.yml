@@ -95,6 +95,19 @@ jobs:
   verify:
     needs: classify
     if: needs.classify.outputs.scope == 'full'
+    # Every shard runs every step here. It collects the whole suite, runs every
+    # fourth test file and publishes a receipt; all four receipts must agree.
+    # After a merge one shard runs the whole suite in one process, which still
+    # finds a test that needs or breaks another file.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'push' && '[1]' || '[1, 2, 3, 4]') }}
+    outputs:
+      shard-1: ${{ steps.suite.outputs.shard-1 }}
+      shard-2: ${{ steps.suite.outputs.shard-2 }}
+      shard-3: ${{ steps.suite.outputs.shard-3 }}
+      shard-4: ${{ steps.suite.outputs.shard-4 }}
     # The offline controller proof uses stock /usr/bin/python3.12, as D2 does.
     runs-on: ubuntu-24.04
     env:
@@ -166,7 +179,18 @@ jobs:
           assert os.getuid() == 0
           raise SystemExit(pytest.main(["-q", "tests/substrate/journal/test_maintenance_evidence.py", "tests/substrate/journal/test_maintenance_diagnostic.py"]))
           '
-      - run: uv run verify
+      - run: uv run verify --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        id: suite
+      # A test that ends the process itself can leave exit code 0 and no receipt.
+      - name: Refuse a shard without its own receipt
+        env:
+          SHARD: ${{ matrix.shard }}
+          RECEIPT: ${{ steps.suite.outputs[format('shard-{0}', matrix.shard)] }}
+        run: |
+          if [ -z "$RECEIPT" ]; then
+            echo "shard $SHARD published no receipt: pytest ended before it could prove its share" >&2
+            exit 1
+          fi
       - name: Acquire and validate exact locked controller wheels
         run: uv run python -m scripts.ci.acquire_m8_controller_wheels "$RUNNER_TEMP/m8-controller-wheels"
       # Revalidate prepared bytes offline, then import the controller under the
@@ -252,6 +276,10 @@ jobs:
           DOCS: ${{ needs.docs.result }}
           WINDOWS_DISCOVERY: ${{ needs.windows-discovery.result }}
           VERIFY: ${{ needs.verify.result }}
+          SHARD_1: ${{ needs.verify.outputs.shard-1 }}
+          SHARD_2: ${{ needs.verify.outputs.shard-2 }}
+          SHARD_3: ${{ needs.verify.outputs.shard-3 }}
+          SHARD_4: ${{ needs.verify.outputs.shard-4 }}
           MUTATIONS: ${{ needs.mutations.result }}
         run: |
           set -euo pipefail
@@ -264,6 +292,21 @@ jobs:
               test "$MUTATIONS" = skipped
               ;;
             full)
+              # Before the job results, so that a failed shard is named too.
+              agreed=yes
+              shards="1 2 3 4"
+              if [ "$GITHUB_EVENT_NAME" = push ]; then shards=1; fi
+              for number in $shards; do
+                receipt="SHARD_$number"
+                if [ -z "${!receipt}" ]; then
+                  agreed=no
+                  echo "shard $number published no receipt" >&2
+                elif [ -n "$SHARD_1" ] && [ "${!receipt}" != "$SHARD_1" ]; then
+                  agreed=no
+                  echo "shard $number differs from shard 1: ${!receipt} is not $SHARD_1" >&2
+                fi
+              done
+              test "$agreed" = yes
               test "$DOCS" = skipped
               test "$WINDOWS_DISCOVERY" = success
               test "$VERIFY" = success
