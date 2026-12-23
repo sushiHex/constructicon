@@ -23,6 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 from scripts import m8_procedure_package as package
+from scripts.ops import check_native_state_path as path_check
 
 from constructicon.api import _maintenance_source as source_module
 from constructicon.api import maintenance_entry as entry
@@ -225,6 +226,30 @@ def test_filled_private_copy_builds_a_complete_normal_package(tmp_path):
             assert (refused.returncode, refused.stdout, refused.stderr) == (
                 1, "", "maintenance-report-path-overlap\n",
             ), label
+
+
+@pytest.mark.parametrize("name", ["S", "APP", "REPORT"])
+def test_path_check_refuses_any_other_name_equals_text_in_the_file(
+    tmp_path, monkeypatch, capsys, name,
+):
+    recipe = tmp_path / "recipe.sh"
+    monkeypatch.setattr(sys, "argv", ["check_native_state_path.py", str(recipe)])
+    # A longer name that ends the same way is a different variable.
+    plain = (f"S=/synthetic/s\nAPP=/synthetic/a\nREPORT=/synthetic/r\n"
+             f"export OLD_{name}=/synthetic/old\n")
+    recipe.write_bytes(plain.encode())
+    path_check.main()
+    assert capsys.readouterr().out.endswith("maintenance-report-path-checked\n")
+    refusal = ("native-state" if name == "S" else "maintenance-report") + "-literal-required"
+    for form in ("{}=", "export {}=", "  {}=", "\t{}=", "C=1; {}=", "C=1;{}=", "export {}+=",
+                 "{}[0]="):
+        later = form.format(name) + "/synthetic/later\n"
+        for text in (plain + later, later + plain):
+            recipe.write_bytes(text.encode())
+            with pytest.raises(SystemExit) as refused:
+                path_check.main()
+            assert refused.value.code == refusal, form
+    assert capsys.readouterr().out == ""
 
 
 def test_reused_capture_and_lane_bytes_remain_exact():

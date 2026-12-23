@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import http.client
 import io
@@ -193,6 +194,75 @@ def test_cli_classifies_only_observed_types_and_read_stage(
     assert captured.err == f"controller wheels: demo: {expected}\n"
     assert calls == [(wheel["url"], 120)], "one attempt with the existing timeout"
     assert not (destination / wheel["file"]).exists()
+
+
+@pytest.mark.parametrize(("buffer", "error", "raised"), [
+    (1, OSError(errno.ENOSPC, SECRET), "^controller wheels: demo: write$"),
+    (io.DEFAULT_BUFFER_SIZE, OSError(errno.ENOSPC, SECRET), "^controller wheels: demo: write$"),
+    (1, KeyboardInterrupt("stopped"), "^stopped$"),
+], ids=["full-while-writing", "full-while-closing", "interrupted"])
+def test_a_failed_write_leaves_no_file_and_a_retry_succeeds(
+    wheels, selection, tmp_path: Path, monkeypatch, buffer, error, raised,
+) -> None:
+    wheel, data = selection
+    monkeypatch.setattr(wheels.urllib.request, "urlopen", lambda *_a, **_k: io.BytesIO(data))
+
+    class FullDisk(io.FileIO):
+        """Three bytes fit; the buffer size decides which call meets the error."""
+
+        def write(self, chunk):
+            if self.tell():
+                raise error
+            return super().write(bytes(chunk[:3]))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", lambda path, mode: io.BufferedWriter(
+            FullDisk(path, mode.replace("b", "")), buffer))
+        with pytest.raises((wheels.WheelFailure, KeyboardInterrupt), match=raised):
+            wheels.acquire(tmp_path, [wheel])
+    assert list(tmp_path.iterdir()) == []
+    wheels.acquire(tmp_path, [wheel])
+    assert (tmp_path / wheel["file"]).read_bytes() == data
+
+
+def test_an_interrupt_stays_an_interrupt_when_the_partial_file_cannot_be_deleted(
+    wheels, selection, tmp_path: Path, monkeypatch,
+) -> None:
+    wheel, data = selection
+    monkeypatch.setattr(wheels.urllib.request, "urlopen", lambda *_a, **_k: io.BytesIO(data))
+    deletions = []
+
+    class Interrupted(io.FileIO):
+        def write(self, _chunk):
+            raise KeyboardInterrupt("stopped")
+
+    def refuse(path):
+        deletions.append(path)
+        raise PermissionError(errno.EACCES, SECRET)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", lambda path, mode: Interrupted(path, mode.replace("b", "")))
+        patch.setattr(Path, "unlink", refuse)
+        with pytest.raises((wheels.WheelFailure, KeyboardInterrupt)) as raised:
+            wheels.acquire(tmp_path, [wheel])
+    assert raised.type is KeyboardInterrupt
+    assert deletions == [tmp_path / wheel["file"]]
+
+
+def test_a_file_that_appears_during_the_download_is_kept(
+    wheels, selection, tmp_path: Path, monkeypatch,
+) -> None:
+    wheel, data = selection
+    path = tmp_path / wheel["file"]
+
+    def response(*_args, **_kwargs):
+        path.write_bytes(b"another writer's file")
+        return io.BytesIO(data)
+
+    monkeypatch.setattr(wheels.urllib.request, "urlopen", response)
+    with pytest.raises(wheels.WheelFailure, match="demo: write"):
+        wheels.acquire(tmp_path, [wheel])
+    assert [p.read_bytes() for p in tmp_path.iterdir()] == [b"another writer's file"]
 
 
 @pytest.mark.parametrize("status", [None, True, False, 99, 600, "503", SECRET, 503.0])
