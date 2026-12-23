@@ -35,7 +35,11 @@ A process that died during a check left a folder that blocked every rerun. A
 snapshot now owns a numbered slot with an operating-system lock. The next snapshot
 empties every slot whose owner died, and never one that is in use.
 
-Known limits: entry points and other metadata stay those of the installed version.
+Known limits: a test that itself starts another Python by its full path gets that
+Python. A `sitecustomize` module of the caller still runs. A project installed from
+an index is recognised by its name, so a merge that renames it is not refused. A
+strict editable install of setuptools is refused, because its link folder is a build
+output. Entry points and other metadata stay those of the installed version.
 A file that a build writes into the checkout but that Git ignores, such as a
 generated `_version.py`, is not in the merge, so its import fails. On Windows a
 test that starts the project's own console script by path does not find it. The

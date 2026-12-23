@@ -387,8 +387,13 @@ class GitAuthority:
         A working copy that Git cannot read raises: nobody may guess whose it is.
         """
         first = self._run("rev-list", "--max-parents=0", "HEAD", cwd=checkout).stdout.split()
-        return any(self._run("cat-file", "-e", commit, check=False).returncode == 0
-                   for commit in first)
+        if any(self._run("cat-file", "-e", commit, check=False).returncode == 0
+               for commit in first):
+            return True
+        if self._run("rev-parse", "--is-shallow-repository", cwd=checkout).stdout.strip() == "true":
+            raise ContractViolation(f"{checkout} is a shallow clone, so its history does not show "
+                                    "whose working copy it is. Use: git fetch --unshallow")
+        return False
 
     # -- read snapshots (exported trees) --------------------------------------
 

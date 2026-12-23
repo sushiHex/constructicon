@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from constructicon.core.address import GitSha
 from constructicon.core.effect import CheckResult
 from constructicon.substrate.gates import environment
 from constructicon.substrate.gates.runner import CheckSpec, GateRunner
@@ -62,6 +63,11 @@ class World:
         """What an editable install leaves: a path file that its record names."""
         self.record("calcdemo", {"_calcdemo.pth": f"{folder or self.checkout / 'src'}\n"},
                     editable=True)
+
+    def forget_the_name(self) -> None:
+        """Leave the history of the linked folder as the only sign of whose it is."""
+        (self.site / "calcdemo-0.dist-info/METADATA").write_text(
+            "Metadata-Version: 2.1\nName: another-name\nVersion: 0\n")
 
     def record(self, name: str, files: dict[str, str], *, editable: bool | None = None) -> None:
         info = self.site / f"{name}-0.dist-info"
@@ -173,16 +179,74 @@ def test_a_relative_program_is_the_merges_or_the_callers_environment(
     assert world.only({SOURCE: BETTER}, python, "tests/check.py").status == "passed"
     assert world.only({SOURCE: BROKEN}, python, "tests/check.py").status == "failed"
 
-    # The checkout has a file at the same place, and it says something else.
-    name = "check.bat" if os.name == "nt" else "check.sh"
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows starts it from the gate's own folder")
+def test_a_relative_script_is_the_merges_not_the_checkouts(
+    world: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(world.checkout)
-    for folder, code in ((world.checkout, 0), (world.repo, 7)):
-        text = f"@exit /b {code}\n" if os.name == "nt" else f"#!/bin/sh\nexit {code}\n"
-        if folder == world.checkout:
-            (folder / name).write_text(text)
-            (folder / name).chmod(0o755)
-    result = world.only({name: text}, os.path.join(".", name))
-    assert result.status != "passed", result
+    (world.checkout / "check.bat").write_text("@exit /b 0\n")
+    result = world.only({"check.bat": "@exit /b 7\n"}, ".\\check.bat")
+    assert result.status == "failed", result
+
+
+def test_a_python_outside_any_environment_is_replaced_too(
+    world: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The link is in the user's own packages, and the command names a system Python."""
+    base = Path(sys.base_prefix, "python.exe" if os.name == "nt" else "bin/python3")
+    monkeypatch.setenv("PYTHONUSERBASE", str(world.root / "user"))
+    asked = subprocess.run([str(base), "-c", "import site; print(site.getusersitepackages())"],
+                           check=True, capture_output=True, text=True).stdout.strip()
+    world.site = Path(asked)
+    world.site.mkdir(parents=True)
+    world.link()
+    good = world.only({SOURCE: BETTER}, str(base), "tests/check.py")
+    assert good.status == "passed", good.detail
+    broken = world.only({SOURCE: BROKEN}, str(base), "tests/check.py")
+    assert broken.status == "failed" and "add is broken" in broken.detail
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not read a script's first line")
+def test_a_script_keeps_its_options_but_not_its_python(world: World) -> None:
+    world.link()
+    tool = world.scripts / "tool"
+    tool.write_text(f"#!/usr/bin/env -S {world.python} -W error\n"
+                    "import calcdemo, sys, warnings\n"
+                    "warnings.warn('careful') if sys.argv[1:] else None\n"
+                    "assert calcdemo.add(1, 2) == 3, 'add is broken'\n")
+    tool.chmod(0o755)
+    child = "import subprocess\n\nsubprocess.run(['tool', *{0}], check=True)\n"
+    for argv in ((str(tool),), (world.python, "tests/check.py")):
+        quiet = {"tests/check.py": child.format([])}
+        good = world.only({SOURCE: BETTER, **quiet}, *argv)
+        assert good.status == "passed", good.detail
+        assert "add is broken" in world.only({SOURCE: BROKEN, **quiet}, *argv).detail
+    loud = world.only({SOURCE: BETTER, "tests/check.py": child.format(["loud"])})
+    assert loud.status == "failed" and "UserWarning: careful" in loud.detail
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
+def test_a_linked_package_that_the_merge_deletes_is_refused(world: World) -> None:
+    (world.site / "calcdemo").symlink_to(world.checkout / "src/calcdemo")
+    assert world.only({SOURCE: BETTER}).status == "passed"
+    assert world.only({SOURCE: BROKEN}).status == "failed"
+    World._git("mv", "src/calcdemo", "src/moved", cwd=world.checkout)
+    World._git("-c", "user.name=t", "-c", "user.email=t@test.invalid", "commit", "-qm", "moved",
+               cwd=world.checkout)
+    moved = GitSha(World._git("rev-parse", "HEAD", cwd=world.checkout))
+    World._git("fetch", "-q", str(world.checkout), "HEAD", cwd=world.repo)
+    World._git("reset", "-q", "--hard", "HEAD~1", cwd=world.checkout)
+    context: Any = SimpleNamespace(run_lease=None, manifest_hash="sha256:" + "a" * 64)
+    result, = world.runner()._verify(context, moved).checks
+    assert "links to code that the merge does not have" in result.detail
+
+
+def test_a_second_python_in_a_command_is_refused(world: World) -> None:
+    world.link()
+    base = Path(sys.base_prefix, "python.exe" if os.name == "nt" else "bin/python3")
+    result = world.only({SOURCE: BROKEN}, world.python, "tests/check.py", str(base))
+    assert "names a second Python" in result.detail
 
 
 def test_code_that_only_the_checkout_has_is_not_there_for_a_check(world: World) -> None:
@@ -207,6 +271,7 @@ def test_what_the_merge_cannot_replace_is_refused_by_name(world: World) -> None:
 
     world.link()
     assert "the merge does not have that folder" in _without_source(world)
+    (world.site / "_table.py").write_text("X = 1\n")
     (world.site / "calcdemo-0.dist-info/RECORD").write_text("_calcdemo.pth,,\n_table.py,,\n")
     assert "built _table.py" in world.refusal()
 
@@ -253,8 +318,7 @@ def test_a_workspace_inside_the_checkout_is_refused(world: World) -> None:
 def test_a_clone_that_is_behind_and_ahead_is_still_the_merges_own(world: World) -> None:
     """Found on a public project: the clone lacked the newest commit, so its code was used."""
     world.link()
-    (world.site / "calcdemo-0.dist-info/METADATA").write_text(
-        "Metadata-Version: 2.1\nName: another-name\nVersion: 0\n")
+    world.forget_the_name()
     world._git("-c", "user.name=t", "-c", "user.email=t@test.invalid", "commit", "-q",
                "--allow-empty", "-m", "only here", cwd=world.checkout)
     world.base = push_to_main(world.repo, {"note.txt": "only there\n"}, "newer")
@@ -263,8 +327,19 @@ def test_a_clone_that_is_behind_and_ahead_is_still_the_merges_own(world: World) 
     assert world.only({SOURCE: BROKEN}).status == "failed"
 
 
+def test_a_shallow_clone_that_shows_no_common_commit_is_refused(world: World) -> None:
+    world.link()
+    head = World._git("-c", "user.name=t", "-c", "user.email=t@test.invalid", "commit-tree",
+                      "HEAD^{tree}", "-p", "HEAD", "-m", "newer", cwd=world.checkout)
+    World._git("reset", "-q", "--hard", head, cwd=world.checkout)
+    (world.checkout / ".git/shallow").write_text(f"{head}\n")
+    world.forget_the_name()
+    assert "is a shallow clone" in world.refusal()
+
+
 def test_a_working_copy_that_git_cannot_read_is_refused(world: World) -> None:
     world.link()
+    world.forget_the_name()
     (world.checkout / ".git/HEAD").write_text("damaged\n")
     assert "rev-list" in world.refusal()
 

@@ -36,11 +36,17 @@ RULE = 1  # Part of the check-set hash. Raise it when a check would import diffe
 
 # Runs in the caller's Python, which can be older than this one.
 _DESCRIBE = """
+import sys
+sys.path[:] = filter(None, sys.path)  # The working directory is the merge.
 import json, os, site, sysconfig
 from importlib.metadata import distributions
 sites = [p for p in site.getsitepackages() if os.path.isdir(p)]
+scripts = [sysconfig.get_path("scripts")]
 if site.ENABLE_USER_SITE and os.path.isdir(site.getusersitepackages()):
     sites.append(site.getusersitepackages())
+    scripts.append(sysconfig.get_path("scripts", os.name + "_user"))
+if os.name != "nt":
+    scripts.append(os.path.dirname(sys.executable))
 found = [{
     "site": place,
     "name": dist.metadata["Name"] or "",
@@ -50,7 +56,7 @@ found = [{
                 if entry.group in ("console_scripts", "gui_scripts")],
 } for place in sites for dist in distributions(path=[place])]
 print(json.dumps({"sites": sites, "found": found, "packages": sysconfig.get_path("purelib"),
-                  "scripts": sysconfig.get_path("scripts")}))
+                  "scripts": scripts, "python": sys.executable}))
 """
 # A Windows launcher names its own Python, so the gate runs its entry point instead.
 _LAUNCH = """
@@ -65,7 +71,7 @@ for dist in distributions():
 sys.exit(f"no console script {name!r}")
 """
 _WINDOWS = os.name == "nt"
-_PYTHON = re.compile(r"(python|pypy)[\d.]*[tw]?")
+_PYTHON = re.compile(r"(?i)(python|pypy)[\d.]*[tw]?")
 
 
 class Unprovable(Exception):
@@ -77,7 +83,8 @@ class GateEnvironment:
     """How to start a check so that its Python finds the merge."""
 
     python: Path
-    caller: Path  # the caller's scripts folder
+    pythons: frozenset[Path]  # the folders of the caller's Python
+    scripts: tuple[Path, ...]  # the folders of its programs
     launched: frozenset[str]
 
     def start(self, argv: tuple[str, ...],
@@ -85,8 +92,8 @@ class GateEnvironment:
         """The same command and variables, without a path into the caller's environment."""
         env = {k: v for k, v in caller.items() if k not in (
             "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "CONDA_PREFIX")}
-        path = [p for p in caller.get("PATH", "").split(os.pathsep)
-                if p and not (_is_environment(self.caller.parent) and _same(p, self.caller))]
+        path = [p for p in caller.get("PATH", "").split(os.pathsep) if p and not any(
+            _only_python(old) and _same(p, old) for old in self.scripts)]
         env["PATH"] = os.pathsep.join((str(self.python.parent), *path))
         env["VIRTUAL_ENV"] = str(self.python.parent.parent)
         # A relative entry names a folder of the merge, because checks start there.
@@ -95,26 +102,42 @@ class GateEnvironment:
             env["PYTHONPATH"] = os.pathsep.join(own)
 
         rest = [self._moved(part) for part in argv[1:]]
-        program = Path(argv[0])
-        if _WINDOWS and program.stem in self.launched and (
-                program.name == argv[0] or _same(program.parent, self.caller)):
-            return [str(self.python), "-c", _LAUNCH, program.stem, *rest], env
-        moved = [self._moved(argv[0]), *rest]
+        program, name = Path(argv[0]), _name(argv[0])
+        if not self._in_merge(argv[0]):
+            if _WINDOWS and name.lower() == "py":
+                raise Unprovable("py chooses a Python by itself. Use: python")
+            if _PYTHON.fullmatch(name):
+                return [str(self.python), *rest], env
+            if name in self.launched and _WINDOWS and program.suffix.lower() in ("", ".exe"):
+                return [str(self.python), "-c", _LAUNCH, name, *rest], env
+            if name in self.launched and (made := self.python.parent / name).exists():
+                return [str(made), *rest], env
         # Windows would look a bare name up on this process's PATH, not on the check's.
-        moved[0] = shutil.which(moved[0], path=env["PATH"]) or moved[0]
-        return moved, env
+        first = self._moved(argv[0])
+        first = shutil.which(first, path=env["PATH"]) or first
+        if (script := _interpreter(Path(first))) is not None:
+            return [str(self.python), *script[1:], first, *rest], env
+        return [first, *rest], env
+
+    def _in_merge(self, part: str) -> bool:
+        return self.python.parents[2] in Path(part).parents
 
     def _moved(self, part: str) -> str:
         """The same program of this environment. The caller's own may not stay in a command."""
-        if os.path.dirname(part) and _same(os.path.dirname(part), self.caller):
-            for name in (Path(part).name, Path(part).name + ".exe"):
-                if (made := self.python.parent / name).exists():
+        folder, name = os.path.dirname(part), _name(part)
+        if not folder or self._in_merge(part):
+            return part
+        if _PYTHON.fullmatch(name) and Path(part).is_file():
+            if any(_same(folder, old) for old in (*self.pythons, *self.scripts)):
+                return str(self.python)
+            raise Unprovable(f"the command names a second Python, {part[:200]!r}")
+        if any(_same(folder, old) for old in self.scripts):
+            for file in (Path(part).name, Path(part).name + ".exe"):
+                if (made := self.python.parent / file).exists():
                     return str(made)
-            kept = _is_environment(self.caller.parent) or Path(part).stem in self.launched
-        else:
-            kept = _is_environment(self.caller.parent) and (
-                os.path.normcase(self.caller) in os.path.normcase(part))
-        if kept:
+        if (name in self.launched and any(_same(folder, old) for old in self.scripts)) or any(
+                _is_environment(old.parent) and os.path.normcase(old) in os.path.normcase(part)
+                for old in self.scripts):
             raise Unprovable(f"the command names the caller's environment in {part[:200]!r}. "
                              "Name the program alone, or use: python -m <module>")
         return part
@@ -122,14 +145,17 @@ class GateEnvironment:
 
 def python_of(argv: tuple[str, ...]) -> Path | None:
     """The caller's Python that this command would use; None when there is none."""
-    for part in (shutil.which(argv[0]) or argv[0], *argv[1:]):
+    first = shutil.which(argv[0]) or argv[0]
+    for part in (first, *argv[1:]):
         if os.path.dirname(part):
             program = Path(os.path.abspath(part))
             if _is_environment(program.parent.parent):
                 return program.parent / ("python.exe" if _WINDOWS else "python")
-            if _PYTHON.fullmatch(program.stem if _WINDOWS else program.name) and program.is_file():
+            if _PYTHON.fullmatch(_name(part)) and program.is_file():
                 return program
-    found = shutil.which("python") or shutil.which("python3")
+    script = _interpreter(Path(first))
+    found = shutil.which(script[0]) if script else None
+    found = found or shutil.which("python") or shutil.which("python3")
     return Path(found) if found else None
 
 
@@ -145,21 +171,25 @@ def build(python: Path, merge: Path, folder: Path, *,
     if is_ours(merge.parent):
         raise Unprovable(f"the workspace folder {merge.parent} is inside a working copy, where "
                          "a tool can find configuration that is not the merge's")
-    clean = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    described = json.loads(_run([str(python), "-c", _DESCRIBE], clean, folder.parent))
+    clean = {k: v for k, v in os.environ.items()
+             if not k.startswith("PYTHON") or k in ("PYTHONUSERBASE", "PYTHONNOUSERSITE")}
+    # Where a check starts can decide which Python a version manager gives it.
+    described = json.loads(_run([str(python), "-c", _DESCRIBE], clean, merge))
     sites = [Path(site) for site in described["sites"]]
     ours, others = _links(described["found"], sites, merge, is_ours)
 
     # ponytail: one virtual environment per interpreter and gate run, about a second.
-    _run([str(python), "-m", "venv", "--without-pip", str(folder)], clean, folder.parent)
+    _run([described["python"], "-m", "venv", "--without-pip", str(folder)], clean, folder.parent)
     made = folder / ("Scripts/python.exe" if _WINDOWS else "bin/python")
     target = json.loads(_run([str(made), "-c", _DESCRIBE], clean, folder.parent))["packages"]
     # The first line also holds in a child whose variables were cleared: no check may
     # write bytecode into the merge that it tests.
     lines = ["import sys; sys.dont_write_bytecode = True", *map(str, (*ours, *sites, *others))]
     Path(target, "merge.pth").write_text("\n".join(dict.fromkeys(lines)) + "\n", "utf-8")
-    environment = GateEnvironment(made, Path(described["scripts"]), frozenset(
-        name for dist in described["found"] for name in dist["scripts"]))
+    environment = GateEnvironment(
+        made, frozenset({python.parent, Path(described["python"]).parent}),
+        tuple(dict.fromkeys(map(Path, described["scripts"]))),
+        frozenset(name for dist in described["found"] for name in dist["scripts"]))
     _copy_programs(environment)
     return environment
 
@@ -186,6 +216,10 @@ def _links(found: list[dict[str, Any]], sites: list[Path], merge: Path,
         if not place.is_dir():
             raise Unprovable(f"{file.name} links to {folder}, but the merge does not have that "
                              "folder. Reinstall the project")
+        # A symbolic link itself stays importable, even when the merge deletes its target.
+        if file.is_symlink() and not (place / file.name).exists():
+            raise Unprovable(f"{file} links to code that the merge does not have there. Reinstall "
+                             "the project")
         ours.append(place)
     for dist in found:
         files = [Path(dist["site"], file) for file in dist["files"]]
@@ -274,28 +308,42 @@ def _copy_programs(environment: GateEnvironment) -> None:
 
     From a system folder come only the console scripts, because it stays on PATH.
     """
-    old, new = environment.caller, environment.python.parent
-    whole = _is_environment(old.parent)
-    for source in old.iterdir() if old.is_dir() else ():
-        made, launched = new / source.name, source.stem in environment.launched
-        if (made.exists() or not source.is_file() or not (whole or launched)
-                or (_WINDOWS and launched) or re.match("(de)?activate", source.name)):
-            continue
-        with source.open("rb") as stream:
-            script = stream.read(2) == b"#!"
-        if not script:
-            if _WINDOWS:
-                shutil.copy2(source, made)
-            else:
-                made.symlink_to(source)
-            continue
-        first, _, rest = source.read_bytes().partition(b"\n")
-        if b"python" in first or b"pypy" in first:  # Longer than the kernel allows, maybe.
-            first = (b"#!/bin/sh\n'''exec' \"" + os.fsencode(environment.python)
-                     + b"\" \"$0\" \"$@\"\n' '''")
-        made.write_bytes(first + b"\n" + rest.replace(
-            os.fsencode(old / "python"), os.fsencode(new / "python")))
-        shutil.copymode(source, made)
+    new = environment.python.parent
+    for old in environment.scripts:
+        whole = _only_python(old)
+        for source in old.iterdir() if old.is_dir() else ():
+            made, launched = new / source.name, source.stem in environment.launched
+            if (made.exists() or not source.is_file() or not (whole or launched)
+                    or (_WINDOWS and launched) or _PYTHON.fullmatch(_name(source.name))
+                    or re.match("(de)?activate", source.name)):
+                continue
+            with source.open("rb") as stream:
+                text = stream.read() if stream.read(2) == b"#!" else None
+            if text is None:
+                if _WINDOWS:
+                    shutil.copy2(source, made)
+                else:
+                    made.symlink_to(source)
+                continue
+            first, _, rest = text.partition(b"\n")
+            if script := _interpreter(source):  # Longer than the kernel allows, maybe.
+                command = " ".join((f'"{environment.python}"', *script[1:], '"$0" "$@"'))
+                first = os.fsencode(f"/bin/sh\n'''exec' {command}\n' '''")
+            names = b"" if whole else b"python"
+            made.write_bytes(b"#!" + first + b"\n" + rest.replace(
+                os.fsencode(old / "x")[:-1] + names, os.fsencode(new / "x")[:-1] + names))
+            shutil.copymode(source, made)
+
+
+def _interpreter(script: Path) -> list[str] | None:
+    """The Python that the first line of a script names, and its options."""
+    if _WINDOWS or not script.is_file():
+        return None
+    with script.open("rb") as stream:
+        line = stream.readline(4096) if stream.read(2) == b"#!" else b""
+    words = os.fsdecode(line).split()
+    return next((words[at:] for at, word in enumerate(words)
+                 if _PYTHON.fullmatch(os.path.basename(word))), None)
 
 
 def _run(argv: list[str], env: dict[str, str], cwd: Path) -> str:
@@ -316,9 +364,18 @@ def _is_environment(prefix: Path) -> bool:
     return (prefix / "pyvenv.cfg").is_file()
 
 
+def _only_python(scripts: Path) -> bool:
+    """Whether a folder has nothing but the programs of one Python."""
+    return _WINDOWS or _is_environment(scripts.parent)
+
+
+def _name(program: str) -> str:
+    return Path(program).stem if _WINDOWS else Path(program).name
+
+
 def _normal(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def _same(one: Path | str, other: Path) -> bool:
-    return os.path.normcase(os.path.abspath(one)) == os.path.normcase(os.path.abspath(other))
+    return os.path.normcase(os.path.realpath(one)) == os.path.normcase(os.path.realpath(other))
