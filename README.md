@@ -18,7 +18,7 @@ prints the fast-forward to the tested commit. It never moves your branches or ed
 your files. Branches that you land one after another are tested on top of each
 other, even before you take the first one.
 
-You need Python 3.11, Git 2.38 and [uv](https://docs.astral.sh/uv/), or newer.
+You need [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and Git 2.38 or newer.
 There is no account, no API key and no service.
 
 ## See it refuse a merge that Git accepts
@@ -50,7 +50,15 @@ constructicon-land cents -- python checks.py
 constructicon-land basket -- python checks.py
 ```
 
-The first branch lands. The second does not, although `git merge` would take it:
+The first branch lands. You get the tested merge, and the command to take it:
+
+```text
+Your main has not moved. To take exactly the tested commit:
+
+    git merge --ff-only 5f0c…
+```
+
+The second does not land, although `git merge` would take it:
 
 ```text
 check: failed
@@ -74,8 +82,10 @@ Not landed. This command changed none of your branches or files.
 - Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
 - It names the changed Python files that your command never ran, and refuses when it
   ran none of them. A file that ran is not proof that its new behaviour is tested.
-- It tests committed files only. A file that Git ignores, such as a generated
-  `_version.py`, is not in the merge. Submodules and shallow clones are not supported.
+- It tests committed files only. A file that Git ignores, such as `.env` or a
+  generated `_version.py`, is not in the merge. Your environment variables are there,
+  so a test can get its settings, or the path of its data, from one.
+- Submodules and shallow clones are not supported.
 - It keeps its state in `.constructicon/land` in your home folder, and the landed
   commits under `refs/constructicon/` in your repository.
 

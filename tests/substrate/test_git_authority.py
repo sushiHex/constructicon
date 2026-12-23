@@ -109,7 +109,7 @@ def test_conflict_is_data_never_an_exception(
     )
     prepared = authority.prepare_merge(candidate, "refs/heads/main")
     assert isinstance(prepared, MergeConflict)
-    assert prepared.detail
+    assert prepared.detail.endswith("CONFLICT (content): Merge conflict in calc.py")
 
 
 def test_install_is_one_transaction_with_a_marker(

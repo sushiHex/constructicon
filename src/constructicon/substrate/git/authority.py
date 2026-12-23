@@ -637,7 +637,7 @@ class GitAuthority:
             "merge-tree", "--write-tree", base, candidate, check=False
         )
         if result.returncode == 1:
-            return MergeConflict(detail=result.stdout.strip()[:2000])
+            return MergeConflict(detail=result.stdout.partition("\n\n")[2].strip()[:2000])
         if result.returncode != 0:
             raise ContractViolation(
                 f"merge-tree failed ({result.returncode}): {result.stderr.strip()[:500]}"
