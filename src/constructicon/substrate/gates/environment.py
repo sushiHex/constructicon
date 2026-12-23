@@ -9,8 +9,9 @@ same folder of the merge. A child process, ``python -I`` and a type checker then
 find the merge as well, because the environment names no other folder.
 
 What the merge cannot replace is refused with a reason: project code that an
-install copied or built, and a link whose folder the merge does not have. A
-distribution's metadata, such as its entry points, stays the caller's.
+install copied or built, a link whose folder the merge does not have, and a
+package that the merge's lock file does not name. A distribution's metadata, such
+as its entry points, stays the caller's.
 """
 
 from __future__ import annotations
@@ -32,7 +33,8 @@ from typing import Any
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-RULE = 1  # Part of the check-set hash. Raise it when a check would import differently.
+RULE = 2  # Part of the check-set hash. Raise it when a check would import differently.
+LOCKS = ("uv.lock", "poetry.lock", "pdm.lock")
 
 # Runs in the caller's Python, which can be older than this one.
 _DESCRIBE = """
@@ -50,6 +52,7 @@ if os.name != "nt":
 found = [{
     "site": place,
     "name": dist.metadata["Name"] or "",
+    "version": dist.metadata["Version"] or "",
     "files": [str(file) for file in dist.files or ()],
     "origin": json.loads(dist.read_text("direct_url.json") or "{}"),
     "scripts": [entry.name for entry in dist.entry_points
@@ -98,6 +101,10 @@ _PYTHON = re.compile(r"(?i)(python|pypy)[\d.]*[tw]?")
 
 class Unprovable(Exception):
     """A check could run code of the merge's project that is not the merge's."""
+
+
+class OtherPackages(Unprovable):
+    """The installed packages are not those of the merge. The author of a branch can fix it."""
 
 
 @dataclass(frozen=True)
@@ -210,7 +217,16 @@ def build(python: Path, merge: Path, folder: Path, *,
     # Where a check starts can decide which Python a version manager gives it.
     described = json.loads(_run([str(python), "-c", _DESCRIBE], clean, merge))
     sites = [Path(site) for site in described["sites"]]
-    ours, others = _links(described["found"], sites, merge, is_ours)
+    found, declared = described["found"], _projects(merge)
+    mine = [dist for dist in found if _is_mine(dist, declared, merge, is_ours)]
+    ours, others = _links(found, mine, sites, merge, is_ours)
+    # Outside an environment, the packages of the whole computer are there as well.
+    if _is_environment(Path(described["python"]).parent.parent) and (
+            other := _unlocked([dist for dist in found if dist not in mine], merge)):
+        raise OtherPackages(
+            f"installed here, but not in the lock file of the merge: {', '.join(other[:9])}"
+            f"{' and more' if other[9:] else ''}\nThe check could pass because of them. Install "
+            "exactly the locked packages. With uv: uv sync")
 
     # ponytail: one virtual environment per interpreter and gate run, about a second.
     _run([described["python"], "-m", "venv", "--without-pip", str(folder)], clean, folder.parent)
@@ -231,17 +247,17 @@ def build(python: Path, merge: Path, folder: Path, *,
     return environment
 
 
-def _links(found: list[dict[str, Any]], sites: list[Path], merge: Path,
-           is_ours: Callable[[Path], bool]) -> tuple[list[Path], list[Path]]:
+def _links(found: list[dict[str, Any]], mine: list[dict[str, Any]], sites: list[Path],
+           merge: Path, is_ours: Callable[[Path], bool]) -> tuple[list[Path], list[Path]]:
     """The merge's folders and the other folders that the environment must name."""
-    declared = _projects(merge)
-    mine = [dist for dist in found if _is_mine(dist, declared, merge, is_ours)]
     owned = {Path(dist["site"], file) for dist in mine for file in dist["files"]}
     ours: list[Path] = []
     others: list[Path] = []
     linking: set[Path] = set()
+    installed = {Path(os.path.realpath(site)) for site in sites}
     for file, folder in (link for site in sites for link in _linked_folders(site)):
-        if file not in owned and not is_ours(folder):
+        # A package can name a folder of its own. With uv that is inside the checkout too.
+        if installed & {folder, *folder.parents} or (file not in owned and not is_ours(folder)):
             others.append(folder)
             continue
         linking.add(file)
@@ -261,7 +277,9 @@ def _links(found: list[dict[str, Any]], sites: list[Path], merge: Path,
     for dist in found:
         files = [Path(dist["site"], file) for file in dist["files"]]
         if linking.isdisjoint(files):
-            if dist in mine:
+            # The top project of a workspace can be a name without any code.
+            if dist in mine and not (files and all(
+                    Path(file).parts[0].endswith("-info") for file in dist["files"])):
                 raise Unprovable(f"{dist['name']} is not linked to a folder, so a check could test "
                                  "an installed copy. Use: python -m pip install -e <its folder>")
         elif built := next((file for file in files if file not in linking and file.suffix in (
@@ -269,6 +287,49 @@ def _links(found: list[dict[str, Any]], sites: list[Path], merge: Path,
             raise Unprovable(f"the install of {dist['name']} built {built.name}, which is not a "
                              "file of the merge")
     return ours, others
+
+
+def _unlocked(found: list[dict[str, Any]], merge: Path) -> list[str]:
+    """What is installed, although no lock file of the merge names it in that version.
+
+    A package that the merge dropped or changed can make a check pass here, and then every
+    new install of the merge fails. Without a lock file nothing shows it.
+    """
+    locked: dict[str, dict[tuple[tuple[str, ...], ...], str]] = {}
+    for file in (merge / name for name in LOCKS if (merge / name).is_file()):
+        try:
+            packages = tomllib.loads(file.read_text("utf-8")).get("package", ())
+        except ValueError as exc:
+            raise Unprovable(f"the {file.name} of the merge cannot be read: {exc}") from exc
+        for package in packages:
+            locked.setdefault(_normal(package["name"]), {})[
+                _release(package.get("version", ""))] = str(package)
+    other = []
+    for dist in found:
+        versions = locked.get(_normal(dist["name"]), {})
+        local = versions and "dir_info" in dist["origin"]  # A folder can have any version.
+        commit = dist["origin"].get("vcs_info", {}).get("commit_id", "")
+        entry = versions.get(_release(dist["version"]))
+        if not local and (entry is None or commit not in entry):
+            other.append(f"{dist['name']} {dist['version']}")
+    installers = ("pip ", "setuptools ", "wheel ")  # A new environment can have these.
+    return sorted(name for name in other if not name.startswith(installers)) if locked else []
+
+
+def _release(version: str) -> tuple[tuple[str, ...], ...]:
+    """What distinguishes a version (PEP 440). One tool writes 1.0-1, another 1.0.0.post1."""
+    version = re.sub(r"(?<=\d)-(?=\d)", ".post", version.lower().removeprefix("v"))
+    numbers = re.sub("[a-z+].*", "", version)
+    same = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc", "r": "post",
+            "rev": "post"}
+    spelled = []
+    for part in (numbers, version[len(numbers):]):
+        words = [str(int(word)) if word.isdigit() else same.get(word, word)
+                 for word in re.findall(r"\d+|[a-z]+|[!+]", part)]
+        while words[-1:] == ["0"]:  # 1.0 is 1.0.0, and 1.0a is 1.0a0.
+            words.pop()
+        spelled.append(tuple(words))
+    return tuple(spelled)
 
 
 def _is_mine(dist: dict[str, Any], declared: dict[str, list[Path]], merge: Path,
