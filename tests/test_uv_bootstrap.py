@@ -19,13 +19,15 @@ UV_VERSION = "0.13.7"
 CHECKSUMS = {
     "linux": "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83",
     "windows": "0cdc5b38fe5a8168ed6a25814f5ba43c21d313dd3187314fccb37b7cec46e021",
+    "macos": "81b811b57e4624df7ed3aac148e0359100d9962f3d9dce00aec533dc2e086731",
 }
 SITES = {
-    "verify.yml": 3, "m8-containment.yml": 2, "m8-pi-local-read.yml": 1,
+    "verify.yml": 4, "m8-containment.yml": 2, "m8-pi-local-read.yml": 1,
     "pi-durable-local-read.yml": 1,
 }
-# Every runner label a bootstrap job may name, all x86-64.
-RUNNERS = {"ubuntu-latest": "linux", "ubuntu-24.04": "linux", "windows-latest": "windows"}
+# Every runner label a bootstrap job may name: x86-64, and macOS on arm64.
+RUNNERS = {"ubuntu-latest": "linux", "ubuntu-24.04": "linux", "windows-latest": "windows",
+           "macos-latest": "macos"}
 
 
 def _platform(runs_on: str) -> str:
@@ -93,7 +95,7 @@ def test_the_bootstrap_guard_refuses_each_drift(fault):
         "unpinned-version": (f'version: "{UV_VERSION}"', 'version: "latest"'),
         "no-checksum": (linux, ""),
         "crossed-platform": (windows, linux),
-        "unknown-runner": ("    runs-on: windows-latest\n", "    runs-on: macos-latest\n"),
+        "unknown-runner": ("    runs-on: windows-latest\n", "    runs-on: macos-13\n"),
         "arm-runner": ("    runs-on: ubuntu-24.04\n    env:\n",
                        "    runs-on: ubuntu-24.04-arm\n    env:\n"),
         "made-up-runner": ("    runs-on: ubuntu-24.04\n    env:\n",

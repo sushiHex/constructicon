@@ -234,7 +234,7 @@ matrix entries:
 
 | Check | Required successful evidence |
 | --- | --- |
-| `verify-complete` | `windows-discovery`, all four `verify` shards with receipts that agree (one unsplit shard after a merge), and every entry of the portable `mutations` matrix (including the host-artifact inventory) |
+| `verify-complete` | `windows-discovery`, `macos`, all four `verify` shards with receipts that agree (one unsplit shard after a merge), and every entry of the portable `mutations` matrix (including the host-artifact inventory) |
 | `qualify` | The unconditional hosted-runner qualification job, including evidence publication |
 | `containment` | Successful exact-base classification and either successful docs validation with physical lanes skipped, or all four successful physical lanes with docs validation skipped |
 

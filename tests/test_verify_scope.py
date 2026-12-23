@@ -62,7 +62,7 @@ def test_portable_scope_has_only_read_permission_and_credential_free_checkout() 
     assert "pull_request_target" not in workflow
     checkouts = re.findall(r"^      - uses: actions/checkout@[^\n]+\n((?:        .+\n)+)",
                            workflow, re.M)
-    assert len(checkouts) == 5
+    assert len(checkouts) == 6
     assert all("          persist-credentials: false\n" in checkout for checkout in checkouts)
     classify = _job("classify")
     assert "          fetch-depth: 0\n" in classify
@@ -77,7 +77,7 @@ def test_scope_conditions_select_docs_or_all_existing_code_jobs() -> None:
     assert "    needs: classify\n" in _job("docs")
     assert "    if: needs.classify.outputs.scope == 'docs'\n" in _job("docs")
     assert "      - run: python3 scripts/ci/m8_ci_scope.py docs\n" in _job("docs")
-    for job in ("windows-discovery", "verify", "mutations"):
+    for job in ("windows-discovery", "macos", "verify", "mutations"):
         assert "    needs: classify\n" in _job(job)
         assert "    if: needs.classify.outputs.scope == 'full'\n" in _job(job)
     assert ("      - run: uv run verify --shard "
@@ -112,11 +112,11 @@ def test_workflow_selector_uses_committed_base_policy(
     assert completed.returncode == 0, completed.stderr
     assert emitted == f"scope={expected}\n"
     selected = {
-        name for name in ("docs", "windows-discovery", "verify", "mutations")
+        name for name in ("docs", "windows-discovery", "macos", "verify", "mutations")
         if f"scope == '{expected}'" in _job(name)
     }
     assert selected == ({"docs"} if expected == "docs"
-                        else {"windows-discovery", "verify", "mutations"})
+                        else {"windows-discovery", "macos", "verify", "mutations"})
 
 
 def test_mixed_change_and_pr_classifier_self_exemption_still_require_full(
