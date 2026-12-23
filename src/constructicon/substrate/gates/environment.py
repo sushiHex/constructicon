@@ -82,10 +82,12 @@ def note(event, args):
         if name not in seen:
             seen.add(name)
             try:
-                path = os.path.normcase(os.path.realpath(name))
+                folder, base = os.path.split(name)
+                path = os.path.normcase(os.path.join(os.path.realpath(folder), base))
                 if path.startswith(MERGE):
                     with open(os.path.join(NOTES, str(os.getpid())), "a", encoding="utf-8") as out:
-                        out.write(path + "\\0")
+                        # A link, and the file behind it.
+                        out.write(path + "\\0" + os.path.normcase(os.path.realpath(path)) + "\\0")
             except Exception:
                 pass
 sys.addaudithook(note)

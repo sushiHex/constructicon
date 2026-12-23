@@ -16,6 +16,23 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## What a cold trial of the landing command found (#662)
+
+A fresh agent used `constructicon-land` from the README alone, on a project of its own.
+It saw no wrong result, and it would "maybe" use it. The messages were the problem.
+
+- A command that was killed after the landing and before the delivery left the commit
+  in the private repository only. When the developer's branch then moved, the advice
+  was to merge a commit that they did not have. Every run now first delivers a landing
+  that waits.
+- The output says when a merge also contains a waiting landing. A text conflict names
+  its files and what to merge.
+
+Not built: an option that copies a file that Git ignores into the tested merge. A stale
+generated file can make a broken merge pass, and no check in the gate would see it.
+`hatch` and `platformdirs` therefore stay refused. Look at it again when outside
+developers have said what stopped their first landing.
+
 ## One command lands a branch only if the exact merge passes (#662)
 
 `constructicon-land BRANCH -- COMMAND` (`api/land.py`) is the first way to use the

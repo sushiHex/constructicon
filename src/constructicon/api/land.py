@@ -112,8 +112,16 @@ def _contains(repo: Path, new: str, old: str) -> bool:
     return _git(repo, "merge-base", "--is-ancestor", old, new, no="no") != "no"
 
 
-def _prepare(state: Path, common: Path, target: str, base: str, candidate: str) -> Path:
-    """The private repository, with both commits and an up-to-date target branch."""
+def _deliver(repo: Path, authority: Path, target: str, newest: str) -> None:
+    """Give the developer the newest landing. It contains the others and keeps them all."""
+    _git(repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(authority), newest)
+    _git(repo, "update-ref", "--no-deref",
+         f"refs/constructicon/{target.removeprefix('refs/heads/')}", newest)
+
+
+def _prepare(state: Path, common: Path, target: str, base: str, candidate: str) -> str:
+    """Bring both commits and the target branch to the private repository. Returns the
+    commit to merge into: the developer's own, or the landing that waits for them."""
     if _git(common, "rev-parse", "--is-shallow-repository") == "true":
         raise Unready("this is a shallow clone. Use: git fetch --unshallow")
     if " commit " in _git(common, "ls-tree", "-r", candidate):
@@ -132,15 +140,19 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str) 
     waiting = ours and _git(  # Landed here, and not yet in the developer's branch.
         authority, "for-each-ref", "--format=%(objectname)", f"--merged={ours}",
         f"--no-merged={base}", "refs/constructicon/effects")
-    if waiting and not _contains(authority, ours, base):
-        branch = target.removeprefix("refs/heads/")
-        raise Unready(
-            f"{branch} moved on without {ours[:12]}, which this command landed. Take it with\n"
-            f"    git merge {ours}\nor give it up with\n"
-            f"    git -C \"{authority.as_posix()}\" update-ref {target} {base}")
     if not waiting:
         _git(authority, "update-ref", target, base, ours or "0" * len(base))
-    return authority
+        return base
+    _deliver(common, authority, target, ours)
+    if not _contains(authority, ours, base):
+        branch = target.removeprefix("refs/heads/")
+        raise Unready(
+            f"{branch} has new commits, and it does not have {ours[:12]}, which landed earlier. "
+            f"To keep that landing, type this in {branch}:\n"
+            f"    git merge {ours}\n"
+            "The next landing tests the two together. To drop it, and all that waits with it:\n"
+            f"    git -C \"{authority.as_posix()}\" update-ref {target} {base}")
+    return ours
 
 
 async def _land(state: Path, authority: Path, target: str, candidate: str,
@@ -184,27 +196,28 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
     if result.status is not RunStatus.SUCCEEDED:
         raise Unready(f"run {run} {result.status}: {'; '.join(result.failures.values())}")
     landing = Landing.model_validate(result.outputs["landing"])
+    if landing.commit and not _contains(authority, target, landing.commit):
+        return Landing(outcome="moved")  # The developer dropped it after the run died.
     if landing.outcome == "already landed":
         return landing.model_copy(update={"commit": str(world.authority.resolve_ref(target))})
     return landing
 
 
-def _report(repo: Path, authority: Path, target: str, landing: Landing) -> int:
+def _report(repo: Path, authority: Path, target: str, landing: Landing, fix: str) -> int:
     for name, status, detail in landing.checks:
         if status != "passed" or (name == "changed-files" and detail):
             print(f"\n{name}: {status}\n{detail.strip()}")
+        if name == "merge-conflict":
+            print(fix)
     if landing.commit is None:
         print("\nNot landed. This command changed none of your branches or files.")
         broken = any(status == "infrastructure_error" for _, status, _ in landing.checks)
         return 2 if broken else 1
     branch, commit = target.removeprefix("refs/heads/"), landing.commit
-    # The newest landing contains the others. The reference keeps them all in the repository.
-    newest = _git(authority, "rev-parse", "--verify", target)
-    _git(repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(authority), newest)
-    _git(repo, "update-ref", "--no-deref", f"refs/constructicon/{branch}", newest)
+    _deliver(repo, authority, target, _git(authority, "rev-parse", "--verify", target))
     print(f"\n{landing.outcome.capitalize()}: {commit}")
     if landing.outcome == "landed":
-        print("A changed file that ran is not proof that its new behaviour is tested.")
+        print("Note: your tests may not cover what is new in it.")
     if not _contains(repo, target, commit):
         print(f"\nYour {branch} has not moved. To take exactly the tested commit:\n")
         if _git(repo, "symbolic-ref", "--quiet", "HEAD", no="") == target:
@@ -251,11 +264,17 @@ def _run(branch: str, onto: str, check: tuple[str, ...]) -> int:
             print("Your uncommitted changes are not part of this check.")
         print(f"Checking the merge of {branch} ({candidate[:12]}) into {onto}. "
               "The command runs as you, with no sandbox.", flush=True)
-        authority = _prepare(state, common, target, base, candidate)
+        authority = state / "authority.git"
+        tip = _prepare(state, common, target, base, candidate)
+        if tip != base:
+            print(f"{tip[:12]} landed earlier and waits for you, so the merge contains it too.",
+                  flush=True)
         while (landing := asyncio.run(
                 _land(state, authority, target, candidate, check))).outcome == "moved":
             print("The base moved after the interrupted check. Checking again.", flush=True)
-        return _report(repo, authority, target, landing)
+        return _report(repo, authority, target, landing,
+                       f"In {branch}, merge {onto if tip == base else tip}, fix the conflict and "
+                       "commit. Then type the same command again.")
 
 
 def _interrupt(*_: object) -> None:
