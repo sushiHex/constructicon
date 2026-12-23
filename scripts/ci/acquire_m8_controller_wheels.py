@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import io
 import os
@@ -89,8 +90,14 @@ def acquire(directory: Path, selected: list[dict[str, str]]) -> None:
                 raise transport_failure(wheel["name"], error, "transport") from None
             validate(data, wheel)
             try:
-                with path.open("xb") as stream:
-                    stream.write(data)
+                stream = path.open("xb")
+                try:
+                    with stream:
+                        stream.write(data)
+                except BaseException:
+                    with contextlib.suppress(OSError):  # keep the original error
+                        path.unlink()  # a partial wheel would fail every retry as integrity
+                    raise
             except OSError:
                 raise WheelFailure(wheel["name"], "write") from None
         read_locked(directory, wheel)

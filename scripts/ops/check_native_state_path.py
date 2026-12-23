@@ -14,7 +14,11 @@ from constructicon.substrate.git.acquisition import AcquisitionPaths
 
 def _literal(raw: bytes, name: bytes, refusal: str) -> PurePosixPath:
     assignments = re.findall(rb"^" + name + rb"=(.*)$", raw, re.M)
-    if len(assignments) != 1 or not re.fullmatch(rb"(?:/[A-Za-z0-9_.-]+)+", assignments[0]):
+    # Refuse any other NAME=, NAME+= or NAME[...]= text in the file, wherever it stands.
+    # This is a text search: it does not find other ways to set a shell variable.
+    written = re.findall(rb"\b" + name + rb"(?:\[[^]\n]*\])?\+?=", raw)
+    if (len(assignments) != 1 or len(written) != 1
+            or not re.fullmatch(rb"(?:/[A-Za-z0-9_.-]+)+", assignments[0])):
         raise SystemExit(refusal)
     path = PurePosixPath(os.fsdecode(assignments[0]))
     if ".." in path.parts or os.fsencode(path) != assignments[0]:

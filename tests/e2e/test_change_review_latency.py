@@ -54,11 +54,12 @@ def test_bench_with_history_records_steps_and_journal(tmp_path):
 
 
 def test_bench_with_an_answered_two_file_history(tmp_path):
-    out = tmp_path / "r.json"
+    # The kept work folder does not exist yet, and the report may still go there.
+    out = tmp_path / "w" / "r.json"
     process = subprocess.run(
         [sys.executable, "-B", str(SCRIPT), "bench", "--files", "1", "--replies", "1",
          "--history", "1", "--history-files", "2", "--history-replies", "2",
-         "--step-timeout", "50", "--out", str(out), "--work", str(tmp_path / "w")],
+         "--step-timeout", "50", "--out", str(out), "--work", str(tmp_path / "w"), "--keep"],
         cwd=ROOT, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
         timeout=300, check=False,
@@ -73,10 +74,34 @@ def test_bench_with_an_answered_two_file_history(tmp_path):
     assert run["journal"]["attestations"] == 3
 
 
-def test_import_guard_accepts_only_this_checkouts_sources():
+def load_harness():
     spec = importlib.util.spec_from_file_location("change_review_latency", SCRIPT)
     harness = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(harness)
+    return harness
+
+
+@pytest.mark.parametrize(("options", "refusal"), [
+    (["--out", "missing/r.json"], "--out needs an existing folder"),
+    (["--out", "."], "--out names a folder, not a file"),
+    (["--out", "w/r.json", "--work", "w"], "--out inside --work needs --keep"),
+    (["--step-timeout", "nan"], "0 < --step-timeout <= 86400"),
+    (["--step-timeout", "inf"], "0 < --step-timeout <= 86400"),
+    (["--step-timeout", "1e10"], "0 < --step-timeout <= 86400"),
+    (["--step-timeout", "86401"], "0 < --step-timeout <= 86400"),
+    # Exactly one day passes, so the next check is the one that refuses.
+    (["--step-timeout", "86400", "--replies", "2"], "need 0 <= --replies <= --files"),
+])
+def test_bench_refuses_bad_input_before_any_child_runs(tmp_path, monkeypatch, options, refusal):
+    harness = load_harness()
+    monkeypatch.setattr(harness, "run", lambda *_: pytest.fail("a child ran before the refusal"))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit, match=refusal):
+        harness.main(["bench", "--files", "1", "--replies", "0", *options])
+
+
+def test_import_guard_accepts_only_this_checkouts_sources():
+    harness = load_harness()
     package, example = (str(source) for source in harness.SOURCES)
     assert harness.outside_root([package, example]) == []
     # A copy installed beneath the root, such as in a virtual environment,

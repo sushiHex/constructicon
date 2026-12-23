@@ -256,6 +256,15 @@ def work_dir(arg: str | None) -> Path:
 def bench(a: argparse.Namespace) -> int:
     if not 0 <= a.replies <= a.files:
         fail("need 0 <= --replies <= --files")
+    if a.out:
+        if Path(a.out).is_dir():
+            fail("--out names a folder, not a file")
+        # --work is created below and, without --keep, removed before the report is written.
+        if a.work and Path(a.out).parent.resolve() == Path(a.work).resolve():
+            if not a.keep:
+                fail("--out inside --work needs --keep")
+        elif not Path(a.out).parent.is_dir():
+            fail("--out needs an existing folder")
     assert_child_imports()
     head = revision()
     runs = []
@@ -411,14 +420,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--work")
     for parser in (b, p):
         parser.add_argument("--step-timeout", type=float, default=STEP_SECONDS[0],
-                            help="seconds allowed for each review command")
+                            help="seconds allowed for each review command, at most one day")
         parser.add_argument("--history-files", type=int, default=1,
                             help="files in each history batch")
         parser.add_argument("--history-replies", type=int, default=1,
                             help="replies to each history batch, 0 <= K <= --history-files")
     a = ap.parse_args(argv)
-    if a.history < 0 or a.files < 1 or getattr(a, "repeats", 1) < 1 or a.step_timeout <= 0:
-        fail("need --files >= 1, --history >= 0, --repeats >= 1, --step-timeout > 0")
+    if (a.history < 0 or a.files < 1 or getattr(a, "repeats", 1) < 1
+            or not 0 < a.step_timeout <= 86400):
+        fail("need --files >= 1, --history >= 0, --repeats >= 1, 0 < --step-timeout <= 86400")
     if a.history_files < 1 or not 0 <= a.history_replies <= a.history_files:
         fail("need --history-files >= 1 and 0 <= --history-replies <= --history-files")
     STEP_SECONDS[0] = a.step_timeout

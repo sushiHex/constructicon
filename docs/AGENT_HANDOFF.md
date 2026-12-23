@@ -16,6 +16,13 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Helper scripts refuse bad input early (#653)
+
+`bench` checks `--out` and `--step-timeout` before it measures. A failed wheel
+write removes its partial file, so a retry can succeed. The native path check
+refuses any second `NAME=` text in the recipe, because the shell would use the
+later value. It is a text search and does not find `read` or `printf -v`.
+
 ## One merged change, traced to installation (#649)
 
 [change_trace](../scripts/change_trace.py) answers "merged?" and "controller?"
