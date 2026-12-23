@@ -387,6 +387,28 @@ async def test_the_remote_window_still_refuses_used_captures_itself(inputs, monk
             controller="a" * 40, collect=None)
 
 
+@pytest.mark.parametrize("differs", ["controller", "runtime", "host_key_alias"])
+async def test_a_host_that_differs_from_the_approval_leaves_the_claim_unspent(
+    inputs, monkeypatch, differs,
+):
+    record = inputs.record.record
+    observed = {name: record[name] for name in ("controller", "runtime", "host_key_alias")}
+    observed |= {"grants": EffectiveGrants.model_validate(record["grants"]), differs: "another"}
+    remote = {"boot": "boot", "generation": 1}
+    monkeypatch.setattr(source_review_entry, "checked_inputs", lambda **_given: (
+        SimpleNamespace(work=inputs.base), inputs.record, inputs.subject))
+    monkeypatch.setattr(source_review_entry, "activated", lambda _window: (remote, observed))
+    monkeypatch.setattr(source_review_entry, "RemoteWindow",
+                        lambda **_given: pytest.fail("a window was built"))
+    digest = inputs.record.sha256
+    with pytest.raises(Refused):
+        await source_review_entry.execute(
+            **{**inputs.given, "work": inputs.base}, root="r", installation="i",
+            dispatch_sha256=source_review_entry.dispatch_pin(
+                remote, observed["controller"], digest, "r", "i"))
+    assert not (inputs.base / "fixture").exists()
+
+
 LATE = {"--work": "w", "--root": "r", "--installation": "i", "--dispatch-sha256": "d"}
 INCOMPLETE = b"source-review-incomplete: inspect private evidence and verify withdrawal"
 
@@ -591,6 +613,8 @@ def test_operator_loss_after_a_source_claim_is_cleaned_up_by_one_command(activat
     assert world.actions[-1] == {"controller": "inventory"}.get(lost, lost)
     assert (world.captures / "window").exists() == (lost != "controller")
     assert len(list(world.root.glob("source-permit-*"))) == (lost == "place")
+    with world.unchanged_sources(), pytest.raises(Refused):
+        source_review_entry.activated(active)  # The claim ends every later start.
     # It may run again, because it only takes authority away.
     for name in ("cleaned", "again") if lost == "place" else ("cleaned",):
         world.actions.clear()
@@ -631,7 +655,7 @@ def test_cleanup_refuses_without_a_claim_or_after_drift_and_ends_with_the_backst
     assert world.selected == ("active", generation, generation)
     assert len(list(world.root.glob("source-permit-*"))) == 1
     # The backstop does not need that tree. It leaves the permit, and this route then ends.
-    status, out, err = world.withdraw_after_activation(active)
+    status, _, err = world.withdraw_after_activation(active)
     assert completed_zero(status) and not err
     assert world.selected == ("withdrawn", generation, generation)
     assert len(list(world.root.glob("source-permit-*"))) == 1

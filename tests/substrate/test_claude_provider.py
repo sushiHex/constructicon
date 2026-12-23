@@ -2162,13 +2162,6 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
             await entry.execute(**{**args, "installation": str(mark("swapped"))})
         with pytest.raises(entry.InputsRefused, match=r"^record-digest\Z"):
             await entry.execute(**{**args, "record_sha256": "0" * 64})
-        # A host that differs from the approval is refused while the position is unspent.
-        differs = {**observed, "runtime": str(mark("another-runtime"))}
-        with monkeypatch.context() as patch:
-            patch.setattr(entry, "activated", lambda window: (remote, differs))
-            with pytest.raises(ValueError):
-                await entry.execute(**args)
-        assert not (work / "fixture").exists()
         assert not actions and not list(captures.iterdir())
         assert await entry.execute(**args) == source_run_id(instruction_for(subject))
         # A second start stops before the claim. The claim itself also stays exclusive.
