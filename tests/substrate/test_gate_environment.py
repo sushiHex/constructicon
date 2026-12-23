@@ -1,0 +1,277 @@
+"""A check is evidence only about the code it used: the gate's Python must find the merge.
+
+Regression for issue #660: a check started in the prepared merge, but imported the
+project from the developer's checkout through an editable install, and a broken
+merge passed. Every case here uses a real virtual environment and a real check.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import venv
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from constructicon.core.effect import CheckResult
+from constructicon.substrate.gates import environment
+from constructicon.substrate.gates.runner import CheckSpec, GateRunner
+from constructicon.substrate.git.authority import GitAuthority
+from tests.gitworld import push_to_main, seed_authority
+
+SOURCE = "src/calcdemo/__init__.py"
+MAIN = "\n\ndef main():\n    return add(1, 2) != 3\n"
+GOOD = "def add(a, b):\n    return a + b\n" + MAIN
+BETTER = "def add(a, b):\n    return b + a\n" + MAIN
+BROKEN = "def add(a, b):\n    return a - b\n" + MAIN
+CHECK = "from calcdemo import add\n\nassert add(1, 2) == 3, 'add is broken'\n"
+PROJECT = ('[project]\nname = "calcdemo"\nversion = "0"\n[project.scripts]\n'
+           'calcrun = "calcdemo:main"\n[build-system]\nrequires = ["{0}"]\n'
+           'build-backend = "{1}"\n')
+HATCHLING = PROJECT.format("hatchling", "hatchling.build")
+SETUPTOOLS = PROJECT.format("setuptools", "setuptools.build_meta")
+SCRIPTS = "Scripts" if os.name == "nt" else "bin"
+
+
+class World:
+    """A developer's checkout, their environment, and the authority that gates merges."""
+
+    def __init__(self, root: Path, files: dict[str, str]) -> None:
+        self.root, self.checkout = root, root / "checkout"
+        self.repo = seed_authority(root, files)
+        self.base = self._git("rev-parse", "main", cwd=self.repo)
+        self._git("clone", "-q", str(self.repo), str(self.checkout), cwd=root)
+        venv.create(root / "venv", with_pip=False)
+        self.scripts = root / "venv" / SCRIPTS
+        self.python = str(self.scripts / ("python.exe" if os.name == "nt" else "python"))
+        self.site = next((root / "venv").glob("**/site-packages"))
+        self.authority = GitAuthority(self.repo, root / "workspaces")
+
+    @staticmethod
+    def _git(*argv: str, cwd: Path) -> str:
+        return subprocess.run(["git", *argv], cwd=cwd, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def link(self, folder: Path | None = None) -> None:
+        """What an editable install leaves: a path file that its record names."""
+        self.record("calcdemo", {"_calcdemo.pth": f"{folder or self.checkout / 'src'}\n"},
+                    editable=True)
+
+    def record(self, name: str, files: dict[str, str], *, editable: bool | None = None) -> None:
+        info = self.site / f"{name}-0.dist-info"
+        for file, text in files.items():
+            (self.site / file).parent.mkdir(parents=True, exist_ok=True)
+            (self.site / file).write_text(text, "utf-8")
+        info.mkdir()
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 0\n")
+        (info / "RECORD").write_text("".join(f"{file},,\n" for file in files))
+        if editable is not None:
+            (info / "direct_url.json").write_text(json.dumps({
+                "url": self.checkout.as_uri(), "dir_info": {"editable": editable}}))
+
+    def runner(self, *argv: str) -> GateRunner:
+        def mint(_lease: object, draft: object) -> SimpleNamespace:
+            return SimpleNamespace(attestation_id="minted")
+
+        journal: Any = SimpleNamespace(mint_attestation=mint)
+        return GateRunner(journal=journal, authority=self.authority, target_ref="refs/heads/main",
+                          checks=(CheckSpec("check", argv or (self.python, "tests/check.py")),))
+
+    def checks(self, changes: dict[str, str], *argv: str) -> tuple[CheckResult, ...]:
+        """Gate a merge that makes these changes. The checkout never sees them."""
+        candidate = push_to_main(self.repo, changes, "candidate")
+        self._git("update-ref", "refs/heads/main", self.base, cwd=self.repo)
+        context: Any = SimpleNamespace(run_lease=None, manifest_hash="sha256:" + "a" * 64)
+        return self.runner(*argv)._verify(context, candidate).checks
+
+    def only(self, changes: dict[str, str], *argv: str) -> CheckResult:
+        result, = self.checks(changes, *argv)
+        return result
+
+    def refusal(self, changes: dict[str, str] | None = None) -> str:
+        result = self.only(changes or {SOURCE: BROKEN})
+        assert result.status == "infrastructure_error", result
+        assert result.detail.startswith("refused: these checks would not test the merge: ")
+        return result.detail
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    return World(tmp_path, {
+        SOURCE: GOOD, "tests/check.py": CHECK, "pyproject.toml": HATCHLING})
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to install a project")
+@pytest.mark.parametrize(("project", "source"), [
+    (HATCHLING, SOURCE), (SETUPTOOLS, SOURCE),
+    (SETUPTOOLS, "calcdemo/__init__.py"),  # served by an import hook, not by a path
+], ids=["hatchling", "setuptools", "setuptools-hook"])
+def test_a_real_editable_install_tests_the_merge(
+    tmp_path: Path, project: str, source: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    world = World(tmp_path, {source: GOOD, "tests/check.py": CHECK, "pyproject.toml": project})
+    subprocess.run(["uv", "pip", "install", "-q", "--python", world.python, "-e",
+                    str(world.checkout)], check=True, capture_output=True, timeout=300)
+    good = world.only({source: BETTER})
+    assert good.status == "passed", good.detail
+    broken = world.only({source: BROKEN})
+    assert broken.status == "failed" and "add is broken" in broken.detail
+    calcrun = str(world.scripts / "calcrun")  # the script names the developer's Python
+    assert world.only({source: BETTER}, calcrun).status == "passed"
+    assert world.only({source: BROKEN}, calcrun).status == "failed"
+
+
+CHILD = ("import os, shutil, subprocess, sys\n\n"
+         "code = 'from calcdemo import add; assert add(1, 2) == 3'\n"
+         "keep = {{k: os.environ[k] for k in ('PATH', 'SYSTEMROOT') if k in os.environ}}\n"
+         "subprocess.run([{0}, '-c', code], check=True, env={1})\n")
+
+
+@pytest.mark.parametrize(("program", "env"), [
+    ("sys.executable", "None"), ("sys.executable, '-I'", "None"),
+    ("sys.executable, '-E'", "keep"), ("shutil.which('python')", "keep"),
+])
+def test_a_child_python_finds_the_merge_too(world: World, program: str, env: str) -> None:
+    world.link()
+    child = CHILD.format(program, env)
+    # The good case has one result, so a child with cleared variables wrote no bytecode.
+    good = world.only({SOURCE: BETTER, "tests/check.py": child})
+    assert good.status == "passed", good.detail
+    assert world.checks({SOURCE: BROKEN, "tests/check.py": child})[0].status == "failed"
+
+
+@pytest.mark.parametrize("argv", [
+    ("python", "tests/check.py"), ("python", "-I", "tests/check.py"),
+    ("git", "-c", "alias.check=!python -I tests/check.py", "check"),
+])
+def test_a_check_that_names_no_folder_uses_the_same_environment(
+    world: World, argv: tuple[str, ...], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world.link()
+    monkeypatch.setenv("PATH", f"{world.scripts}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("PYTHONPATH", str(world.checkout / "src"))
+    good = world.only({SOURCE: BETTER}, *argv)
+    assert good.status == "passed", good.detail
+    broken = world.only({SOURCE: BROKEN}, *argv)
+    assert broken.status == "failed" and "add is broken" in broken.detail
+
+
+def test_a_relative_program_is_the_merges_or_the_callers_environment(
+    world: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world.link()
+    monkeypatch.chdir(world.root)
+    python = os.path.join("venv", SCRIPTS, "python")
+    assert world.only({SOURCE: BETTER}, python, "tests/check.py").status == "passed"
+    assert world.only({SOURCE: BROKEN}, python, "tests/check.py").status == "failed"
+
+    # The checkout has a file at the same place, and it says something else.
+    name = "check.bat" if os.name == "nt" else "check.sh"
+    monkeypatch.chdir(world.checkout)
+    for folder, code in ((world.checkout, 0), (world.repo, 7)):
+        text = f"@exit /b {code}\n" if os.name == "nt" else f"#!/bin/sh\nexit {code}\n"
+        if folder == world.checkout:
+            (folder / name).write_text(text)
+            (folder / name).chmod(0o755)
+    result = world.only({name: text}, os.path.join(".", name))
+    assert result.status != "passed", result
+
+
+def test_code_that_only_the_checkout_has_is_not_there_for_a_check(world: World) -> None:
+    world.link()
+    (world.checkout / "src/leftover.py").write_text("X = 1\n")
+    result = world.only({"tests/check.py": "import leftover\n"})
+    assert result.status == "failed" and "No module named 'leftover'" in result.detail
+
+
+def test_what_the_merge_cannot_replace_is_refused_by_name(world: World) -> None:
+    copied = {"calcdemo/__init__.py": GOOD}
+    world.record("calcdemo", copied)
+    assert "calcdemo is not linked to a folder" in world.refusal()
+    shutil.rmtree(world.site / "calcdemo-0.dist-info")
+    shutil.rmtree(world.site / "calcdemo")
+
+    # Another name proves nothing when the copy was made from this repository.
+    world.record("renamed", copied, editable=False)
+    assert "renamed is not linked to a folder" in world.refusal()
+    shutil.rmtree(world.site / "renamed-0.dist-info")
+    shutil.rmtree(world.site / "calcdemo")
+
+    world.link()
+    assert "the merge does not have that folder" in _without_source(world)
+    (world.site / "calcdemo-0.dist-info/RECORD").write_text("_calcdemo.pth,,\n_table.py,,\n")
+    assert "built _table.py" in world.refusal()
+
+
+def _without_source(world: World) -> str:
+    (world.checkout / "other").mkdir()
+    path = world.site / "_calcdemo.pth"
+    before = path.read_text()
+    path.write_text(f"{world.checkout / 'other'}\n")
+    try:
+        return world.refusal()
+    finally:
+        path.write_text(before)
+
+
+def test_an_import_hook_for_a_folder_with_another_name_is_refused(world: World) -> None:
+    hook = f"MAPPING: dict[str, str] = {{'calcdemo': {str(world.checkout / 'src')!r}}}\n"
+    world.record("calcdemo", {"__editable___calcdemo_0_finder.py": hook}, editable=True)
+    assert "maps the package calcdemo to" in world.refusal()
+
+
+def test_a_command_may_not_keep_a_path_into_the_callers_environment(world: World) -> None:
+    world.link()
+    for argv in ((world.python, "-c", "pass", f"--with={world.scripts / 'tool'}"),
+                 (world.python, str(world.scripts / "missing"))):
+        result = world.only({SOURCE: BROKEN}, *argv)
+        assert result.status == "infrastructure_error"
+        assert "the command names the caller's environment" in result.detail
+
+
+def test_a_link_out_of_any_repository_is_refused(world: World) -> None:
+    folder = world.root / "loose/src"
+    folder.mkdir(parents=True)
+    world.link(folder)
+    assert "is in no Git repository" in world.refusal()
+
+
+def test_a_workspace_inside_the_checkout_is_refused(world: World) -> None:
+    world.link()
+    world.authority = GitAuthority(world.repo, world.checkout / "workspaces")
+    assert "inside the working copy" in world.refusal()
+
+
+def test_other_projects_of_the_caller_stay_available(world: World) -> None:
+    """A dependency from another folder, and a fixture that borrows its name, are not the merge."""
+    world.link()
+    other = world.root / "helper/src"
+    other.mkdir(parents=True)
+    (other / "helper.py").write_text("X = 1\n")
+    (world.site / "helper.pth").write_text(f"{other}\n")
+    world.record("borrowed", {"borrowed.py": "X = 1\n"})
+    result = world.only({
+        "tests/check.py": CHECK + "import borrowed, helper\n",
+        "tests/data/pyproject.toml": HATCHLING.replace("calcdemo", "borrowed")})
+    assert result.status == "passed", result.detail
+
+
+def test_a_check_without_python_runs_as_it_is(world: World) -> None:
+    assert world.only({SOURCE: BETTER}, "git", "--version").status == "passed"
+
+
+def test_the_import_rule_is_part_of_the_check_set(
+    world: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = world.runner(sys.executable, "-V").check_set_hash
+    assert world.runner(sys.executable, "-V").check_set_hash == before
+    monkeypatch.setattr(environment, "RULE", environment.RULE + 1)
+    assert world.runner(sys.executable, "-V").check_set_hash != before

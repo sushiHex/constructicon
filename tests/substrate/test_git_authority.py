@@ -7,6 +7,7 @@ import hashlib
 import io
 import os
 import subprocess
+import sys
 import tarfile
 import threading
 from pathlib import Path
@@ -315,6 +316,45 @@ def test_discarding_an_already_removed_tree_is_never_a_caller_fault(
     )
     assert authority.discard_staging("acq-discard") is True
     assert authority.discard_staging("acq-discard") is False
+
+
+def test_a_snapshot_belongs_to_one_live_owner(authority: GitAuthority, tmp_path: Path) -> None:
+    base = authority.resolve_ref("refs/heads/main")
+    other = GitAuthority(authority.repository_id, tmp_path / "workspaces")
+    first, second = authority.read_snapshot(base), other.read_snapshot(base)
+    assert first.path != second.path and Path(first.path, "calc.py").exists()
+    authority.discard_snapshot(first)
+    third = other.read_snapshot(base)
+    assert third.path == first.path
+    authority.discard_snapshot(first)  # the slot is no longer its own
+    assert Path(third.path, "calc.py").exists() and Path(second.path, "calc.py").exists()
+    for snapshot in (second, third):
+        other.discard_snapshot(snapshot)
+    assert _snapshot_dirs(authority, tmp_path) == []
+
+
+def test_the_next_snapshot_empties_every_slot_of_a_dead_process(
+    authority: GitAuthority, tmp_path: Path,
+) -> None:
+    """Regression for issue #661: the leftover once blocked this commit for good."""
+    base = authority.resolve_ref("refs/heads/main")
+    dies = (
+        "import os, sys\n"
+        "from constructicon.substrate.git.authority import GitAuthority\n"
+        "authority = GitAuthority(sys.argv[1], sys.argv[2])\n"
+        "kept = [authority.read_snapshot(sys.argv[3]) for _ in range(2)]\n"
+        "os._exit(3)\n"
+    )
+    for _ in range(2):
+        done = subprocess.run(
+            [sys.executable, "-c", dies, authority.repository_id, tmp_path / "workspaces", base],
+            env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)), check=False)
+        assert done.returncode == 3
+        assert _snapshot_dirs(authority, tmp_path) == ["1", "2"]
+    snapshot = authority.read_snapshot(base)
+    assert _snapshot_dirs(authority, tmp_path) == ["1"]
+    assert Path(snapshot.path, "calc.py").exists()
+    authority.discard_snapshot(snapshot)
 
 
 def _commit_files(
