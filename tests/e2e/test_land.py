@@ -340,7 +340,9 @@ def test_a_package_that_the_merge_dropped_cannot_make_the_check_pass(shop: Shop)
     (shop.root / "gone").rename(package)
     late = shop.land("more", *check)
     assert late.returncode == 1 and "changed-files" not in late.stdout, late.stdout
-    assert late.stdout.splitlines()[-1].startswith(f"To go on, merge {commit} into more, fix ")
+    assert late.stdout.splitlines()[-1] == (
+        f"To go on, merge {commit} into more, install exactly its locked packages (with uv: "
+        "uv sync), and type the same command again.")
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows does not run a script by its first line")

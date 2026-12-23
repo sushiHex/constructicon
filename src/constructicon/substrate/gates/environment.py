@@ -225,8 +225,7 @@ def build(python: Path, merge: Path, folder: Path, *,
             other := _unlocked([dist for dist in found if dist not in mine], merge)):
         raise OtherPackages(
             f"installed here, but not in the lock file of the merge: {', '.join(other[:9])}"
-            f"{' and more' if other[9:] else ''}\nThe check could pass because of them. Install "
-            "exactly the locked packages. With uv: uv sync")
+            f"{' and more' if other[9:] else ''}\nThe check could pass because of them.")
 
     # ponytail: one virtual environment per interpreter and gate run, about a second.
     _run([described["python"], "-m", "venv", "--without-pip", str(folder)], clean, folder.parent)

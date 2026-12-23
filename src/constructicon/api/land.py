@@ -229,7 +229,7 @@ def _show(landing: Landing) -> None:
             print(f"\nNote: these changed Python files were {detail.strip()}")
 
 
-def _report(repo: Path, authority: Path, target: str, landing: Landing, fix: str) -> int:
+def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: str) -> int:
     _show(landing)
     if landing.commit is None:
         print("\nNot landed." if landing.outcome == "refused" else
@@ -237,7 +237,11 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, fix: str
               "This command changed none of your branches or files.")
         if any(status == "infrastructure_error" for _, status, _ in landing.checks):
             return 2
-        print(fix)
+        # An agent does what this line says. Before the merge, uv would install the old packages.
+        repair = ("install exactly its locked packages (with uv: uv sync)" if any(
+            name == "packages" for name, _, _ in landing.checks) else
+            "fix what is named above, commit")
+        print(f"To go on, {merge}{repair}, and type the same command again.")
         return 1
     branch, commit = target.removeprefix("refs/heads/"), landing.commit
     _deliver(repo, authority, target, commit)
@@ -335,9 +339,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         # A branch that has it all needs no merge, only the repair.
         merge = "" if _contains(authority, candidate, tip) else (
             f"merge {onto if tip == base else tip} into {branch}, ")
-        return _report(repo, authority, target, land(candidate),
-                       f"To go on, {merge}fix what is named above, commit, and type the same "
-                       "command again.")
+        return _report(repo, authority, target, land(candidate), merge)
 
 
 def _interrupt(*_: object) -> None:
