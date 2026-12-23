@@ -16,6 +16,39 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The packages of a check are those of the merge (#662)
+
+The second cold trial landed a broken merge. One branch removed a dependency, and another
+one imported it. The check ran with the packages that were installed for the second
+branch, so the import still worked, and a fresh clone of the result failed.
+
+- The gate refuses when the virtual environment of a check has a package that the merge's
+  `uv.lock`, `poetry.lock` or `pdm.lock` does not have in that version.
+- The gate can build its environment from ordinary installs of 18 public projects with
+  such a file. That trial found two wrong refusals from before. With uv the environment is
+  in the checkout, and a package that names a folder of its own was taken for the project
+  (FastAPI, the MCP Python SDK). A project that installs no code was called a copy (FastMCP).
+- A first version compared the lock file of the merge with the one in the developer's
+  folder. A replay with uv showed that this is not enough: `uv run` adds the packages
+  that are missing, and leaves one that is no longer named.
+- A second version looked at the active environment before the run. The review showed
+  that a command can name another Python, so the rule is now where the gate builds the
+  environment of a check from the Python that runs it.
+- A program such as `.\check.exe` that the merge does not have is refused. Windows would
+  have started the one in the developer's folder.
+- Without a lock file the command cannot know, and the README says so.
+- A uv project is refused outside its environment, where every import fails.
+- The version of the check's program is asked for in an empty folder. A module of the
+  project could run all its tests in the developer's folder there.
+- A script that an earlier landing brought is found for the next branch too.
+- Messages that misled the trial say what to do: `--drop` names the developer's commits, a
+  branch that has everything is not told to merge again. The `--` before the command is
+  optional, because `poetry run` takes it away.
+- With their own tests, in an environment inside the checkout, 6 of 8 public projects
+  landed a good change and refused a broken one. Two refused the good one too, for known
+  reasons: a generated file that Git ignores (Starlette) and a test that writes into the
+  project (SQLModel).
+
 ## An answer for each check, not for each branch (#662)
 
 A branch that had landed was answered with exit code 0 and "Already landed", without

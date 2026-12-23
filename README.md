@@ -88,10 +88,14 @@ For one branch, do that. This command helps when several branches are ready at o
 | --- | --- |
 | Python, in an active environment | `constructicon-land my-branch -- pytest -q` |
 | Python, managed by uv | `uv run constructicon-land my-branch -- pytest -q` |
+| Python, managed by Poetry | `poetry run -- constructicon-land my-branch -- pytest -q` |
 | Lands on another branch than `main` | `constructicon-land my-branch --onto develop -- pytest -q` |
 
 The tests run in the Python environment that you start the command from, with the packages
-that are installed there. Only your own project's files come from the merge.
+that are installed there. Only your own project's files come from the merge. When a package
+is installed in that environment that the merge's `uv.lock`, `poetry.lock` or `pdm.lock` does
+not have in the same version, the command refuses, because the tests could pass only on your
+computer. Without one of these files it cannot know.
 
 ## Let your agents use it
 
@@ -116,7 +120,8 @@ git merge --ff-only refs/constructicon/main
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
-`constructicon-land --drop`, and land the others again.
+`constructicon-land --drop`, and land the others again. A branch that has merged it brings
+it back.
 
 We tried this with three agents at once on a small shop. One changed prices from
 dollars to cents. The others added a discount and a receipt, in dollars, with tests that
@@ -139,12 +144,17 @@ them, and all 5 tests pass.
 - It tests committed files only. A file that Git ignores, such as `.env` or a
   generated `_version.py`, is not in the merge. Your environment variables are there,
   so a test can get its settings, or the path of its data, from one.
+- Your tests cannot write into the project's folder, where a new file could change what is
+  tested. A test that makes a `test.db` there is refused. Pytest's `tmp_path` works.
+- The check runs in a folder that is not a Git repository, so a test that calls Git on your
+  project fails there.
 - A landing is a merge commit without a signature. If your project wants a linear
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - Submodules and shallow clones are not supported.
 - It keeps its state in `.constructicon/land` in your home folder, and the landed
-  commits under `refs/constructicon/` in your repository.
+  commits under `refs/constructicon/` in your repository. The install also adds a
+  `verify` command, which is for contributors to this project.
 
 This is a developer preview. If it refuses a good branch, please
 [open an issue](https://github.com/sushiHex/constructicon/issues/new/choose).

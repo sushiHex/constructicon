@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+import venv
 from pathlib import Path
 
 import pytest
@@ -136,6 +137,7 @@ def test_the_second_of_two_branches_that_break_together_is_refused(shop: Shop) -
     assert second.returncode == 1, second.stdout + second.stderr
     assert "assert 600 == 6" in second.stdout and "Not landed" in second.stdout
     assert f"{commit[:12]} landed earlier and is not in main yet" in second.stdout
+    assert f"To go on, merge {commit} into basket, fix " in second.stdout
     assert f"merge {commit} into basket" in second.stdout.splitlines()[-1]
     assert (shop.git("rev-parse", "main"), shop.git("for-each-ref", "refs/heads")) == before
     assert shop.git("status", "--porcelain") == ""
@@ -294,9 +296,10 @@ def test_a_landing_that_was_dropped_is_not_offered_again(shop: Shop) -> None:
     assert stopped.returncode == 2, stopped.stdout + stopped.stderr
     assert "\n    constructicon-land --drop\n" in stopped.stderr, stopped.stderr
     assert shop.git("rev-parse", "refs/constructicon/main") == dropped
-    assert shop.drop().stdout == f"Dropped: {dropped}\n"
+    said = shop.drop().stdout  # It names the developer's own commit, not the merge.
+    assert "Dropped." in said and shop.git("log", "-1", "--format=    %h %s", "cents") in said
     assert shop.git("for-each-ref", "refs/constructicon") == ""  # Nobody can take it by mistake.
-    assert shop.drop().stdout == "Dropped: nothing waits for main\n"
+    assert shop.drop().stdout == "Nothing waits for main.\n"
     # The run that died had passed. Its branch does not pass on what main has now.
     done = shop.land("cents")
     assert done.returncode == 1 and "assert 600 == 6" in done.stdout, done.stdout + done.stderr
@@ -310,8 +313,65 @@ def test_a_drop_that_dies_halfway_drops_nothing(shop: Shop) -> None:
     assert shop.drop(DIE_AFTER_ONE_REFERENCE).returncode == 9
     assert shop.land("basket").returncode == 1
     assert [shop.git("rev-parse", "refs/constructicon/main")] == shop.merges() == [commit]
-    assert shop.drop().stdout == f"Dropped: {commit}\n"
+    assert "Dropped." in shop.drop().stdout
     assert shop.git("for-each-ref", "refs/constructicon") == "" and shop.merges() == []
+
+
+def test_a_package_that_the_merge_dropped_cannot_make_the_check_pass(shop: Shop) -> None:
+    """Found by a stranger: a fresh clone of what had landed did not have the package."""
+    venv.create(shop.root / "venv", with_pip=False)
+    python, = (shop.root / "venv").glob("*/python.exe" if os.name == "nt" else "*/python")
+    package = next((shop.root / "venv").glob("**/site-packages")) / "humanize-4.1.dist-info"
+    package.mkdir()
+    (package / "METADATA").write_text("Metadata-Version: 2.1\nName: humanize\nVersion: 4.1\n")
+    shop.env["VIRTUAL_ENV"] = str(shop.root / "venv")
+    lock = "[[package]]\nname = 'my-shop'\n"
+    shop.commit({"uv.lock": lock + "[[package]]\nname = 'humanize'\nversion = '4.1'\n"})
+    shop.branch("drop", {"uv.lock": lock})
+    shop.branch("more", {"price.py": PRICE.format(3) + "# more\n"})
+    check = str(python), "-c", "import price"
+    here = shop.land("drop", *check)
+    assert here.returncode == 1, here.stdout + here.stderr
+    assert "not in the lock file of the merge: humanize 4.1" in here.stdout, here.stdout
+    package.rename(shop.root / "gone")
+    landed = shop.land("drop", *check)
+    assert landed.returncode == 0, landed.stdout + landed.stderr
+    commit, = shop.merges()
+    (shop.root / "gone").rename(package)
+    late = shop.land("more", *check)
+    assert late.returncode == 1 and "changed-files" not in late.stdout, late.stdout
+    assert late.stdout.splitlines()[-1].startswith(f"To go on, merge {commit} into more, fix ")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not run a script by its first line")
+def test_a_program_of_an_earlier_landing_is_part_of_the_merge(shop: Shop) -> None:
+    shop.git("switch", "-qc", "script", "main")
+    (shop.repo / "ci.sh").write_text("#!/bin/sh\nexec python -m pytest -q\n", encoding="utf-8")
+    (shop.repo / "ci.sh").chmod(0o755)
+    shop.commit({})
+    shop.git("switch", "-q", "main")
+    shop.env["PATH"] = os.pathsep.join((os.path.dirname(sys.executable), shop.env["PATH"]))
+    first = shop.land("script", "./ci.sh")
+    assert first.returncode == 0, first.stdout + first.stderr
+    done = shop.land("cents", "./ci.sh")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_uv_project_is_not_tested_without_its_environment(shop: Shop) -> None:
+    shop.commit({"uv.lock": "version = 1\n"})
+    shop.env = {name: value for name, value in shop.env.items()
+                if name not in ("VIRTUAL_ENV", "CONDA_PREFIX")}
+    done = shop.land("cents")
+    assert done.returncode == 2 and "Start with: uv run constructicon-land" in done.stderr
+
+
+def test_the_command_is_not_tried_in_the_folder_of_the_developer(shop: Shop) -> None:
+    shop.branch("own", {"own.py": "import price\nopen('ran.txt', 'w').close()\n"})
+    shop.git("merge", "-q", "own")
+    shop.branch("words", {"note.txt": "words\n"})
+    done = shop.land("words", sys.executable, "-m", "own")
+    assert done.returncode == 1, done.stdout  # It writes into the merge that it tests.
+    assert not (shop.repo / "ran.txt").exists()
 
 
 def test_a_conflict_names_the_file_and_the_way_out(shop: Shop) -> None:
@@ -374,7 +434,8 @@ def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> No
     shop.branch("partly", {"unused.py": "X = 1\n", "price.py": PRICE.format(3) + "\nX = 1\n"})
     named = shop.land("partly")
     assert named.returncode == 0, named.stdout + named.stderr
-    assert "not seen running:\nunused.py" in named.stdout.replace("\r", "")
+    assert "Note: these changed Python files were not seen running:\nunused.py" in (
+        named.stdout.replace("\r", ""))
 
     shop.branch("words", {"README.md": "Tea.\n"})
     words = shop.land("words")
@@ -457,9 +518,18 @@ def test_python_means_python3_where_only_that_exists(
     program = tmp_path / ("python3.exe" if os.name == "nt" else "python3")
     program.touch(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert _program(tmp_path, "main", "python") == "python3"
+    assert _program(tmp_path, ("main",), "python") == "python3"
     with pytest.raises(Unready, match="no program 'pytest'"):
-        _program(tmp_path, "main", "pytest")
+        _program(tmp_path, ("main",), "pytest")
+
+
+def test_poetry_run_takes_the_two_dashes_away(shop: Shop) -> None:
+    shop.branch("words", {"note.txt": "words\n"})
+    done = subprocess.run(
+        [sys.executable, "-B", "-c", START, "words", sys.executable, "-m", "pytest", "-q", "-p",
+         "no:cacheprovider"], cwd=shop.repo, env=shop.env, text=True, stdin=subprocess.DEVNULL,
+        capture_output=True, timeout=240)
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_a_command_that_names_the_working_folder_is_refused(shop: Shop) -> None:
@@ -473,11 +543,18 @@ def test_a_command_that_names_the_working_folder_is_refused(shop: Shop) -> None:
 
 def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:
     for argv, reason in (
-        (("cents", "uv", "run", "pytest"), "put uv first"),
+        (("cents", "uv", "run", "pytest"), "leave out 'uv run' after the --"),
         (("nowhere",), "no branch 'nowhere'"),
         (("cents", "no-such-program"), "no program 'no-such-program'"),
     ):
         done = shop.land(*argv)
+        assert done.returncode == 2 and reason in done.stderr, done.stderr
+    for typed, reason in (
+        ("cents other -- pytest -q", "unknown: other"),
+        ("cents --onto mian -- pytest", "no branch 'mian' to land on"),
+    ):
+        done = subprocess.run([sys.executable, "-B", "-c", START, *typed.split()], cwd=shop.repo,
+                              env=shop.env, text=True, capture_output=True, timeout=240)
         assert done.returncode == 2 and reason in done.stderr, done.stderr
     broken = shop.land("cents", start=DIE_AT.format(patch="land._prepare = None"))
     assert broken.returncode == 2 and "TypeError" in broken.stderr, broken.stderr

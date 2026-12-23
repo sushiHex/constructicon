@@ -115,7 +115,7 @@ def _commit(repo: Path, *names: str) -> str:
         if commit := _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", no=""):
             return commit
     raise Unready(f"there is no branch {names[-1].removeprefix('refs/heads/')!r}" + (
-        "" if names[1:] else ". To land on another branch, use --onto"))
+        "" if names[1:] else " to land on. Name it with --onto"))
 
 
 def _contains(repo: Path, new: str, old: str) -> bool:
@@ -152,8 +152,12 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
         authority, "for-each-ref", "--format=%(objectname)", f"--merged={ours}",
         f"--no-merged={base}", "refs/constructicon/effects")
     branch = target.removeprefix("refs/heads/")
-    if drop:
-        print(f"Dropped: {', '.join(waiting.split()) or f'nothing waits for {branch}'}")
+    if drop and waiting:
+        print(f"Dropped. These are no longer on their way to {branch}. To have one, land it again:")
+        print(_git(authority, "log", "--no-walk", "--format=    %h %s",
+                   *(f"{landed}^2" for landed in waiting.split())))
+    elif drop:
+        print(f"Nothing waits for {branch}.")
     if drop or not waiting:
         _git(authority, "update-ref", target, base, ours or "0" * len(base))
         return base
@@ -178,8 +182,9 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
         merge.ref(version=str(system._register(merge))),
         inputs=gate.definition.inputs, outputs=merge.definition.outputs).definition.body
     assert isinstance(graph, Graph)
+    onto = _git(authority, "rev-parse", target)
     request = str(digest("land", 1, {
-        "target": target, "onto": _git(authority, "rev-parse", target), "candidate": candidate,
+        "target": target, "onto": onto, "candidate": candidate,
         "graph": graph.model_dump(mode="json"),
         "gates": str(world.gates.check_set_hash)}))
     number = 1
@@ -204,7 +209,7 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
         raise Unready(f"run {run} {result.status}: {'; '.join(result.failures.values())}")
     landing = Landing.model_validate(result.outputs["landing"])
     now = str(world.authority.resolve_ref(target))
-    if landing.commit and landing.commit != now:
+    if landing.outcome != "refused" and now != (landing.commit or onto):
         return Landing(outcome="moved")  # The developer dropped it after the run died.
     if landing.outcome == "already landed" and all(
             status == "passed" for _, status, _ in landing.checks):
@@ -213,11 +218,15 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
 
 
 def _show(landing: Landing) -> None:
+    """Say what the checks found. A pass has nothing to say, unless it names idle files."""
     # A check that could not run says nothing about the files that it did not reach.
-    broken = tuple(check for check in landing.checks if check[1] == "infrastructure_error")
+    broken = tuple(check for check in landing.checks
+                   if check[0] == "packages" or check[1] == "infrastructure_error")
     for name, status, detail in broken or landing.checks:
-        if status != "passed" or (name == "changed-files" and detail):
+        if status != "passed":
             print(f"\n{name}: {status}\n{detail.strip()}")
+        elif name == "changed-files" and detail:
+            print(f"\nNote: these changed Python files were {detail.strip()}")
 
 
 def _report(repo: Path, authority: Path, target: str, landing: Landing, fix: str) -> int:
@@ -245,11 +254,13 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, fix: str
     return 0
 
 
-def _program(repo: Path, candidate: str, name: str) -> str:
-    """A program that the branch has is the merge's own; any other is the developer's."""
+def _program(authority: Path, merged: tuple[str, ...], name: str) -> str:
+    """A program that one of the merged commits has is the merge's own; any other is the
+    developer's."""
     if os.path.dirname(name) and not os.path.isabs(name):
-        if ".." not in Path(name).parts and _git(
-                repo, "ls-tree", "--full-tree", candidate, "--", Path(name).as_posix()):
+        if ".." not in Path(name).parts and any(_git(
+                authority, "ls-tree", "--full-tree", commit, "--", Path(name).as_posix())
+                for commit in merged):
             return name
         name = os.path.abspath(name)
     if name == "python" and not shutil.which(name):
@@ -258,7 +269,8 @@ def _program(repo: Path, candidate: str, name: str) -> str:
         raise Unready(f"there is no program {name!r} here. Activate the environment that has "
                       "it, or with uv start with: uv run constructicon-land")
     if Path(found).stem.lower() == "uv":  # It would install the project again in the merge.
-        raise Unready("put uv first: uv run constructicon-land BRANCH -- pytest -q")
+        raise Unready("leave out 'uv run' after the --, and start with it: "
+                      "uv run constructicon-land BRANCH -- pytest -q")
     return found if os.path.dirname(name) else name
 
 
@@ -284,18 +296,21 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
             _prepare(state, common, target, base, base, drop=True)
             return 0
         candidate = _commit(repo, f"refs/heads/{branch}", branch)
-        check = _program(repo, candidate, check[0]), *check[1:]
+        if (repo / "uv.lock").exists() and not (
+                os.environ.get("VIRTUAL_ENV") or os.environ.get("CONDA_PREFIX")):
+            raise Unready("this project uses uv. Start with: uv run constructicon-land")
         # Without the option, a look at the state may rewrite the developer's index.
         if _git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"):
             print("Your uncommitted changes are not part of this check.")
         print(f"Checking the merge of {branch} ({candidate[:12]}) into {onto}. "
-              "The command runs as you, with no sandbox.", flush=True)
+              "The command runs as you, with no sandbox. Its output comes at the end.", flush=True)
         authority = state / "authority.git"
         tip = _prepare(state, common, target, base, candidate)
+        command = _program(authority, (candidate, tip, base), check[0]), *check[1:]
 
         def land(commit: str) -> Landing:
             while (landing := asyncio.run(
-                    _land(state, authority, target, commit, check))).outcome == "moved":
+                    _land(state, authority, target, commit, command))).outcome == "moved":
                 print("The base moved after the interrupted check. Checking again.", flush=True)
             return landing
 
@@ -305,7 +320,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
             if (both := land(base)).commit is None:
                 _show(both)
                 raise Unready(
-                    f"{onto} and {tip[:12]} did not pass together, so nothing can land on them. "
+                    f"Nothing can land until {onto} and {tip[:12]} pass together. "
                     f"The owner of {onto} merges the two and repairs the result there:\n"
                     f"    git merge {tip}\n"
                     f"or gives up every landing that {onto} does not have:\n"
@@ -313,12 +328,16 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
                     f"Then land {branch} with the same command again.")
             tip = both.commit
             _deliver(repo, authority, target, tip)
-        if tip != base:
+            print(f"They pass together, as {tip[:12]}. The merge contains both.", flush=True)
+        elif tip != base:
             print(f"{tip[:12]} landed earlier and is not in {onto} yet, so the merge contains it "
                   "too.", flush=True)
+        # A branch that has it all needs no merge, only the repair.
+        merge = "" if _contains(authority, candidate, tip) else (
+            f"merge {onto if tip == base else tip} into {branch}, ")
         return _report(repo, authority, target, land(candidate),
-                       f"To go on, merge {onto if tip == base else tip} into {branch}, fix what is "
-                       "named above, commit, and type the same command again.")
+                       f"To go on, {merge}fix what is named above, commit, and type the same "
+                       "command again.")
 
 
 def _interrupt(*_: object) -> None:
@@ -335,7 +354,8 @@ def main() -> None:
         with contextlib.suppress(AttributeError):
             stream.reconfigure(errors="replace")  # type: ignore[union-attr]
     parser = argparse.ArgumentParser(
-        prog="constructicon-land", usage="constructicon-land BRANCH [--onto main] -- COMMAND ...\n"
+        prog="constructicon-land", allow_abbrev=False,
+        usage="constructicon-land BRANCH [--onto main] -- COMMAND ...\n"
         "       constructicon-land --drop [--onto main]",
         description="Land a branch only if the exact merge passes your tests.",
         epilog="The command runs as you, with no sandbox. Exit codes: 0 landed, 1 refused, "
@@ -343,10 +363,14 @@ def main() -> None:
     parser.add_argument("branch", nargs="?")
     parser.add_argument("--onto", default="main", help="the branch to land on (default: main)")
     parser.add_argument("--drop", action="store_true",
-                        help="give up the landings that this branch does not have yet")
+                        help="give up the landings that the --onto branch does not have yet")
     argv = sys.argv[1:]
     mark = argv.index("--") if "--" in argv else len(argv)
-    options, check = parser.parse_args(argv[:mark]), tuple(argv[mark + 1:])
+    options, more = parser.parse_known_args(argv[:mark])
+    check = tuple(argv[mark + 1:])
+    if more and check:
+        parser.error(f"unknown: {' '.join(more)}")
+    check = check or tuple(more)  # "poetry run" takes the -- away.
     if options.drop and (options.branch or check):
         parser.error("--drop takes no branch and no command")
     if not options.drop and not (options.branch and check):

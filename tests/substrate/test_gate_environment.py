@@ -37,6 +37,7 @@ PROJECT = ('[project]\nname = "calcdemo"\nversion = "0"\n[project.scripts]\n'
            'build-backend = "{1}"\n')
 HATCHLING = PROJECT.format("hatchling", "hatchling.build")
 SETUPTOOLS = PROJECT.format("setuptools", "setuptools.build_meta")
+LOCK = "[[package]]\nname = 'calcdemo'\nsource = { editable = '.' }\n"
 SCRIPTS = "Scripts" if os.name == "nt" else "bin"
 
 
@@ -48,11 +49,15 @@ class World:
         self.repo = seed_authority(root, files)
         self.base = self._git("rev-parse", "main", cwd=self.repo)
         self._git("clone", "-q", str(self.repo), str(self.checkout), cwd=root)
-        venv.create(root / "venv", with_pip=False)
-        self.scripts = root / "venv" / SCRIPTS
-        self.python = str(self.scripts / ("python.exe" if os.name == "nt" else "python"))
-        self.site = next((root / "venv").glob("**/site-packages"))
+        self.install(root / "venv")
         self.authority = GitAuthority(self.repo, root / "workspaces")
+
+    def install(self, folder: Path) -> None:
+        """Make a new environment, which the next checks use."""
+        venv.create(folder, with_pip=False)
+        self.scripts = folder / SCRIPTS
+        self.python = str(self.scripts / ("python.exe" if os.name == "nt" else "python"))
+        self.site = next(folder.glob("**/site-packages"))
 
     @staticmethod
     def _git(*argv: str, cwd: Path) -> str:
@@ -180,6 +185,18 @@ def test_a_relative_program_is_the_merges_or_the_callers_environment(
     assert world.only({SOURCE: BROKEN}, python, "tests/check.py").status == "failed"
 
 
+def test_a_program_that_the_merge_does_not_have_is_not_taken_from_the_callers_folder(
+    world: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(world.checkout)
+    program = world.checkout / "check.bat"
+    program.write_text("@exit /b 0\n" if os.name == "nt" else "#!/bin/sh\n")
+    program.chmod(0o755)
+    result = world.only({SOURCE: BETTER}, os.path.join(".", "check.bat"))
+    assert result.status == "infrastructure_error", result
+    assert "the merge has no program" in result.detail
+
+
 @pytest.mark.skipif(os.name != "nt", reason="only Windows starts it from the gate's own folder")
 def test_a_relative_script_is_the_merges_not_the_checkouts(
     world: World, monkeypatch: pytest.MonkeyPatch,
@@ -201,7 +218,8 @@ def test_a_python_outside_any_environment_is_replaced_too(
     world.site = Path(asked)
     world.site.mkdir(parents=True)
     world.link()
-    good = world.only({SOURCE: BETTER}, str(base), "tests/check.py")
+    world.record("tool", {"tool.py": "X = 1\n"})  # Its lock file says nothing about these.
+    good = world.only({SOURCE: BETTER, "uv.lock": LOCK}, str(base), "tests/check.py")
     assert good.status == "passed", good.detail
     broken = world.only({SOURCE: BROKEN}, str(base), "tests/check.py")
     assert broken.status == "failed" and "add is broken" in broken.detail
@@ -356,6 +374,64 @@ def test_other_projects_of_the_caller_stay_available(world: World) -> None:
         "tests/check.py": CHECK + "import borrowed, helper\n",
         "tests/data/pyproject.toml": HATCHLING.replace("calcdemo", "borrowed")})
     assert result.status == "passed", result.detail
+
+
+def test_a_folder_of_an_installed_package_is_not_the_merges(world: World) -> None:
+    """Found on FastAPI: uv puts the environment in the checkout, and a package names itself."""
+    world.install(world.checkout / ".venv")
+    world.link()
+    world.record("vendor", {"vendor.pth": "_vendor\n", "_vendor/inner.py": "X = 1\n"})
+    good = world.only({SOURCE: BETTER, "tests/check.py": CHECK + "import inner\n"})
+    assert good.status == "passed", good.detail
+    assert world.only({SOURCE: BROKEN}).status == "failed"
+
+
+def test_a_project_without_code_has_no_copy_that_a_check_could_use(world: World) -> None:
+    """Found on FastMCP, whose top project only names the other ones."""
+    world.link()
+    world.record("workspace", {}, editable=True)
+    assert "workspace is not linked to a folder" in world.refusal()  # No record, no proof.
+    (world.site / "workspace-0.dist-info/RECORD").write_text("workspace-0.dist-info/METADATA,,\n")
+    assert world.only({SOURCE: BETTER}).status == "passed"
+    assert world.only({SOURCE: BROKEN}).status == "failed"
+
+
+def test_a_package_that_the_merge_does_not_lock_is_refused(world: World) -> None:
+    world.link()
+    world.record("humanize", {"humanize.py": "X = 1\n"})
+    with_it = LOCK + "[[package]]\nname = 'humanize'\nversion = '0'\n"
+    assert world.only({SOURCE: BETTER, "uv.lock": with_it}).status == "passed"
+    for lock in (LOCK, with_it.replace("'0'", "'1'")):
+        result = world.only({SOURCE: BETTER, "uv.lock": lock})
+        assert (result.name, result.status) == ("packages", "failed"), result
+        assert "not in the lock file of the merge: humanize 0\n" in result.detail
+    assert "uv.lock of the merge cannot be read" in world.refusal({"uv.lock": "<<<<<<< main\n"})
+
+
+FOLDER: dict[str, Any] = {"dir_info": {}}
+COMMIT = {"vcs_info": {"vcs": "git", "commit_id": "c0ffee"}}
+
+
+@pytest.mark.parametrize(("name", "version", "origin", "locked", "known"), [
+    ("Zope.Interface", "2024.07.04", {}, "name = 'zope-interface'\nversion = '2024.7.4'", True),
+    ("one", "1.0.post1", {}, "name = 'one'\nversion = '1.0-1'", True),
+    ("one", "1.0", {}, "name = 'one'\nversion = '1.0.0'", True),
+    ("one", "1.0", {}, "name = 'one'\nversion = '1.0rc1'", False),
+    ("one", "1.0+cu118", {}, "name = 'one'\nversion = '1.0'", False),
+    ("one", "1", FOLDER, "name = 'one'\nversion = '2'\nsource = { editable = 'one' }", True),
+    ("one", "1", FOLDER, "name = 'one'\nsource = { editable = 'one' }", True),
+    ("one", "1", FOLDER, "name = 'two'\nversion = '1'", False),
+    ("one", "1", COMMIT, "name = 'one'\nversion = '1'\nsource = { git = 'u#c0ffee' }", True),
+    ("one", "1", COMMIT, "name = 'one'\nversion = '1'\nsource = { git = 'u#decade' }", False),
+    ("pip", "26", {}, "name = 'two'\nversion = '1'", True),
+])
+def test_a_lock_file_names_a_package_in_any_usual_spelling(
+    tmp_path: Path, name: str, version: str, origin: dict[str, Any], locked: str, known: bool,
+) -> None:
+    found = [{"name": name, "version": version, "origin": origin}]
+    assert environment._unlocked(found, tmp_path) == []  # Nothing is known without a lock file.
+    (tmp_path / "poetry.lock").write_text(f"[[package]]\n{locked}\n")
+    assert environment._unlocked(found, tmp_path) == ([] if known else [f"{name} {version}"])
 
 
 def test_a_check_without_python_runs_as_it_is(world: World) -> None:

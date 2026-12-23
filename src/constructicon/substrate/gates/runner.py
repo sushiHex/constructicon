@@ -101,14 +101,17 @@ class GateRunner:
             if os.path.dirname(spec.argv[0]) and not os.path.isabs(spec.argv[0]):
                 versions[spec.name] = "a file of the merge"  # The tested tree binds it.
                 continue
-            probe = subprocess.run(
-                [*spec.argv[:3], "--version"] if spec.argv[1:2] == ("-m",) else
-                [spec.argv[0], "--version"],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=30,
-            )
+            # Not in the caller's folder: a module there may be the whole test run.
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
+                probe = subprocess.run(
+                    [*spec.argv[:3], "--version"] if spec.argv[1:2] == ("-m",) else
+                    [spec.argv[0], "--version"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=30,
+                    cwd=empty,
+                )
             versions[spec.name] = probe.stdout.strip()[:200] or probe.stderr.strip()[:200]
         return digest(
             "check-set",
@@ -177,6 +180,9 @@ class GateRunner:
                         shares_history=self._authority.shares_history,
                     )
                 argv, env = environments[python].start(tuple(argv), os.environ)
+            except environment.OtherPackages as exc:
+                return CheckResult(name="packages", status="failed", detail=_bounded(str(exc)),
+                                   elapsed_s=time.monotonic() - started)
             except (environment.Unprovable, ContractViolation, OSError,
                     subprocess.SubprocessError) as exc:
                 return CheckResult(
@@ -185,6 +191,10 @@ class GateRunner:
                     detail=_bounded(f"refused: these checks would not test the merge: {exc}"),
                     elapsed_s=time.monotonic() - started,
                 )
+        if os.path.dirname(argv[0]) and not os.path.isabs(argv[0]):
+            return CheckResult(name=spec.name, status="infrastructure_error",
+                               detail=f"the merge has no program {argv[0]!r}",
+                               elapsed_s=time.monotonic() - started)
         env.update(
             PYTHONDONTWRITEBYTECODE="1",
             TMPDIR=tmp_dir,
