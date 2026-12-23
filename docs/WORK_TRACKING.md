@@ -161,6 +161,15 @@ The newest run of a check decides, even while it is unfinished. Dismissed review
 and the author's own replies do not count. Required checks come from the ruleset
 at capture, which can differ from the one that applied at the merge.
 
+When the Codex connector finds nothing, it leaves a comment and no review. `capture`
+records that comment as `NO_FINDINGS` if it is the connector's only summary, reports
+a completed review of a named commit without findings and says nothing on security.
+The trace gives the number of other connector comments that gave no review. It
+leaves out the connector's routine receipts when the summary could be used. An
+older record still traces and says these comments were not read.
+`capture` knows the connector by the account id that GitHub sets on a comment. It
+cannot see whether someone with write access edited the comment afterwards.
+
 You supply the installed commit. Use `--basis statement` when an operator named
 it and `--basis measured` when a digest was checked elsewhere. The script verifies
 neither. The controller holds only `src/constructicon` and locked wheels. For

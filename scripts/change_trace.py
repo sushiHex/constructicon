@@ -30,6 +30,13 @@ GH = ("gh",)
 PER_PAGE, PAGES, MAX_BYTES = 100, 10, 16 << 20
 LINK = re.compile(r"\b(?:(close[sd]?|fix(?:e[sd])?|resolve[sd]?)|refs?)\b:?\s+"
                   r"(\0\d+(?:,\s*\0\d+)*)", re.IGNORECASE)
+# The Codex connector's account. GitHub puts this id on a comment, so no other account can post
+# as it. The app id proves less: the app also posts for people. Anyone with write access can still
+# edit the comment, and the REST answer does not say who did.
+CONNECTOR = 199175422
+SUMMARY = "<!-- codex-pull-request-review-summary -->"
+RECEIPT = "<!-- codex-review-receipt:v1 -->"
+STATE = re.compile(rf"{SUMMARY}\n<!-- codex-review-state:v1 (.*) -->$", re.MULTILINE)
 # Best to worst. A known contradiction outranks an absence, so none is hidden by one.
 VERDICT = {"exact": "yes", "matching_tree": "the same content under another commit",
            "stale": "an older revision", "missing": "not shown", "mismatch": "not this revision"}
@@ -53,11 +60,26 @@ class Revision(Facts):
 
 class Review(Facts):
     commit: Oid | None
-    state: Literal["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"]
+    # NO_FINDINGS is the connector's clean review. It leaves a comment and no review object.
+    state: Literal["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "NO_FINDINGS"]
     # GitHub also wraps the pull request author's own thread replies in review objects.
     author_kind: Literal["bot", "human", "author"]
     reviewer: Count
     submitted_at: AwareDatetime
+
+
+class Reported(Facts):
+    commit_sha: Oid | None
+    has_any_findings: bool | None
+    has_unresolved_findings: bool | None
+    status: str | None
+
+
+class Summary(Facts):
+    """The state in the connector's one summary comment. Only its code review is evidence."""
+
+    code_review: Reported
+    security_review: Reported
 
 
 class Check(Facts):
@@ -78,6 +100,9 @@ class Record(Facts):
     merge: Revision | None
     merged_at: AwareDatetime | None
     reviews: list[Review]
+    # Connector comments that gave no review. Beside a usable summary, receipts are left out.
+    # Null in a record made before the comments were read.
+    connector_comments_unused: Annotated[int, Field(ge=0)] | None = None
     # The active ruleset is current state, not necessarily what applied at the merge.
     required_checks_at_capture: list[Context]
     required_approvals_at_capture: Annotated[int, Field(ge=0)]
@@ -95,6 +120,11 @@ class Record(Facts):
              "a check repeats or is not required on the head or merge"),
             (all((c.conclusion is None) == (c.completed_at is None) for c in self.checks),
              "conclusion and completed_at disagree"),
+            (("human", "NO_FINDINGS") not in {(r.author_kind, r.state) for r in self.reviews},
+             "a human review has the connector's state"),
+            (self.connector_comments_unused is not None
+             or all(r.state != "NO_FINDINGS" for r in self.reviews),
+             "a clean connector review is recorded but the connector comments were not read"),
         ):
             if not holds:
                 raise ValueError(fault)
@@ -165,6 +195,21 @@ def links(html: str, issues_url: str) -> dict[str, str]:
     return found
 
 
+def finished(body: str) -> tuple[str | None, bool]:
+    """The commit whose review a connector comment reports as finished, and whether it was clean."""
+    stated = STATE.match(body)
+    try:
+        state = Summary.model_validate(parse_json_value(stated[1] if stated else ""))
+    except (ValueError, RecursionError):
+        return None, False
+    code = state.code_review
+    # Any security state, even an unfinished one, is something this script does not judge.
+    if code.status != "completed" or code.commit_sha is None or (
+            set(dict(state.security_review).values()) != {None}):
+        return None, False
+    return code.commit_sha, (code.has_any_findings, code.has_unresolved_findings) == (False, False)
+
+
 def capture(repo: str, number: int) -> bytes:
     root = f"repos/{repo}"
     pull = github(f"{root}/pulls/{number}", "-H", "Accept: application/vnd.github.html+json")
@@ -177,13 +222,30 @@ def capture(repo: str, number: int) -> bytes:
     if pull["merged"]:  # Before a merge, merge_commit_sha names GitHub's test merge.
         sha = pull["merge_commit_sha"]
         merge = {"commit": sha, "tree": github(f"{root}/git/commits/{sha}")["tree"]["sha"]}
+    posted = [(item["user"], item["commit_id"], item["state"], item["submitted_at"])
+              for item in pages(f"{root}/pulls/{number}/reviews") if item["state"] != "PENDING"]
+    said = [(item.get("body") or "", item) for item in pages(f"{root}/issues/{number}/comments")
+            if (item["user"] or {}).get("id") == CONNECTOR]  # GitHub allows a null user here.
+    summaries = [(body, item) for body, item in said if body.startswith(SUMMARY)]
+    usable = False
+    if len(summaries) == 1:  # The connector keeps one summary, so two cannot both be its state.
+        body, item = summaries[0]
+        commit, clean = finished(body)
+        if clean:  # The connector makes its last edit when the review ends.
+            posted.append((item["user"], commit, "NO_FINDINGS", item["updated_at"]))
+        # A review with findings normally has a review object of its own, which is already here.
+        # When none is present, the comment is counted.
+        usable = commit is not None and (CONNECTOR, commit) in {
+            (user["id"], named) for user, named, *_ in posted}
+    # A receipt only says that one review ended without findings, which a usable summary replaces.
+    unused = sum(not (usable and body.startswith((SUMMARY, RECEIPT))) for body, _ in said)
     seen: dict[int, int] = {}
     reviews = [{
-        "commit": item["commit_id"], "state": item["state"], "submitted_at": item["submitted_at"],
-        "reviewer": seen.setdefault(item["user"]["id"], len(seen) + 1),
-        "author_kind": "author" if item["user"]["id"] == pull["user"]["id"]
-        else {"Bot": "bot", "User": "human"}[item["user"]["type"]],
-    } for item in pages(f"{root}/pulls/{number}/reviews") if item["state"] != "PENDING"]
+        "commit": commit, "state": state, "submitted_at": submitted_at,
+        "reviewer": seen.setdefault(user["id"], len(seen) + 1),
+        "author_kind": "author" if user["id"] == pull["user"]["id"]
+        else {"Bot": "bot", "User": "human"}[user["type"]],
+    } for user, commit, state, submitted_at in posted]
     required: dict[str, int | None] = {}
     approvals = 0
     for rule in pages(f"{root}/rules/branches/{quote(pull['base']['ref'], safe='')}"):
@@ -212,7 +274,8 @@ def capture(repo: str, number: int) -> bytes:
         "schema_version": 1, "pull_request": number,
         "issues": links(pull["body_html"] or "", pull["base"]["repo"]["html_url"] + "/issues"),
         "commits": commits, "head": head, "merge": merge, "merged_at": pull["merged_at"],
-        "reviews": reviews, "required_checks_at_capture": list(required),
+        "reviews": reviews, "connector_comments_unused": unused,
+        "required_checks_at_capture": list(required),
         "required_approvals_at_capture": approvals, "checks": checks,
     }, indent=2).encode("ascii") + b"\n"
     parse(raw)
@@ -323,6 +386,11 @@ class Trace:
             stage["detail"] += f"; ignored {len(ignored)}, dismissed or by the pull request author"
             stage["evidence"] += [f"{r.author_kind} {r.state} at {r.commit}: ignored"
                                   for r in ignored]
+        unused = self.record.connector_comments_unused
+        if unused is None:
+            stage["detail"] += "; captured before clean connector reviews were read"
+        elif unused:
+            stage["detail"] += f"; connector comments without a usable result: {unused}"
         return stage
 
     def checks(self) -> dict[str, Any]:

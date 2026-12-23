@@ -118,6 +118,7 @@ def record(world):
         "commits": [revision(world, world.early), head], "head": head,
         "merge": revision(world, world.merge), "merged_at": "2026-01-01T01:00:00Z",
         "reviews": [review(world.head), review(world.head, "human", "APPROVED", reviewer=2)],
+        "connector_comments_unused": 0,
         "required_checks_at_capture": ["unit"], "required_approvals_at_capture": 1,
         "checks": [check(world.head), check(world.merge)],
     }
@@ -198,6 +199,19 @@ def test_the_best_review_is_reported_and_none_is_missing(world, record, trace):
     assert trace(record).review.answer == "missing"
 
 
+def test_an_older_record_still_traces_and_says_what_it_could_not_read(world, record, trace):
+    del record["connector_comments_unused"]
+    note = "captured before clean connector reviews were read"
+    found = trace(record, world.merge)
+    assert found.code == 0
+    assert found.review.answer == "exact" and note in found.review.detail
+    record["reviews"] = []
+    found = trace(record).review
+    assert found.answer == "missing" and note in found.detail
+    record["connector_comments_unused"] = 0
+    assert trace(record).review.detail == "no review was recorded"
+
+
 def test_the_authors_reply_on_the_head_is_not_a_review(world, record, trace):
     record["reviews"] = [review(world.early), review(world.head, "author", minute=5)]
     found = trace(record).review
@@ -239,6 +253,7 @@ def test_approval_follows_each_reviewers_latest_decision(world, record, trace, d
 def test_approval_is_never_inferred(world, record, trace):
     record["required_approvals_at_capture"] = 0
     record["reviews"] = [review(world.head, "bot", "APPROVED"),
+                         review(world.head, "bot", "NO_FINDINGS"),
                          review(world.head, "human", reviewer=2)]
     found = trace(record, world.merge)
     assert (found.merge.answer, found.approval.answer) == ("exact", "missing")
@@ -448,6 +463,10 @@ def damaged(record: dict) -> dict[str, bytes]:
         "short commit": reviewed(commit="abc"),
         "unknown author": reviewed(author_kind="someone"),
         "unknown state": reviewed(state="PENDING"),
+        "connector state from a person": reviewed(state="NO_FINDINGS", author_kind="human"),
+        "connector state without a count": changed(connector_comments_unused=None, reviews=[
+            {**record["reviews"][0], "state": "NO_FINDINGS"}]),
+        "negative count": changed(connector_comments_unused=-1),
         "reviewer is not an ordinal": reviewed(reviewer="someone"),
         "impossible time": reviewed(submitted_at="2026-99-99T25:00:00Z"),
         "time without a zone": changed(merged_at="2026-01-01T01:00:00"),
@@ -524,9 +543,19 @@ PRIVATE = "PRIVATE-login"
 PERSON = {"login": PRIVATE, "html_url": f"https://example.invalid/{PRIVATE}"}
 AUTHOR, BOT, HUMAN = ({**PERSON, "id": 7700000 + number, "type": kind}
                       for number, kind in enumerate(("User", "Bot", "User")))
+CODEX = {"login": "chatgpt-codex-connector[bot]", "id": 199175422, "type": "Bot"}
+# As the connector posts it, with the commit filled in.
+SUMMARY = (
+    '<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":'
+    '{"commit_sha":"COMMIT","has_any_findings":false,"has_unresolved_findings":false,'
+    '"status":"completed"},"security_review":{"commit_sha":null,"has_any_findings":null,'
+    f'"has_unresolved_findings":null,"status":null}}}} -->\n\n<details>\n{PRIVATE}</details>')
+RECEIPT = ("<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues.\n\n"
+           f"**Reviewed commit:** `{PRIVATE}`")
 API = "repos/owner/name"
 SITE = "https://github.example/owner/name"
 RULES = f"{API}/rules/branches/main"
+COMMENTS = f"{API}/issues/7/comments"
 
 
 def issue(number: int, site: str = SITE, kind: str = "issues") -> str:
@@ -541,6 +570,13 @@ def run(identity: int, commit: str, conclusion: str | None = "success", minute: 
             "app": {"id": app, "owner": PERSON}, "conclusion": conclusion,
             "status": "completed" if conclusion else "in_progress", "output": {"text": PRIVATE},
             "completed_at": conclusion and f"2026-01-01T00:{minute:02}:00Z"}
+
+
+def comment(body: str | None, user: dict | None = CODEX, minute: int = 50) -> dict:
+    """The connector posts the comment when a review starts and edits it when the review ends."""
+    return {"id": minute, "user": user, "body": body, "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": f"2026-01-01T{minute // 60:02}:{minute % 60:02}:00Z",
+            "performed_via_github_app": {"id": 1144995, "owner": PERSON}}
 
 
 def requires(ruleset: int, app: int | None) -> dict:
@@ -572,6 +608,7 @@ def api(world, record) -> dict:
             posted(1, BOT, world.early, "COMMENTED"), posted(2, HUMAN, world.head, "APPROVED"),
             posted(3, AUTHOR, world.head, "COMMENTED"), posted(4, HUMAN, world.head, "COMMENTED"),
             posted(5, AUTHOR, world.head, "PENDING")],
+        COMMENTS: [comment(PRIVATE, HUMAN)],
         RULES: [
             {"type": "deletion"}, requires(1, 9), requires(2, 9),
             {"type": "pull_request", "parameters": {"required_approving_review_count": 0}}],
@@ -612,6 +649,7 @@ def test_capture_saves_public_facts_that_trace_accepts(world, record, capture, t
                     review(world.head, "human", "APPROVED", 2, 2),
                     review(world.head, "author", "COMMENTED", 3, 3),
                     review(world.head, "human", "COMMENTED", 4, 2)],
+        "connector_comments_unused": 0,
         "required_checks_at_capture": ["unit / a"], "required_approvals_at_capture": 0,
         "checks": [{**check(world.head, "success", "unit / a", 2),
                     "completed_at": "2026-01-01T00:03:00Z"}],
@@ -623,6 +661,126 @@ def test_capture_saves_public_facts_that_trace_accepts(world, record, capture, t
     again = capture(api(world, record))
     assert again.code == 1 and again.error.startswith("refused: record_exists: ")
     assert found.out.read_bytes() == raw
+
+
+def saved(result: SimpleNamespace) -> bytes:
+    assert (result.code, result.error) == (0, "")
+    raw = result.out.read_bytes()
+    result.out.unlink()
+    return raw
+
+
+@pytest.mark.parametrize(("where", "minute", "answer", "late"), [
+    ("head", 61, "exact", True), ("early", 50, "stale", False),
+    ("twin", 50, "matching_tree", False)])
+def test_a_clean_connector_review_counts_like_a_review_object(
+    world, record, capture, trace, where, minute, answer, late,
+):
+    commit = getattr(world, where)
+    raw = saved(capture(api(world, record) | {f"{API}/pulls/7/reviews": [], COMMENTS: [
+        comment(SUMMARY.replace("COMMIT", commit), minute=minute)]}))
+    assert json.loads(raw)["reviews"] == [review(commit, "bot", "NO_FINDINGS", minute)]
+    assert not any(text in raw for text in (PRIVATE.encode(), b"codex", b"199175422"))
+    found = trace(raw).review
+    assert found.answer == answer and "without a usable result" not in found.detail
+    assert ("submitted after the merge" in found.detail) == late
+    assert found.evidence[0].startswith(f"bot NO_FINDINGS at {commit}")
+
+
+@pytest.fixture
+def heard(world, record, monkeypatch):
+    """The real capture over these connector comments, with the answers of ``gh`` in memory."""
+
+    answers = api(world, record) | {f"{API}/pulls/7/reviews": [], RULES: []}
+    monkeypatch.setattr(change_trace, "github", lambda path, *_: answers[path])
+    monkeypatch.setattr(change_trace, "pages", answers.__getitem__)
+
+    def captured(*bodies: str) -> bytes:
+        answers[COMMENTS] = [comment(body.replace("COMMIT", world.head) or None, minute=minute)
+                             for minute, body in enumerate(bodies, 1)]
+        return change_trace.capture("owner/name", 7)
+
+    return captured
+
+
+def test_an_unusable_connector_comment_is_counted_and_never_evidence(world, heard, trace):
+    empty = SUMMARY[SUMMARY.index('{"commit_sha":null'):SUMMARY.index("} -->")]
+    found = SUMMARY[SUMMARY.index('{"commit_sha":"COMMIT"'):SUMMARY.index(',"security_review"')]
+    changes = [
+        # The code review is clean, and the security review has findings, is running or failed.
+        (empty, found.replace("false", "true")),
+        (empty, empty.replace('"status":null', '"status":"running"')),
+        (empty, empty.replace('"status":null', '"status":"failed"')),
+        ('{"code_review"', '{"partial":true,"code_review"'), ("null}} -->", "null}} --> partial"),
+        ('"completed"', '"running"'), ('"completed"', '"failed"'), ('"completed"', "null"),
+        ('"COMMIT"', "null"), ("COMMIT", world.head[:10]),
+        # Findings that no review object holds, and two answers that contradict each other.
+        ("false", "true"), ('any_findings":false', 'any_findings":true'),
+        ('unresolved_findings":false', 'unresolved_findings":true'),
+        ("false", "null"), ("false", "0"), ('"status":"completed"', '"state":"completed"'),
+        ('"status":"completed"', '"status":"completed","partial":true'),
+        ('"status":"completed"', '"status":"running","status":"completed"'),
+        ('"security_review"', '"other_review"'), ("null}}", "null}"), (":v1 ", ":v2 "),
+        ('"completed"', "[" * 9999),
+        ("-->\n<!--", "-->\n\n<!--"), ("<!-- codex-pull", "> <!-- codex-pull"),
+        (SUMMARY, "**Reviewed commit:** `COMMIT`"), (SUMMARY, "")]
+    assert all(old in SUMMARY for old, _ in changes)
+    for change in changes:  # One at a time, because two summaries are refused for that alone.
+        raw = heard(SUMMARY.replace(*change))
+        saw = json.loads(raw)
+        assert (saw["reviews"], saw["connector_comments_unused"]) == ([], 1), change
+    stage = trace(raw).review
+    assert stage.answer == "missing"
+    assert stage.detail.endswith("; connector comments without a usable result: 1")
+
+
+@pytest.mark.parametrize(("bodies", "reviews", "unused"), [
+    ([RECEIPT, SUMMARY, RECEIPT], 1, 0),
+    ([RECEIPT, RECEIPT], 0, 2),
+    ([RECEIPT, SUMMARY.replace('"completed"', '"running"')], 0, 2),
+    # Any other connector comment is still counted, and so is a receipt of an unknown version.
+    ([SUMMARY, "Codex could not start a review."], 1, 1),
+    ([SUMMARY, RECEIPT.replace(":v1", ":v2")], 1, 1),
+    # Two summaries are no evidence, whatever each of them says.
+    ([SUMMARY, SUMMARY], 0, 2),
+    ([SUMMARY, SUMMARY.replace(":v1", ":v2"), RECEIPT], 0, 3),
+])
+def test_only_one_usable_summary_replaces_the_receipts(world, heard, bodies, reviews, unused):
+    found = json.loads(heard(*bodies))
+    assert [(item["commit"], item["state"]) for item in found["reviews"]] == (
+        [(world.head, "NO_FINDINGS")] * reviews)
+    assert found["connector_comments_unused"] == unused
+
+
+def test_the_same_text_from_another_account_is_ignored(world, record, capture):
+    users = [HUMAN, BOT, AUTHOR, {**CODEX, "id": 7700009},
+             {**CODEX, "id": 7700009, "type": "User"}, None]
+    found = json.loads(saved(capture(api(world, record) | {
+        f"{API}/pulls/7/reviews": [], COMMENTS: [
+            comment(SUMMARY.replace("COMMIT", world.head), user, minute)
+            for minute, user in enumerate(users, 1)]})))
+    assert (found["reviews"], found["connector_comments_unused"]) == ([], 0)
+
+
+def test_connector_findings_are_read_from_the_review_object(world, record, capture, trace):
+    answers = api(world, record)
+    held = {**answers[f"{API}/pulls/7/reviews"][0], "user": CODEX}
+    summary = comment(SUMMARY.replace("false", "true").replace("COMMIT", world.early))
+    receipt = comment(RECEIPT, minute=51)
+    answers |= {f"{API}/pulls/7/reviews": [held], COMMENTS: [summary, receipt]}
+    raw = saved(capture(answers))
+    found = json.loads(raw)
+    assert found["reviews"] == [review(world.early, minute=1)]
+    assert found["connector_comments_unused"] == 0 and trace(raw).review.answer == "stale"
+    # A later clean review of the head is newer evidence from the same reviewer.
+    answers[COMMENTS] = [comment(SUMMARY.replace("COMMIT", world.head))]
+    raw = saved(capture(answers))
+    assert json.loads(raw)["reviews"] == [
+        review(world.early, minute=1), review(world.head, "bot", "NO_FINDINGS", 50)]
+    assert trace(raw).review.answer == "exact"
+    # Another reviewer's object does not hold the connector's findings.
+    held["user"], answers[COMMENTS] = BOT, [summary, receipt]
+    assert json.loads(saved(capture(answers)))["connector_comments_unused"] == 2
 
 
 def test_an_unfinished_rerun_replaces_an_older_success(world, record, capture, trace):

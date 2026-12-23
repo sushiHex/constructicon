@@ -25,9 +25,10 @@ another folder. `capture()` now refuses that by name before it creates a file.
 The entry used to judge the operator's own inputs only after activation. The same
 check now also runs alone, before boot, as
 [`--check-only`](../scripts/ops/README.md#source-review-after-activation).
+
 After a source claim, losing the operator left a cleanup that only Python could
 call. [`--cleanup`](../scripts/ops/README.md#source-review-after-activation) now runs
-it from the retained claim and captures. It can run again while a guest turn ends.
+it from the retained claim and captures. If a guest turn still runs, run it again later.
 
 [A rehearsal](../tests/test_source_review_window.py) runs the operator's commands
 after activation in real processes, and both cleanups after operator loss. SSH,
@@ -40,6 +41,15 @@ After a source claim, the withdrawal backstop alone is not enough to park. It do
 not remove a permit or close the guest window. Still unproven: the real guest's
 folders and ownership, a real credential, and the model turn. #658 records a
 traceback that the service can write before its refusal.
+
+## The change trace reads clean connector reviews (#654)
+
+When the connector finds nothing, it edits one summary comment and creates no
+review. `capture` read only reviews, so it called reviewed changes unreviewed.
+It now records that summary as `NO_FINDINGS` for the commit it names. The table
+below is corrected: #646 was reviewed at its final head, and #647 at the commit
+before it. The connector is recognised by its account id, not its name. An older
+record still traces and says that these comments were not read.
 
 ## The required test run is split over four jobs
 
@@ -69,8 +79,8 @@ has the commands. Against an installation that an operator stated as `607bc8b`:
 | Change | Review | Controller | Changed paths outside the controller |
 | --- | --- | --- | --- |
 | #645 | `stale`: it covered an earlier commit, and 12 paths changed after it | `exact` | 12 of 20 |
-| #646 | `missing` | `matching_tree`: the change contains nothing the controller installs | 7 of 7 |
-| #647 | `missing` | `stale`: the installed content differs | 2 of 3 |
+| #646 | `exact`: it names the final head | `matching_tree`: the change contains nothing the controller installs | 7 of 7 |
+| #647 | `stale`: one path changed after it | `stale`: the installed content differs | 2 of 3 |
 
 The installed commit does not show whether the outside paths, such as operator
 scripts, were delivered. Checks are `matching_tree` for all three: `qualify` and
