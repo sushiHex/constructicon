@@ -234,7 +234,7 @@ matrix entries:
 
 | Check | Required successful evidence |
 | --- | --- |
-| `verify-complete` | `windows-discovery`, all four `verify` shards with receipts that agree, and every entry of the portable `mutations` matrix (including the host-artifact inventory) |
+| `verify-complete` | `windows-discovery`, all four `verify` shards with receipts that agree (one unsplit shard after a merge), and every entry of the portable `mutations` matrix (including the host-artifact inventory) |
 | `qualify` | The unconditional hosted-runner qualification job, including evidence publication |
 | `containment` | Successful exact-base classification and either successful docs validation with physical lanes skipped, or all four successful physical lanes with docs validation skipped |
 
@@ -257,6 +257,11 @@ shards would narrow each one alike. A shard therefore refuses to run unless
 `PYTEST_ADDOPTS` is unset or empty. A shard without a receipt fails its own job,
 even if pytest exited with code 0. Each shard log lists the count and digest of
 every share, so different receipts can be traced to a share.
+
+Four processes cannot show that one test file needs or breaks another. A pull
+request can therefore pass although the suite fails in one process. After the
+merge, the push to `main` runs the whole suite as `--shard 1/1`, in one process
+and in the usual order, and reports such a failure there.
 
 Required-check configuration is a separate repository setting, not established
 by these workflow bytes. [PR #202](https://github.com/sushiHex/constructicon/pull/202)

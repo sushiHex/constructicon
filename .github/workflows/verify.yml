@@ -97,10 +97,12 @@ jobs:
     if: needs.classify.outputs.scope == 'full'
     # Every shard runs every step here. It collects the whole suite, runs every
     # fourth test file and publishes a receipt; all four receipts must agree.
+    # After a merge one shard runs the whole suite in one process, which still
+    # finds a test that needs or breaks another file.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(github.event_name == 'push' && '[1]' || '[1, 2, 3, 4]') }}
     outputs:
       shard-1: ${{ steps.suite.outputs.shard-1 }}
       shard-2: ${{ steps.suite.outputs.shard-2 }}
@@ -292,7 +294,9 @@ jobs:
             full)
               # Before the job results, so that a failed shard is named too.
               agreed=yes
-              for number in 1 2 3 4; do
+              shards="1 2 3 4"
+              if [ "$GITHUB_EVENT_NAME" = push ]; then shards=1; fi
+              for number in $shards; do
                 receipt="SHARD_$number"
                 if [ -z "${!receipt}" ]; then
                   agreed=no

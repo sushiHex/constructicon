@@ -55,6 +55,8 @@ class _Shard:
             raise pytest.UsageError(f"--shard {name}: expected K/N with 1 <= K <= N")
         self.number, self.total = int(spec[1]), int(spec[2])
         self.shares, self.ran = {}, []
+        # Hidden from the tests and their children, so that only this class writes there.
+        self.output = os.environ.pop("GITHUB_OUTPUT", os.devnull)
 
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, items):
@@ -83,5 +85,5 @@ class _Shard:
         print(f"{name} receipt: {receipt}")
         for number, tests in self.shares.items():
             print(f"  share {number}: {len(tests)} tests, {_digest(tests)}")
-        with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a", encoding="utf-8") as output:
+        with open(self.output, "a", encoding="utf-8") as output:
             print(f"shard-{self.number}={receipt}", file=output)

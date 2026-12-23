@@ -62,12 +62,13 @@ def test_every_shard_receipt_reaches_the_aggregate() -> None:
     job, gate = _verify_job(), _portable_gate()
     # Without fail-fast: false one failed shard cancels the others, which then name no fault.
     assert ("    strategy:\n      fail-fast: false\n      matrix:\n"
-            f"        shard: [{', '.join(SHARDS)}]\n    outputs:\n") in job
+            "        shard: ${{ fromJSON(github.event_name == 'push' && '[1]' || "
+            f"'[{', '.join(SHARDS)}]') }}}}\n    outputs:\n") in job
     assert re.findall(r"^      (shard-\d+): (.+)$", job, re.M) == [
         (f"shard-{n}", f"${{{{ steps.suite.outputs.shard-{n} }}}}") for n in SHARDS]
     assert re.findall(r"^          (SHARD_\d+): (.+)$", gate, re.M) == [
         (f"SHARD_{n}", f"${{{{ needs.verify.outputs.shard-{n} }}}}") for n in SHARDS]
-    assert f"              for number in {' '.join(SHARDS)}; do\n" in gate
+    assert f'              shards="{" ".join(SHARDS)}"\n' in gate
 
 
 def test_a_shard_without_its_own_receipt_fails_its_own_job_by_name() -> None:
@@ -120,7 +121,7 @@ def _run_portable_gate(results: dict[str, str]) -> subprocess.CompletedProcess[s
 
 def _successful_results(scope: str) -> dict[str, str]:
     return {
-        "CLASSIFICATION": "success", "SCOPE": scope,
+        "GITHUB_EVENT_NAME": "pull_request", "CLASSIFICATION": "success", "SCOPE": scope,
         "DOCS": "success" if scope == "docs" else "skipped",
         **dict.fromkeys(("WINDOWS_DISCOVERY", "VERIFY", "MUTATIONS"),
                         "skipped" if scope == "docs" else "success"),
@@ -172,6 +173,17 @@ def test_portable_gate_names_every_absent_receipt_even_when_the_job_failed() -> 
         **_successful_results("full"), "VERIFY": "failure", **{f"SHARD_{n}": "" for n in SHARDS}})
     assert completed.returncode != 0 and completed.stdout == ""
     assert completed.stderr.splitlines() == [f"shard {n} published no receipt" for n in SHARDS]
+
+
+@pytest.mark.parametrize(("event", "receipt", "accepted"), [
+    ("push", RECEIPT, True), ("push", "", False),
+    ("pull_request", RECEIPT, False), ("", RECEIPT, False)])
+def test_only_a_push_may_have_one_shard(event: str, receipt: str, accepted: bool) -> None:
+    """One shard is the whole suite in one process. A pull request always needs all four."""
+    completed = _run_portable_gate({
+        **_successful_results("full"), "GITHUB_EVENT_NAME": event,
+        **{f"SHARD_{n}": "" for n in SHARDS}, "SHARD_1": receipt})
+    assert (completed.returncode == 0) is accepted, completed.stderr
 
 
 @pytest.mark.parametrize("scope", ["", "unknown", "DOCS"])

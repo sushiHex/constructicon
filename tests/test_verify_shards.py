@@ -147,6 +147,14 @@ def test_a_test_that_ends_the_process_leaves_exit_code_0_but_no_receipt(project:
     assert code == 0 and published == "", output
 
 
+def test_the_tests_of_a_shard_cannot_reach_the_receipt_file(project: Path) -> None:
+    (project / "tests" / "nested" / "test_a.py").write_text(
+        "import os\ndef test_hidden(): assert 'GITHUB_OUTPUT' not in os.environ\n",
+        encoding="utf-8")
+    code, _, published, output = _pytest(project, "--shard", "1/3")
+    assert code == 0 and published.startswith("shard-1="), output
+
+
 @pytest.mark.parametrize("name", ["0/3", "4/3", "1", "1/0", "a/b", "-1/3", ""])
 def test_a_malformed_shard_is_refused(project: Path, name: str) -> None:
     code, ran, published, output = _pytest(project, f"--shard={name}")

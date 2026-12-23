@@ -24,8 +24,9 @@ test file and publish a receipt over all four shares. `verify-complete` refuses
 unless the four receipts agree, so a missing or differently divided share blocks
 the merge and is named. [The CI guide](M8_CI.md#stable-merge-checks) has the
 rule and its limit: equal receipts do not prove that the collection was complete.
-Plain `uv run verify` still runs the whole suite. The pull request holds the
-measured times.
+Four processes cannot show that one test file breaks another, so the push to
+`main` still runs the whole suite in one process. Plain `uv run verify` does too.
+The pull request holds the measured times.
 
 ## Helper scripts refuse bad input early (#653)
 
