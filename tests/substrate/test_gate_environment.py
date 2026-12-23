@@ -247,7 +247,26 @@ def test_a_link_out_of_any_repository_is_refused(world: World) -> None:
 def test_a_workspace_inside_the_checkout_is_refused(world: World) -> None:
     world.link()
     world.authority = GitAuthority(world.repo, world.checkout / "workspaces")
-    assert "inside the working copy" in world.refusal()
+    assert "is inside a working copy" in world.refusal()
+
+
+def test_a_clone_that_is_behind_and_ahead_is_still_the_merges_own(world: World) -> None:
+    """Found on a public project: the clone lacked the newest commit, so its code was used."""
+    world.link()
+    (world.site / "calcdemo-0.dist-info/METADATA").write_text(
+        "Metadata-Version: 2.1\nName: another-name\nVersion: 0\n")
+    world._git("-c", "user.name=t", "-c", "user.email=t@test.invalid", "commit", "-q",
+               "--allow-empty", "-m", "only here", cwd=world.checkout)
+    world.base = push_to_main(world.repo, {"note.txt": "only there\n"}, "newer")
+    good = world.only({SOURCE: BETTER})
+    assert good.status == "passed", good.detail
+    assert world.only({SOURCE: BROKEN}).status == "failed"
+
+
+def test_a_working_copy_that_git_cannot_read_is_refused(world: World) -> None:
+    world.link()
+    (world.checkout / ".git/HEAD").write_text("damaged\n")
+    assert "rev-list" in world.refusal()
 
 
 def test_other_projects_of_the_caller_stay_available(world: World) -> None:

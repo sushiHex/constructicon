@@ -16,6 +16,7 @@ distribution's metadata, such as its entry points, stays the caller's.
 from __future__ import annotations
 
 import ast
+import functools
 import json
 import os
 import re
@@ -133,11 +134,17 @@ def python_of(argv: tuple[str, ...]) -> Path | None:
 
 
 def build(python: Path, merge: Path, folder: Path, *,
-          is_ours: Callable[[Path], bool]) -> GateEnvironment:
-    """Make the environment in ``folder``. ``is_ours`` knows the merge's repository."""
-    if (top := _repository(merge.parent)) and is_ours(top):
-        raise Unprovable(f"the workspace folder is inside the working copy {top}, where a tool "
-                         "can find configuration that is not the merge's")
+          shares_history: Callable[[Path], bool]) -> GateEnvironment:
+    """Make the environment in ``folder``. The callback knows the merge's repository."""
+    known = functools.cache(shares_history)
+
+    def is_ours(place: Path) -> bool:
+        top = _repository(place)
+        return top is not None and known(top)
+
+    if is_ours(merge.parent):
+        raise Unprovable(f"the workspace folder {merge.parent} is inside a working copy, where "
+                         "a tool can find configuration that is not the merge's")
     clean = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
     described = json.loads(_run([str(python), "-c", _DESCRIBE], clean, folder.parent))
     sites = [Path(site) for site in described["sites"]]
@@ -196,15 +203,17 @@ def _links(found: list[dict[str, Any]], sites: list[Path], merge: Path,
 def _is_mine(dist: dict[str, Any], declared: dict[str, list[Path]], merge: Path,
              is_ours: Callable[[Path], bool]) -> bool:
     """Whether a distribution was made from a project of the merge."""
-    if "dir_info" in dist["origin"] and is_ours(
-            Path(url2pathname(urlsplit(dist["origin"]["url"]).path))):
+    folders = declared.get(_normal(dist["name"]), [])
+    local = dist["origin"].get("dir_info")
+    if local is not None and ((folders and local.get("editable")) or is_ours(
+            Path(url2pathname(urlsplit(dist["origin"]["url"]).path)))):
         return True
-    # A nested project file can be a test's fixture that borrows a real name, so it
-    # counts only when the merge also has code of that distribution beside it.
-    return any(folder == merge or any((folder / place / file).is_file()
-                                      for place in ("", "src")
-                                      for file in dist["files"] if file.endswith(".py"))
-               for folder in declared.get(_normal(dist["name"]), ()))
+    # A nested project file can be a test's fixture that borrows the name of an installed
+    # package, so it counts only when the merge has code of that package beside it.
+    code = [file for file in dist["files"] if file.endswith(".py")]
+    return merge in folders or any(
+        (folder / place / file).is_file()
+        for folder in folders for place in ("", "src") for file in code)
 
 
 def _linked_folders(site: Path) -> Iterator[tuple[Path, Path]]:

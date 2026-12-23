@@ -380,10 +380,15 @@ class GitAuthority:
         )
         return result.returncode == 0
 
-    def is_checkout(self, folder: Path, commit: GitSha) -> bool:
-        """Whether ``folder`` is in a repository that has ``commit``."""
-        return folder.is_dir() and self._run(
-            "cat-file", "-e", f"{commit}^{{commit}}", cwd=folder, check=False).returncode == 0
+    def shares_history(self, checkout: Path) -> bool:
+        """Whether a working copy began with a commit of this repository.
+
+        Its newest commits prove nothing, because a clone can be behind or ahead.
+        A working copy that Git cannot read raises: nobody may guess whose it is.
+        """
+        first = self._run("rev-list", "--max-parents=0", "HEAD", cwd=checkout).stdout.split()
+        return any(self._run("cat-file", "-e", commit, check=False).returncode == 0
+                   for commit in first)
 
     # -- read snapshots (exported trees) --------------------------------------
 

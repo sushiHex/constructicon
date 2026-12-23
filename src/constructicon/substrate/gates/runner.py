@@ -33,6 +33,7 @@ from typing import cast
 
 from constructicon.core.address import GitSha
 from constructicon.core.effect import AttestationDraft, CheckResult
+from constructicon.core.errors import ContractViolation
 from constructicon.core.gates import MergeEvaluation as MergeEvaluation
 from constructicon.core.identity import Digest, digest
 from constructicon.core.journal import Journal
@@ -152,7 +153,7 @@ class GateRunner:
     # -- the check run --------------------------------------------------------
 
     def _run_check(
-        self, spec: CheckSpec, snapshot: ReadSnapshot, tmp_dir: str, base: GitSha,
+        self, spec: CheckSpec, snapshot: ReadSnapshot, tmp_dir: str,
         environments: dict[Path, environment.GateEnvironment],
     ) -> CheckResult:
         started = time.monotonic()
@@ -166,10 +167,11 @@ class GateRunner:
                     merge = Path(snapshot.path).absolute()
                     environments[python] = environment.build(
                         python, merge, merge.parent / f"env{len(environments)}",
-                        is_ours=lambda folder: self._authority.is_checkout(folder, base),
+                        shares_history=self._authority.shares_history,
                     )
                 argv, env = environments[python].start(tuple(argv), os.environ)
-            except (environment.Unprovable, OSError, subprocess.SubprocessError) as exc:
+            except (environment.Unprovable, ContractViolation, OSError,
+                    subprocess.SubprocessError) as exc:
                 return CheckResult(
                     name=spec.name,
                     status="infrastructure_error",
@@ -256,10 +258,10 @@ class GateRunner:
         try:
             before = self._authority.content_digest(snapshot.path)
             environments: dict[Path, environment.GateEnvironment] = {}
-            with tempfile.TemporaryDirectory() as tmp_dir:
+            # A process that a check left behind can still hold a file here.
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
                 for spec in self._checks:
-                    checks.append(self._run_check(
-                        spec, snapshot, tmp_dir, subject.expected_base, environments))
+                    checks.append(self._run_check(spec, snapshot, tmp_dir, environments))
             after = self._authority.content_digest(snapshot.path)
             if after != before:
                 checks.append(
