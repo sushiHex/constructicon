@@ -30,6 +30,16 @@ def dying(path):
 {patch}
 land.main()
 """
+DIE_AFTER_ONE_REFERENCE = """
+import os
+from constructicon.api import land
+git = land._git
+def dying(cwd, *argv, **named):
+    done = git(cwd, *argv, **named)
+    return os._exit(9) if argv[0] == 'update-ref' else done
+land._git = dying
+land.main()
+"""
 CHECK = (sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider")
 PRICE = "def price(item):\n    return {{'tea': {0}}}[item]\n"
 PRICE_TEST = "from price import price\n\n\ndef test_tea():\n    assert price('tea') == {0}\n"
@@ -96,6 +106,11 @@ class Shop:
             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
             timeout=240)
 
+    def drop(self, start: str = START) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-B", "-c", start, "--drop"], cwd=self.repo, env=self.env, text=True,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=240)
+
     def merges(self) -> list[str]:
         """The merge commits that the private repository has on its main branch."""
         authority, = self.root.glob(".constructicon/land/*/authority.git")
@@ -113,21 +128,40 @@ def test_the_second_of_two_branches_that_break_together_is_refused(shop: Shop) -
     assert first.returncode == 0, first.stdout + first.stderr
     commit, = shop.merges()
     assert f"git merge --ff-only {commit}" in first.stdout
-    assert "with no sandbox" in first.stdout and "may not cover" in first.stdout
-    assert "waits" not in first.stdout
+    assert "with no sandbox" in first.stdout and "does not prove" in first.stdout
+    assert "landed earlier" not in first.stdout
 
     # The developer has not taken the first one yet, and it counts all the same.
     second = shop.land("basket")
     assert second.returncode == 1, second.stdout + second.stderr
     assert "assert 600 == 6" in second.stdout and "Not landed" in second.stdout
-    assert f"{commit[:12]} landed earlier and waits for you" in second.stdout
+    assert f"{commit[:12]} landed earlier and is not in main yet" in second.stdout
+    assert f"merge {commit} into basket" in second.stdout.splitlines()[-1]
     assert (shop.git("rev-parse", "main"), shop.git("for-each-ref", "refs/heads")) == before
     assert shop.git("status", "--porcelain") == ""
 
     shop.git("merge", "-q", "--ff-only", commit)
     assert shop.merges() == [commit]
-    assert shop.land("basket").returncode == 1
+    third = shop.land("basket")
+    assert third.returncode == 1 and "merge main into basket" in third.stdout, third.stdout
     shop.git("merge", "-q", "--no-edit", "basket")  # Git alone accepts it.
+
+
+@pytest.mark.parametrize("main_is", ["here", "in another worktree", "nowhere"])
+def test_the_printed_command_takes_the_landing(shop: Shop, main_is: str) -> None:
+    here = shop.repo
+    if main_is == "in another worktree":
+        here = shop.root / "agent"
+        shop.git("worktree", "add", "-q", "--detach", str(here), "main")
+    elif main_is == "nowhere":
+        shop.git("switch", "-q", "basket")
+    landed = shop.land("cents", cwd=here)
+    assert landed.returncode == 0, landed.stdout + landed.stderr
+    git, *take = shlex.split(landed.stdout.strip().splitlines()[-1])
+    assert git == "git"
+    shop.git(*take, cwd=here)
+    assert [shop.git("rev-parse", "main")] == shop.merges()
+    assert shop.git("status", "--porcelain") == shop.git("status", "--porcelain", cwd=here) == ""
 
 
 def test_a_repeated_landing_and_a_second_worktree_share_one_history(shop: Shop) -> None:
@@ -190,13 +224,33 @@ def test_a_landing_that_the_developer_never_heard_of_is_delivered(shop: Shop, pa
     assert shop.merges() == [commit]
 
 
-def test_a_main_that_leaves_a_landing_behind_is_never_followed_silently(shop: Shop) -> None:
+def test_a_late_answer_names_the_newest_landing(shop: Shop) -> None:
+    died = shop.land("cents", start=DIE_AT.format(patch="land.SqliteJournal = dying"))
+    assert died.returncode == 9, died.stdout + died.stderr
+    shop.branch("words", {"note.txt": "words\n"})
+    assert shop.land("words").returncode == 0
+    newest, _ = shop.merges()
+    done = shop.land("cents")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Finishing the run that was interrupted." in done.stdout
+    assert f"\nLanded on refs/constructicon/main: {newest}\n" in done.stdout
+    assert f"git merge --ff-only {newest}" in done.stdout
+    assert shop.git("rev-parse", "refs/constructicon/main") == newest == shop.merges()[0]
+
+
+def test_work_on_main_is_checked_together_with_a_landing_that_waits(shop: Shop) -> None:
     assert shop.land("cents").returncode == 0
     commit, = shop.merges()
     shop.commit({"note.txt": "work on main\n"})
-    stopped = shop.land("basket")
-    assert stopped.returncode == 2 and f"git merge {commit}" in stopped.stderr
-    shop.git("merge", "-q", "--no-edit", commit)
+    ours = shop.git("rev-parse", "main")
+    done = shop.land("basket")
+    assert done.returncode == 1 and "assert 600 == 6" in done.stdout, done.stdout + done.stderr
+    assert "Checking the two together first." in done.stdout
+    both, first = shop.merges()  # A refused branch does not undo what passed before it.
+    assert first == commit and f"merge {both} into basket" in done.stdout
+    assert shop.git("rev-parse", "main") == ours
+    shop.git("merge", "-q", "--ff-only", "refs/constructicon/main")
+    assert shop.git("rev-parse", "main") == both
     assert shop.land("basket").returncode == 1
     # A refusal landed nothing, so a rewritten main is only a new base.
     shop.git("commit", "-q", "--amend", "-m", "again")
@@ -207,26 +261,45 @@ def test_the_advice_works_when_the_landing_was_never_delivered(shop: Shop) -> No
     died = shop.land("cents", start=DIE_AT.format(patch="land._report = lambda *_: os._exit(9)"))
     assert died.returncode == 9, died.stdout + died.stderr
     commit, = shop.merges()
-    shop.commit({"note.txt": "work on main\n"})
-    stopped = shop.land("basket")
-    assert stopped.returncode == 2 and f"git merge {commit}" in stopped.stderr, stopped.stderr
+    shop.commit(BASKET)
+    shop.branch("words", {"note.txt": "words\n"})
+    stopped = shop.land("words")
+    assert stopped.returncode == 2 and "assert 600 == 6" in stopped.stdout, stopped.stdout
+    assert f"git merge {commit}" in stopped.stderr, stopped.stderr
+    assert shop.merges() == [commit]
     shop.git("merge", "-q", "--no-edit", commit)
+    shop.commit({"test_basket.py": BASKET["test_basket.py"].replace("6", "600")})
+    assert shop.land("words").returncode == 0
 
 
 def test_a_landing_that_was_dropped_is_not_offered_again(shop: Shop) -> None:
     died = shop.land("cents", start=DIE_AT.format(patch="land.SqliteJournal = dying"))
     assert died.returncode == 9, died.stdout + died.stderr
     dropped, = shop.merges()
-    shop.commit({"note.txt": "work on main\n"})
-    stopped = shop.land("basket")
-    drop = shlex.split(stopped.stderr.strip().splitlines()[-1])
-    assert stopped.returncode == 2 and drop[0] == "git" and "update-ref" in drop, stopped.stderr
-    shop.git(*drop[1:])
+    shop.commit(BASKET)
+    shop.branch("words", {"note.txt": "words\n"})
+    stopped = shop.land("words")
+    assert stopped.returncode == 2, stopped.stdout + stopped.stderr
+    assert "\n    constructicon-land --drop\n" in stopped.stderr, stopped.stderr
+    assert shop.git("rev-parse", "refs/constructicon/main") == dropped
+    assert shop.drop().stdout == f"Dropped: {dropped}\n"
+    assert shop.git("for-each-ref", "refs/constructicon") == ""  # Nobody can take it by mistake.
+    assert shop.drop().stdout == "Dropped: nothing waits for main\n"
+    # The run that died had passed. Its branch does not pass on what main has now.
     done = shop.land("cents")
-    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.returncode == 1 and "assert 600 == 6" in done.stdout, done.stdout + done.stderr
+    assert dropped not in done.stdout and shop.merges() == []
+    assert shop.land("words").returncode == 0
+
+
+def test_a_drop_that_dies_halfway_drops_nothing(shop: Shop) -> None:
+    assert shop.land("cents").returncode == 0
     commit, = shop.merges()
-    assert commit != dropped and dropped not in done.stdout
-    shop.git("merge", "-q", "--ff-only", commit)
+    assert shop.drop(DIE_AFTER_ONE_REFERENCE).returncode == 9
+    assert shop.land("basket").returncode == 1
+    assert [shop.git("rev-parse", "refs/constructicon/main")] == shop.merges() == [commit]
+    assert shop.drop().stdout == f"Dropped: {commit}\n"
+    assert shop.git("for-each-ref", "refs/constructicon") == "" and shop.merges() == []
 
 
 def test_a_conflict_names_the_file_and_the_way_out(shop: Shop) -> None:
@@ -237,7 +310,7 @@ def test_a_conflict_names_the_file_and_the_way_out(shop: Shop) -> None:
     assert done.returncode == 1, done.stdout + done.stderr
     assert "CONFLICT (content): Merge conflict in price.py" in done.stdout
     assert "100644" not in done.stdout  # Git's own list of stages is not for people.
-    assert f"In euros, merge {commit}," in done.stdout
+    assert f"merge {commit} into euros" in done.stdout
 
 
 def test_a_run_that_dies_before_it_starts_does_not_block_the_next(shop: Shop) -> None:
@@ -275,7 +348,7 @@ def test_the_command_takes_the_branch_and_writes_no_other_reference(shop: Shop) 
     shop.git("symbolic-ref", "refs/constructicon/main", "refs/heads/staging")
     heads = shop.git("for-each-ref", "refs/heads")
     landed = shop.land("cents")
-    assert landed.returncode == 0 and "\nLanded: " in landed.stdout, landed.stdout
+    assert landed.returncode == 0 and "\nLanded on " in landed.stdout, landed.stdout
     assert shop.git("for-each-ref", "refs/heads") == heads
     assert shop.git("rev-parse", "refs/constructicon/main") == shop.merges()[0]
 
@@ -339,7 +412,7 @@ def test_the_first_screen_of_the_readme_does_what_it_says(tmp_path: Path) -> Non
                           errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
                           timeout=240)
     said = done.stdout
-    assert said.index("Landed: ") < said.index("check: failed"), said + done.stderr
+    assert said.index("Landed on ") < said.index("check: failed"), said + done.stderr
     for line in ("AssertionError: two should cost 6 dollars", "exit 1", "Git accepts it",
                  "Not landed. This command changed none of your branches or files."):
         assert line in said, said + done.stderr
@@ -381,6 +454,9 @@ def test_a_command_that_names_the_working_folder_is_refused(shop: Shop) -> None:
     shop.branch("setting", {"setting.txt": "bad\n"})
     done = shop.land("setting", sys.executable, str(shop.repo / "test_price.py"))
     assert done.returncode == 2 and "names a working copy" in done.stdout, done.stdout
+    # The check never ran, so that it did not reach the changed files is no news.
+    done = shop.land("cents", sys.executable, str(shop.repo / "test_price.py"))
+    assert done.returncode == 2 and "changed-files" not in done.stdout, done.stdout
 
 
 def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:

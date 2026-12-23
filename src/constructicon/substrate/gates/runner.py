@@ -247,10 +247,12 @@ class GateRunner:
                for name in made.ran(Path(snapshot.path))}
         idle = sorted(name for name in changed if os.path.normcase(name) not in {
             os.path.normcase(Path(name)) for name in ran})
+        none = bool(changed) and len(idle) == len(changed)
+        said = "the check ran none of the changed Python files:" if none else "not seen running:"
         return CheckResult(
             name="changed-files",
-            status="failed" if changed and len(idle) == len(changed) else "passed",
-            detail=_bounded("\n".join(("not seen running:", *idle)) if idle else ""),
+            status="failed" if none else "passed",
+            detail=_bounded("\n".join((said, *idle)) if idle else ""),
             elapsed_s=0.0,
         )
 
