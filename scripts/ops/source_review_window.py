@@ -44,6 +44,16 @@ def selection(subject, grants, *, controller, runtime, host_key_alias):
     }
 
 
+def reissue(subject, record):
+    """The canonical record of this subject, under the record's own host pins and grants."""
+    pins = record.record
+    actual = selection(
+        subject, EffectiveGrants.model_validate(pins["grants"]),
+        **{key: pins[key] for key in ("controller", "runtime", "host_key_alias")},
+    )
+    return issue(actual, not_after=record.not_after)
+
+
 def _check_park(parent):
     if os.path.lexists(parent / "PARK-NOW"):
         raise ValueError("park-requested")
@@ -139,11 +149,8 @@ async def supervise(
 
     try:
         request = _request(subject)
-        host = {key: pins[key] for key in ("controller", "runtime", "host_key_alias")}
-
         grants = EffectiveGrants.model_validate(pins["grants"])
-        actual = selection(subject, grants, **host)
-        if issue(actual, not_after=record.not_after) != record.raw:
+        if reissue(subject, record) != record.raw:
             raise ValueError("approval-subject")
         document = _verified_document(subject)
         if controller != pins["controller"]:

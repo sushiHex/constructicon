@@ -36,12 +36,12 @@ def json_bytes(value):
 def capture(name, captures, argv, timeout, max_stdout=4096, *, run=None, input_bytes=None):
     """Retain actual completion and bounded streams, including nonzero/timeout.
 
-    Bounds are checked after capture; they are not process or disk-write caps.
-    An exception cannot turn a partial prefix into a successful receipt.
-    """
-    commands.require(
-        re.fullmatch(r"[a-z0-9-]+", name) and captures.is_dir() and not captures.is_symlink()
-    )
+    Bounds are checked after capture; they are not process or disk-write caps. An exception
+    cannot turn a partial prefix into a successful receipt. Only a direct Python argv is judged
+    for a relative script: a Python started by another program, such as uv run, is not."""
+    commands.require(re.fullmatch(r"[a-z0-9-]+", name)
+                     and captures.is_dir() and not captures.is_symlink())
+    _require_absolute_script(argv)  # Before any file, so a refusal leaves the name unused.
     completed, timed_out, code = False, False, None
     with (
         (captures / (name + ".stdout")).open("xb") as stdout,
@@ -201,6 +201,47 @@ def staging_commands(package, manifest, name, target, alias):
         "&& /bin/bash phase.sh < /dev/null"
     )
     return [*ssh, preflight], [*ssh, mkdir], copy, [*ssh, execute]
+
+
+def _require_absolute_script(argv):
+    """A captured child starts in the captures parent, never in the caller's folder.
+
+    Only the entry script of a child named like a Python interpreter is judged.
+    The options are read as the python program itself reads them, in CPython's
+    Python/getopt.c: -W, -X and one long option take a value; -c, -m and a lone
+    dash leave no script. The py launcher's own options are not modelled. Later
+    words are not judged. A command line in one string has no first word to judge.
+    """
+    if type(argv) not in (list, tuple):
+        raise commands.Refused("argv-not-a-sequence: give the program and each word separately")
+    program, *rest = map(os.fsdecode, argv)
+    name = re.split(r"[\\/]", program)[-1]
+    if not re.fullmatch(r"py(?:thon)?w?[0-9.]*(?:\.exe)?", name, re.IGNORECASE):
+        return
+    words = iter(rest)
+    for word in words:
+        if word == "--":
+            script = next(words, "-")
+        elif word == "--check-hash-based-pycs":
+            next(words, None)
+            continue
+        elif word.startswith("--"):
+            continue
+        elif word.startswith("-") and word != "-":
+            valued = re.search("[cmWX]", word)
+            if valued and valued[0] in "cm":
+                return
+            if valued and valued.end() == len(word):
+                next(words, None)
+            continue
+        else:
+            script = word
+        if script != "-" and not Path(script).is_absolute():
+            raise commands.Refused(
+                "relative-entry-script: the child starts in the captures parent, "
+                "so give the absolute script path"
+            )
+        return
 
 
 def stage(prefix, captures, sequence, name, *, run=None, copy_input=None):

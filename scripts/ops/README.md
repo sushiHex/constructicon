@@ -497,20 +497,50 @@ exclusively for source review. Use the record issued separately under ADR
 boot, generation and record digest). The record stays in the one permanent
 operator custody directory. Keep all paths absolute and captures fresh.
 
+Before boot, run the pre-start check through the same wrapper and interpreter
+that will start the entry:
+
 ```bash
-python -I -B scripts/ops/source_review_entry.py \
+"$PYTHON" -I -B "$OPERATOR_CHECKOUT/scripts/ops/source_review_entry.py" --check-only \
+  --repository "$PUBLISHED_REPO" --record-path "$RECORD" \
+  --record-sha256 "$RECORD_SHA" --captures "$PRIVATE_CAPTURES"
+```
+
+It contacts no guest, claims nothing and writes no file. It judges line endings,
+the private folders, empty captures, the repository path, the record and its
+standing, and the subject derived from the repository. Add `--work "$READ_WORK"`
+once that window exists. The guest root, installed digest and dispatch digest are
+not judged here. A pass reserves nothing.
+
+```bash
+"$PYTHON" -I -B "$OPERATOR_CHECKOUT/scripts/ops/source_review_entry.py" \
   --work "$READ_WORK" --repository "$PUBLISHED_REPO" \
   --record-path "$RECORD" --record-sha256 "$RECORD_SHA" \
   --captures "$PRIVATE_CAPTURES" --root "$GUEST_ROOT" \
   --installation "$INSTALLED_DIGEST" --dispatch-sha256 "$DISPATCH_SHA"
 ```
 
+The entry repeats the same check first. `source-review-refused-before-source-claim`
+with one reason means that this run claimed nothing. The activated store still
+needs its withdrawal. A wrapper built on `capture()` needs the absolute script
+path and its own folder, not `$PRIVATE_CAPTURES`. Both mistakes are refused
+before the claim.
+
 The source claim consumes the fixture position. No fixture turn follows.
-The 600-second transport timeout leaves room for cleanup around the same
-120-second executor limit. Keep delivery.json and all captures private.
-On any stop, verify permit removal and store withdrawal. Use the retained
-[cleanup inputs](../../docs/AGENT_HANDOFF.md#source-review-across-separate-hosts-589)
-and the precompiled withdrawal backstop if needed. Never race cleanup
+Keep delivery.json and all captures private. 600 seconds is the limit of the `run`
+command alone. The entry's 15 guest commands have limits that add up to 2,490
+seconds, 930 of them its own cleanup. Give an outer capture at least 3,000 seconds.
+An outer timeout kills the entry before its cleanup: treat it as operator loss
+with a permit possibly placed.
+
+After operator loss with a placed permit, run the separate cleanup first (up to
+930 seconds) with the retained
+[cleanup inputs](../../docs/AGENT_HANDOFF.md#source-review-across-separate-hosts-589).
+Then use the precompiled withdrawal backstop if needed (up to 2,250), then your own
+park steps. The backstop alone withdraws the store. It does not remove a permit or
+close the guest window. These numbers are sums of command limits, not a guarantee.
+
+On any stop, verify permit removal and store withdrawal. Never race cleanup
 against an active operator. Preserve uncertain custody, park and verify idle.
 No retry or implied issuance.
 

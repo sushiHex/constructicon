@@ -16,6 +16,27 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Before the next source review start (#589)
+
+The start on 2026-12-23 activated the store and stopped before the source claim.
+Its entry script was given as a relative path, and `capture()` starts a child in
+another folder. `capture()` now refuses that by name before it creates a file.
+
+The entry used to judge the operator's own inputs only after activation. The same
+check now also runs alone, before boot, as
+[`--check-only`](../scripts/ops/README.md#source-review-after-activation).
+[A rehearsal](../tests/test_source_review_window.py) runs the operator's commands
+after activation in real processes, and both cleanups after operator loss. SSH,
+the guest's root-only parts and the model turn are replaced. On hosted Linux,
+[real service processes](../tests/substrate/test_source_review_linux.py) now run
+`verify`, `qualify` and `collect` with synthetic evidence, and `run` up to its
+missing credential.
+
+After a source claim, the withdrawal backstop alone is not enough to park. It does
+not remove a permit or close the guest window. Still unproven: the real guest's
+folders and ownership, a real credential, and the model turn. #658 records a
+traceback that the service can write before its refusal.
+
 ## One merged change, traced to installation (#649)
 
 [change_trace](../scripts/change_trace.py) answers "merged?" and "controller?"

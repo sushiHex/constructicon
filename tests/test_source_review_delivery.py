@@ -28,30 +28,15 @@ from tests.e2e.test_source_review_rehearsal import AFTER, _subject
 from tests.run_worlds import sealed_test_manifest, start_test_run
 
 
-@pytest.mark.parametrize("case", ["partial", "unknown", "rehearsal", "subject", "reply", "missing",
-                                 "multiple", "other-attempt", "intent-only"])
-def test_private_delivery_requires_the_review_and_its_one_native_attempt(tmp_path, case):
-    subject = _subject(tmp_path, AFTER)
-    custody = SourceReviewCustody.create(tmp_path.resolve())
-    grants = EffectiveGrants.model_validate(selected_record()["grants"])
-    marked = Digest("sha256:" + "a" * 64)
-    selected = selection(subject, grants, controller="b" * 40, runtime=str(marked),
-                         host_key_alias="test-guest")
-    until = datetime.now(UTC) + timedelta(hours=1)
-    record = SourceReviewRecord.from_bytes(issue(selected, not_after=until))
-    request = source.SourceReviewInput(**{
-        key: selected[key] for key in source.SourceReviewInput.model_fields
-    })
-    permit = guest.permit_for_observation(
-        custody, request, record.sha256, until, grants=grants, revision=str(marked), binding=marked,
-    )
-    run = permit.run_id
+def retain_settled_run(directory, permit, request, case="partial"):
+    """Write the evidence that one completed run leaves. No run or vendor produced it."""
+    run, marked, grants = permit.run_id, permit.revision, permit.grants
     path = ExecutionPath(scope=source.SCOPE)
     binding = CapabilityBinding(scope=source.SCOPE, binding=EXECUTOR, capability_id=CAPABILITY,
-                                revision=str(marked), effective_grants=grants)
+                                revision=marked, effective_grants=grants)
     manifest = sealed_test_manifest().model_copy(update={"capability_bindings": (binding,)})
     manifest = manifest.model_copy(update={"manifest_hash": manifest_hash_for(manifest)})
-    journal = SqliteJournal(custody.directory / "review.sqlite")
+    journal = SqliteJournal(directory / "review.sqlite")
     journal.create_run(
         run, manifest_json=manifest.model_dump_json(), manifest_hash=manifest.manifest_hash,
         input_hash=manifest.input_hash, inputs={},
@@ -62,7 +47,7 @@ def test_private_delivery_requires_the_review_and_its_one_native_attempt(tmp_pat
     private_text = "Private source review text"
     reply = source.SourceReviewReply(
         reply=private_text, metering_source="claude_main_loop_v1",
-        capability_revision=str(marked), instruction_digest=source.instruction_digest(
+        capability_revision=marked, instruction_digest=source.instruction_digest(
             source.instruction_for(request),
         ), reply_bytes=len(private_text.encode()), served_model=None, requested_model=model,
         # Private reply data cannot set native totals.
@@ -79,7 +64,7 @@ def test_private_delivery_requires_the_review_and_its_one_native_attempt(tmp_pat
         ))
         context = LeaseContext(run_lease=lease, binding=binding, path=at,
                                manifest_hash=manifest.manifest_hash)
-        meter = journal.executor_meter(context, revision=str(marked), source="claude_main_loop_v1",
+        meter = journal.executor_meter(context, revision=marked, source="claude_main_loop_v1",
                                        configured_model=model)
         if case != "missing":
             meter.intend()
@@ -101,18 +86,39 @@ def test_private_delivery_requires_the_review_and_its_one_native_attempt(tmp_pat
     ))
     journal.transition_run(lease, expected=frozenset({RunStatus.RUNNING}),
                            target=RunStatus.SUCCEEDED, event_kind="RunSucceeded")
-    attempt = AttemptRecord.reserve(custody.directory / "attempt.json", {
-        "authorization_id": "another" if case == "other-attempt" else record.sha256,
+    attempt = AttemptRecord.reserve(directory / "attempt.json", {
+        "authorization_id": "another" if case == "other-attempt" else permit.authorization_id,
         "run_id": run, "epoch": 1, "acquisition_id": acquisition_id_for(
             lease_id_for(run, path, EXECUTOR), 1,
         ),
     })
     assert attempt.intend() is None
     attempt.complete("completed", {})
-    (custody.directory / "intent.json").write_text(json.dumps({
-        "approval": record.sha256, "run_id": run, "simulated": case == "rehearsal",
+    (directory / "intent.json").write_text(json.dumps({
+        "approval": permit.authorization_id, "run_id": run, "simulated": case == "rehearsal",
         "cost_usd": None,
     }), encoding="utf-8")
+    return reply
+
+
+@pytest.mark.parametrize("case", ["partial", "unknown", "rehearsal", "subject", "reply", "missing",
+                                 "multiple", "other-attempt", "intent-only"])
+def test_private_delivery_requires_the_review_and_its_one_native_attempt(tmp_path, case):
+    subject = _subject(tmp_path, AFTER)
+    custody = SourceReviewCustody.create(tmp_path.resolve())
+    grants = EffectiveGrants.model_validate(selected_record()["grants"])
+    marked = Digest("sha256:" + "a" * 64)
+    selected = selection(subject, grants, controller="b" * 40, runtime=str(marked),
+                         host_key_alias="test-guest")
+    until = datetime.now(UTC) + timedelta(hours=1)
+    record = SourceReviewRecord.from_bytes(issue(selected, not_after=until))
+    request = source.SourceReviewInput(**{
+        key: selected[key] for key in source.SourceReviewInput.model_fields
+    })
+    permit = guest.permit_for_observation(
+        custody, request, record.sha256, until, grants=grants, revision=str(marked), binding=marked,
+    )
+    reply = retain_settled_run(custody.directory, permit, request, case)
     guest.withdraw_source(custody)
 
     if case == "subject":

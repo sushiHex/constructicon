@@ -2150,21 +2150,25 @@ async def test_remote_window_separates_operator_and_guest(assembled, monkeypatch
         remote = dict(boot=boundary.boot, generation=1)
         monkeypatch.setattr(entry, "activated", lambda window: (remote, observed))
         monkeypatch.setattr(entry, "RemoteWindow", lambda **kwargs: boundary)
-        args = dict(repository=tmp_path / "source", record_path=record, record_sha256=approval,
-                    captures=captures, root="/srv/csr1", installation=boundary.installation,
-                    dispatch_sha256=entry.dispatch_pin(
+        activation = SimpleNamespace(work=work, evidence=work)
+        monkeypatch.setattr(entry.ReadWindow, "load", lambda path: activation)
+        args = dict(work=work, repository=tmp_path / "source", record_path=record,
+                    record_sha256=approval, captures=captures, root="/srv/csr1",
+                    installation=boundary.installation, dispatch_sha256=entry.dispatch_pin(
                         remote, selected["controller"], approval, "/srv/csr1",
                         boundary.installation,
                     ))
         with pytest.raises(ValueError):
-            await entry.execute(None, **{**args, "installation": str(mark("swapped"))})
-        with pytest.raises(ValueError):
-            await entry.execute(None, **{**args, "record_sha256": "0" * 64})
+            await entry.execute(**{**args, "installation": str(mark("swapped"))})
+        with pytest.raises(entry.InputsRefused, match=r"^record-digest\Z"):
+            await entry.execute(**{**args, "record_sha256": "0" * 64})
         assert not actions and not list(captures.iterdir())
-        activation = SimpleNamespace(work=work)
-        assert await entry.execute(activation, **args) == source_run_id(instruction_for(subject))
+        assert await entry.execute(**args) == source_run_id(instruction_for(subject))
+        # A second start stops before the claim. The claim itself also stays exclusive.
+        with pytest.raises(entry.InputsRefused, match=r"^captures-not-empty\Z"):
+            await entry.execute(**args)
         with pytest.raises(FileExistsError):
-            await entry.execute(activation, **args)
+            entry.claim(activation, approval, captures, "/srv/csr1", boundary.installation)
         result = json.loads((captures / "delivery.json").read_bytes())
         assert result["reply"] == peer.result_text and result["cost_usd"] is None
         assert result["approval_id"] == approval and result["window_id"] == boundary.window
