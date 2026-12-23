@@ -16,6 +16,21 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## A third stranger would probably use it (#662)
+
+A fresh agent with only the README tried to land broken work in its own uv project: a
+rename, a removed dependency, files that exist only on disk, a kill, a moved `main`.
+No result that landed failed its tests. The verdict was "probably", after "maybe" twice.
+
+- After a landing had removed a package, good branches were refused, and the last line of
+  the output, which agents follow, did not name the step that helps. It now says to merge,
+  to install exactly the locked packages, and to type the command again, in that order.
+- A branch with a `uv.lock` that is older than its `pyproject.toml` can land when the
+  tests pass. `uv lock --check` in the test command finds it.
+- The command is not ready for people outside. For 6 of 23 public projects it refused a
+  good change, for one of two known reasons, and #662 allows one in five. #670 asks for
+  the decision that would fix one of them.
+
 ## The packages of a check are those of the merge (#662)
 
 The second cold trial landed a broken merge. One branch removed a dependency, and another
