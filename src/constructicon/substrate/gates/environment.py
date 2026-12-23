@@ -295,7 +295,7 @@ def _unlocked(found: list[dict[str, Any]], merge: Path) -> list[str]:
     A package that the merge dropped or changed can make a check pass here, and then every
     new install of the merge fails. Without a lock file nothing shows it.
     """
-    locked: dict[str, dict[tuple[int | str, ...], str]] = {}
+    locked: dict[str, dict[tuple[tuple[str, ...], ...], str]] = {}
     for file in (merge / name for name in LOCKS if (merge / name).is_file()):
         try:
             packages = tomllib.loads(file.read_text("utf-8")).get("package", ())
@@ -316,13 +316,20 @@ def _unlocked(found: list[dict[str, Any]], merge: Path) -> list[str]:
     return sorted(name for name in other if not name.startswith(installers)) if locked else []
 
 
-def _release(version: str) -> tuple[int | str, ...]:
-    """What distinguishes a version. One tool writes 1.0-1 and another 1.0.0.post1."""
-    parts = [int(part) if part.isdigit() else part[0]
-             for part in re.findall(r"\d+|[a-z]+", version.lower().replace("post", ""))]
-    while parts[-1:] == [0]:
-        parts.pop()
-    return tuple(parts)
+def _release(version: str) -> tuple[tuple[str, ...], ...]:
+    """What distinguishes a version (PEP 440). One tool writes 1.0-1, another 1.0.0.post1."""
+    version = re.sub(r"(?<=\d)-(?=\d)", ".post", version.lower().removeprefix("v"))
+    numbers = re.sub("[a-z+].*", "", version)
+    same = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc", "r": "post",
+            "rev": "post"}
+    spelled = []
+    for part in (numbers, version[len(numbers):]):
+        words = [str(int(word)) if word.isdigit() else same.get(word, word)
+                 for word in re.findall(r"\d+|[a-z]+|[!+]", part)]
+        while words[-1:] == ["0"]:  # 1.0 is 1.0.0, and 1.0a is 1.0a0.
+            words.pop()
+        spelled.append(tuple(words))
+    return tuple(spelled)
 
 
 def _is_mine(dist: dict[str, Any], declared: dict[str, list[Path]], merge: Path,
