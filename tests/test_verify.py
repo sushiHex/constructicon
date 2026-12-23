@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 
 import pytest
 
@@ -42,6 +43,7 @@ def test_verify_retains_failed_child_status_and_runs_every_stage_once(
         return subprocess.CompletedProcess(command, status)
 
     monkeypatch.setattr(_verify.subprocess, "run", run)
+    monkeypatch.setattr(sys, "argv", ["verify"])
     if any(returncodes):
         with pytest.raises(SystemExit) as stopped:
             _verify.main()
@@ -62,3 +64,28 @@ def test_verify_retains_failed_child_status_and_runs_every_stage_once(
         "== pytest: pytest -q --durations=15 --durations-min=1.0",
         summary,
     ]
+
+
+def test_only_an_explicit_shard_narrows_the_suite_and_the_summary_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def run(command: tuple[str, ...], *, check: bool) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(_verify.subprocess, "run", run)
+    monkeypatch.setattr(sys, "argv", ["verify", "--shard", "2/4"])
+    _verify.main()
+    assert calls == [*(command for _, command in _verify.STEPS[:3]),
+                     (*_verify.STEPS[3][1], "--shard", "2/4")]
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "verify OK: lint, types, layer contract, tests --shard 2/4")
+    calls.clear()
+    for arguments in ("-k one", "--shard", "--shard 2/4 -x"):
+        monkeypatch.setattr(sys, "argv", ["verify", *arguments.split()])
+        with pytest.raises(SystemExit) as refused:
+            _verify.main()
+        assert refused.value.code == f"verify refuses {arguments}: it takes only --shard K/N"
+    assert calls == []
