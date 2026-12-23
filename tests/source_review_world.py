@@ -3,7 +3,7 @@
 ``command`` runs the source entry and the cleanup script as the operator does: a
 fresh process, ``capture``, its folder and argv. ``operator_process`` replaces only
 SSH and SCP there. ``advance`` walks the phases before the review in the test
-process, with synthetic guest answers. ``recovery`` also runs there.
+process, with synthetic guest answers.
 
 Behind them the installed service, placement and store modules run in the test
 process. Replaced there: Linux ownership, descriptors and locks, the guest paths,
@@ -40,7 +40,6 @@ from scripts.ops import claude_read_session as session
 from scripts.ops import m9_owner_approval as custody
 from scripts.ops import source_review_entry as entry
 from scripts.ops.claude_read_window import ReadWindow
-from scripts.ops.source_review_remote import RemoteWindow
 from scripts.ops.source_review_window import selection
 
 from constructicon.api import source_review_assembly as assembly
@@ -63,7 +62,7 @@ from constructicon.substrate.executors import (
     qualification,
 )
 from constructicon.substrate.executors.linux import runtime_digest
-from tests.operator_process import own_folders, stand_in_argv
+from tests.operator_process import own_folders
 from tests.operator_store_world import StoreWorld
 from tests.test_claude_read_session import binding_record, synthetic_d2_predecessors, write
 from tests.test_claude_read_window import release
@@ -459,26 +458,12 @@ class SourceReviewWorld:
                 entry.dispatch_pin(pins, self.bindings["controller_commit"], self.record_sha256,
                                    GUEST_ROOT, self.installation)]
 
-    def recovery(self, active, name, generation):
-        """A new supervisor after operator loss. No public command builds one yet."""
-        limits = self.recovery_limits = []
-
-        def run(argv, **options):
-            limits.append(options["timeout"])
-            return subprocess.run(stand_in_argv(self.listener.address, argv), **options)
-
+    def clean_up(self, active, name):
+        """Run the documented cleanup after operator loss, with fresh captures."""
         captures = self.base / name / "captures"
         captures.mkdir(mode=0o700, parents=True)
-        sealed = NativeOperatorStoreIdentityV1.model_validate_json(
-            (active.evidence / "published-sealed.json").read_bytes())
-        paths = list(self.files)
-        host = claude_host.ClaudeHostSession(
-            paths[0], self.config.configuration_sha256, STORES, KEY, paths[1], paths[2],
-            PurePosixPath(self.bindings["values"]["ACQ"]))
-        return RemoteWindow(
-            target=TARGET, alias=ALIAS, root=GUEST_ROOT, host=host, identity=sealed,
-            generation=generation, boot=self.boot, installation=self.installation,
-            captures=captures, run=run)
+        return self.command(name, "source_review_entry.py", "--cleanup",
+                            "--work", active.work, "--captures", captures)
 
     def withdraw_after_activation(self, active):
         """Run ``prepare --cleanup`` and ``advance --cleanup`` as the operator does."""

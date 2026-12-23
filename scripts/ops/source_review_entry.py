@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import os
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
@@ -26,10 +27,11 @@ from constructicon.core.native_operator import NativeOperatorStoreIdentityV1
 from constructicon.substrate.executors.claude_host import ClaudeHostSession, read_grants
 
 
-def activated(window):
+def activated(window, *, claimed=False):
     """Reuse the fixed READ prefix. Never advance into the fixture or mint phases."""
     phase, path = window._prefix()
-    require(phase == "fixture" and not os.path.lexists(window.work / phase / "claim.json"))
+    require(phase == "fixture"
+            and os.path.lexists(window.work / phase / "claim.json") is claimed)
     bindings = commands.Bindings.from_file(path)
     values = bindings.expanded()
     evidence = window.evidence
@@ -113,6 +115,10 @@ def checked_inputs(*, repository, record_path, record_sha256, captures, work=Non
         pins = record.record
         _check(StandingApproval(record.raw, record.sha256, pins, record.not_after, record_path),
                custody)
+        # The permit law needs this reserve too, but only after the source claim.
+        reason = "approval-ends-too-soon"
+        reserve = timedelta(seconds=pins["grants"]["timeout_s"])
+        require(datetime.now(UTC) < record.not_after - reserve)
         reason = "subject-not-derived"
         subject, _ = _derive(repository, pins["before"], pins["after"], pins["path"], framing="v2")
         reason = "subject-differs-from-record"
@@ -169,29 +175,64 @@ async def execute(*, work, repository, record_path, record_sha256, captures, roo
     )
 
 
+def cleanup(*, work, captures):
+    """After operator loss: remove the permit, close the window and withdraw the store.
+
+    The claim and the lost captures supply every input. It never dispatches, and may
+    run again with fresh captures. The caller first makes sure that the entry is dead.
+    """
+    private_directory(work)
+    window = ReadWindow.load(work)
+    private_directory(window.evidence)
+    remote, _ = activated(window, claimed=True)
+    lost = parsed(bounded(work / "fixture" / "claim.json", 16384))
+    require(lost["route"] == "change-review-source")
+    private_directory(Path(lost["captures"]))
+    boundary = RemoteWindow(**remote, root=lost["root"], installation=lost["installation"],
+                            captures=captures)
+
+    def retained(name):
+        # Damaged text still reaches cleanup, which withdraws before it refuses.
+        path = Path(lost["captures"]) / name
+        return path.read_text("ascii", "replace") if os.path.lexists(path) else None
+
+    boundary.cleanup(retained("window"), retained("permit-sha256"))
+    return {"cleaned_up": True, "dispatch_unresolved": boundary.dispatch_unresolved}
+
+
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--check-only", action="store_true",
-                        help="judge the inputs that exist before activation, then stop")
-    for name in ("repository", "record-path", "captures"):
-        parser.add_argument("--" + name, required=True, type=Path)
-    parser.add_argument("--record-sha256", required=True)
-    parser.add_argument("--work", type=Path)
-    for name in ("root", "installation", "dispatch-sha256"):
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-only", action="store_true",
+                      help="judge the inputs that exist before activation, then stop")
+    mode.add_argument("--cleanup", action="store_true",
+                      help="after operator loss, clean up the claimed window, then stop")
+    for name in ("repository", "record-path", "captures", "work"):
+        parser.add_argument("--" + name, type=Path)
+    for name in ("record-sha256", "root", "installation", "dispatch-sha256"):
         parser.add_argument("--" + name)
     args = vars(parser.parse_args())
-    check_only = args.pop("check_only")
-    activation = {name: args.pop(name) for name in ("root", "installation", "dispatch_sha256")}
-    late = {"work": args["work"], **activation}
-    absent = ["--" + name.replace("_", "-") for name, value in late.items() if value is None]
-    if absent and not check_only:
+    check_only, clean = args.pop("check_only"), args.pop("cleanup")
+    needed, optional = tuple(args), ()
+    if check_only:
+        needed = ("repository", "record_path", "captures", "record_sha256")
+        optional = ("work",)
+    elif clean:
+        needed = ("captures", "work")
+    flags = {name: "--" + name.replace("_", "-") for name in args}
+    if absent := [flags[name] for name in needed if args[name] is None]:
         parser.error("the following arguments are required: " + ", ".join(absent))
+    given = {name: value for name, value in args.items() if value is not None}
+    if unused := [flags[name] for name in given if name not in (*needed, *optional)]:
+        parser.error("this mode does not judge or use: " + ", ".join(unused))
     try:
         if check_only:
-            window, _, _ = checked_inputs(**args)
+            window, _, _ = checked_inputs(**given)
             result = {"inputs_checked": True, "work_checked": window is not None}
+        elif clean:
+            result = cleanup(**given)
         else:
-            run_id = asyncio.run(execute(**args, **activation))
+            run_id = asyncio.run(execute(**given))
             result = {"run_id": str(run_id), "delivered": True}
     except InputsRefused as refusal:
         sys.exit(f"source-review-refused-before-source-claim: {refusal}; "

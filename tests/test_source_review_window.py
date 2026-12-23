@@ -333,6 +333,7 @@ class Inputs:
         else:
             self.issue(**{
                 "approval-expired": {"hours": -1},
+                "approval-ends-too-soon": {"hours": 1 / 60},
                 "subject-not-derived": {"path": "reviewed/absent.py"},
                 "subject-differs-from-record": {"document_sha256": "0" * 64},
             }[reason])
@@ -358,8 +359,8 @@ def test_good_inputs_pass_the_check_and_every_file_stays_as_it_was(inputs):
     "evidence-unsafe-custody", "record-folder-unsafe-custody", "captures-unsafe-custody",
     "captures-not-empty", "repository-not-absolute", "record-invalid", "record-digest",
     "approval-active", "park-requested", "approval-expired", "approval-revoked",
-    "approval-suspended", "approval-exhausted", "approval-standing", "subject-not-derived",
-    "subject-differs-from-record",
+    "approval-suspended", "approval-exhausted", "approval-standing", "approval-ends-too-soon",
+    "subject-not-derived", "subject-differs-from-record",
 ])
 def test_each_bad_input_is_refused_by_its_own_constant_reason(inputs, reason):
     inputs.spoil(reason)
@@ -387,6 +388,7 @@ async def test_the_remote_window_still_refuses_used_captures_itself(inputs, monk
 
 
 LATE = {"--work": "w", "--root": "r", "--installation": "i", "--dispatch-sha256": "d"}
+INCOMPLETE = b"source-review-incomplete: inspect private evidence and verify withdrawal"
 
 
 def entry_argv(**late):
@@ -424,6 +426,22 @@ def test_a_live_entry_still_needs_what_only_an_activation_gives(monkeypatch, cap
         source_review_entry.main()
     assert stop.value.code == 2
     assert capsys.readouterr().err.endswith("arguments are required: " + missing + "\n")
+
+
+@pytest.mark.parametrize(("mode", "unused"), [
+    ("--check-only", "--root, --installation, --dispatch-sha256"),
+    ("--cleanup", "--repository, --record-path, --record-sha256, --root, --installation, "
+                  "--dispatch-sha256"),
+])
+def test_a_mode_refuses_what_it_would_not_judge(monkeypatch, capsys, mode, unused):
+    for name in ("checked_inputs", "cleanup"):
+        monkeypatch.setattr(source_review_entry, name,
+                            lambda **_given: pytest.fail("ignored an argument"))
+    monkeypatch.setattr(sys, "argv", [*entry_argv(**LATE), mode])
+    with pytest.raises(SystemExit) as stop:
+        source_review_entry.main()
+    assert stop.value.code == 2
+    assert capsys.readouterr().err.endswith("does not judge or use: " + unused + "\n")
 
 
 @pytest.fixture
@@ -537,8 +555,7 @@ def test_backstop_follows_the_receipts_at_three_stops_before_a_source_claim(worl
     status, out, err = world.command("entry", "source_review_entry.py", *world.review(active))
     assert status["returncode"] == 1 and not out
     # The inputs passed. A missing activation keeps the message for every later failure.
-    assert err.splitlines() == [
-        b"source-review-incomplete: inspect private evidence and verify withdrawal"]
+    assert err.splitlines() == [INCOMPLETE]
     assert not (active.work / "fixture").exists() and not list(world.captures.iterdir())
     assert [path.name for path in world.custody.iterdir()] == ["record"]
     # Published, not activated. The floor alone would hide the new descriptor.
@@ -561,41 +578,77 @@ def test_backstop_follows_the_receipts_at_three_stops_before_a_source_claim(worl
     assert set(world.folders) == {active.work / "withdraw-after"} and not world.actions
 
 
-@pytest.mark.parametrize("lost", ["prepare", "place"])
-def test_operator_loss_after_prepare_or_place_is_cleaned_up_at_the_published_generation(
-    activated, lost,
-):
-    """The entry process dies. ``cleanup`` runs in this process: no public command calls it."""
+@pytest.mark.parametrize("lost", ["controller", "prepare", "place"])
+def test_operator_loss_after_a_source_claim_is_cleaned_up_by_one_command(activated, lost):
+    """The entry process dies after the guest acted. Each input comes from what it kept."""
     world, active = activated
-    floor, generation = receipts(active)
+    _, generation = receipts(active)
     status, out, err = world.command(
         "entry", "source_review_entry.py", *world.review(active),
-        lost_after=f" --action {lost} ")
+        lost_after=" -S -B -c " if lost == "controller" else f" --action {lost} ")
     assert status == {"completed": True, "returncode": 70, "timed_out": False}
-    assert not out and not err and world.actions[-1] == lost
-    window = (world.captures / "window").read_text()
-    permit = world.root / ("source-permit-" + window)
-    expected = (world.captures / "permit-sha256").read_text() if lost == "place" else None
-    assert permit.exists() == (lost == "place")
-    with world.unchanged_sources(), pytest.raises(Refused):
-        source_review_entry.activated(active)
-
-    def refused(name, wanted):
-        with pytest.raises(Refused):
-            world.recovery(active, name, wanted).cleanup(window, expected)
-        assert world.selected == ("active", generation, generation)
-
-    refused("stale", floor)  # The previous generation, as a stale draft would hold it.
-    assert world.refusals[-1][:2] == ("withdraw", "source-review-withdraw-generation")
-    drift = world.controller / "drift.py"
-    drift.touch()
-    refused("drifted", generation)  # A changed installed tree stops this route first.
-    drift.unlink()
-    recovered = world.recovery(active, "recovered", generation)
-    assert recovered.cleanup(window, expected).generation_floor == generation
+    assert not out and not err
+    assert world.actions[-1] == {"controller": "inventory"}.get(lost, lost)
+    assert (world.captures / "window").exists() == (lost != "controller")
+    assert len(list(world.root.glob("source-permit-*"))) == (lost == "place")
+    # It may run again, because it only takes authority away.
+    for name in ("cleaned", "again") if lost == "place" else ("cleaned",):
+        world.actions.clear()
+        status, out, err = world.clean_up(active, name)
+        assert completed_zero(status) and not err, (err, world.refusals)
+        # A closed window never proves whether a placed permit was used.
+        assert json.loads(out) == {"cleaned_up": True, "dispatch_unresolved": lost == "place"}
+        assert world.actions == [
+            *(["inventory", "remove", "inventory", "absent"] if lost == "place" else []),
+            *(["close"] if lost != "controller" else []), "inventory", "withdraw"]
+        assert world.selected == ("withdrawn", generation, generation)
+        assert not list(world.root.glob("source-permit-*"))
     if lost == "place":
-        assert sum(world.recovery_limits) == 930  # As the README says, with a placed permit.
+        assert sum(world.limits("cleaned")) == 930  # As the README says, with a placed permit.
+    if lost != "controller":
+        window_id = (world.captures / "window").read_text()
+        assert (world.root / "p" / window_id / "withdrawn").is_file()
+    assert (world.custody / "active").exists()
+
+
+def test_cleanup_refuses_without_a_claim_or_after_drift_and_ends_with_the_backstop(activated):
+    world, active = activated
+    _, generation = receipts(active)
+    review = world.review(active)
+
+    def refused(name):
+        status, out, err = world.clean_up(active, name)
+        assert status["returncode"] == 1 and not out and err.splitlines() == [INCOMPLETE]
+
+    refused("unclaimed")
+    assert not world.folders and world.selected == ("active", generation, generation)
+    status, _, _ = world.command(
+        "entry", "source_review_entry.py", *review, lost_after=" --action place ")
+    assert status["returncode"] == 70
+    # A changed installed tree stops this route before it changes anything.
+    (world.controller / "drift.py").touch()
+    refused("drifted")
+    assert world.selected == ("active", generation, generation)
+    assert len(list(world.root.glob("source-permit-*"))) == 1
+    # The backstop does not need that tree. It leaves the permit, and this route then ends.
+    status, out, err = world.withdraw_after_activation(active)
+    assert completed_zero(status) and not err
     assert world.selected == ("withdrawn", generation, generation)
-    assert not permit.exists() and (world.root / "p" / window / "withdrawn").is_file()
-    # A closed window never proves whether a placed permit was used.
-    assert recovered.uncertain == (lost == "place") and (world.custody / "active").exists()
+    assert len(list(world.root.glob("source-permit-*"))) == 1
+    world.actions.clear()
+    refused("late")
+    assert not world.actions
+
+
+def test_a_damaged_retained_window_still_withdraws_the_store(activated):
+    world, active = activated
+    _, generation = receipts(active)
+    status, _, _ = world.command(
+        "entry", "source_review_entry.py", *world.review(active), lost_after=" --action prepare ")
+    assert status["returncode"] == 70
+    (world.captures / "window").write_bytes(b"")
+    world.actions.clear()
+    status, out, err = world.clean_up(active, "damaged")
+    assert status["returncode"] == 1 and not out and err.splitlines() == [INCOMPLETE]
+    assert world.actions == ["inventory", "withdraw"]
+    assert world.selected == ("withdrawn", generation, generation)

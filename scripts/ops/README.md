@@ -506,11 +506,14 @@ that will start the entry:
   --record-sha256 "$RECORD_SHA" --captures "$PRIVATE_CAPTURES"
 ```
 
-It contacts no guest, claims nothing and writes no file. It judges line endings,
-the private folders, empty captures, the repository path, the record and its
-standing, and the subject derived from the repository. Add `--work "$READ_WORK"`
-once that window exists. The guest root, installed digest and dispatch digest are
-not judged here. A pass reserves nothing.
+The check contacts no guest, claims nothing and writes no file. The wrapper still
+writes its three receipts in its own folder. It judges line endings, the private
+folders, empty captures, the repository path, the record, its standing and the
+subject derived from the repository. It also refuses an approval that ends before
+a permit could be made. That is a floor: the approval must outlast your whole
+window. Add `--work "$READ_WORK"` once that window exists. It refuses the guest
+root, installed digest and dispatch digest, because it cannot judge them. A pass
+reserves nothing.
 
 ```bash
 "$PYTHON" -I -B "$OPERATOR_CHECKOUT/scripts/ops/source_review_entry.py" \
@@ -533,16 +536,31 @@ seconds, 930 of them its own cleanup. Give an outer capture at least 3,000 secon
 An outer timeout kills the entry before its cleanup: treat it as operator loss
 with a permit possibly placed.
 
-After operator loss with a placed permit, run the separate cleanup first (up to
-930 seconds) with the retained
-[cleanup inputs](../../docs/AGENT_HANDOFF.md#source-review-across-separate-hosts-589).
-Then use the precompiled withdrawal backstop if needed (up to 2,250), then your own
-park steps. The backstop alone withdraws the store. It does not remove a permit or
-close the guest window. These numbers are sums of command limits, not a guarantee.
+After operator loss, first make sure that the entry process is dead. Then run the
+separate cleanup with fresh, empty captures (up to 930 seconds with a placed permit):
 
-On any stop, verify permit removal and store withdrawal. Never race cleanup
-against an active operator. Preserve uncertain custody, park and verify idle.
-No retry or implied issuance.
+```bash
+"$PYTHON" -I -B "$OPERATOR_CHECKOUT/scripts/ops/source_review_entry.py" --cleanup \
+  --work "$READ_WORK" --captures "$FRESH_CAPTURES"
+```
+
+It reads every other input from the source claim and the lost captures, so keep
+both, and use the checkout that made the claim. It removes the permit, closes the
+guest window and withdraws the store. It never dispatches. A guest turn that still
+runs keeps the window open: the store is withdrawn, but the command refuses. Run it
+again with new captures after that turn ends.
+
+Use the precompiled withdrawal backstop (up to 2,250 seconds) only if cleanup cannot
+withdraw the store, because cleanup refuses after it. The backstop alone does not
+remove a permit or close the guest window. These numbers are sums of command limits,
+not a guarantee.
+
+`{"cleaned_up":true,...}` proves the permit absent, the window closed and the store
+withdrawn. `"dispatch_unresolved":true` means that a permit was placed, so a turn may
+have run. Without that proof the stop is uncertain. When time runs out, park and
+verify idle anyway, but keep the custody, report it as uncertain and reuse nothing.
+The same is true while `active` remains in the custody folder. Never race cleanup
+against an active operator. No retry or implied issuance.
 
 ## Retained READ evidence
 

@@ -3,7 +3,8 @@
 As the launcher this runs an operator script as ``__main__`` and denies every new
 process except Git and the stand-in. As the stand-in it hands the argv, folder and
 input it really received to the guest double over local IPC and returns the answer.
-Neither role opens a network connection or can start the real program.
+Neither role opens a network connection. The denial is a Python audit hook, which is
+tried on the real programs first. It is not an operating system sandbox.
 """
 
 import base64
