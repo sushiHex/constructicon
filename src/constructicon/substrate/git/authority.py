@@ -288,6 +288,7 @@ class GitAuthority:
             repository_id=self.repository_id,
         )
         self._install_deny_push_hook()
+        self._export_exact_bytes()
 
     def _install_deny_push_hook(self) -> None:
         """Physically refuse every push: ordinary git commands cannot reach
@@ -302,6 +303,18 @@ class GitAuthority:
             "exit 1\n"
         )
         os.chmod(hook, 0o755)
+
+    def _export_exact_bytes(self) -> None:
+        """No attribute of a commit may change what ``git archive`` exports.
+        Git puts this file above every ``.gitattributes`` in the tree."""
+        info = self._repo / "info"
+        info.mkdir(mode=0o755, exist_ok=True)
+        attributes = info / "attributes"
+        exact = b"* -export-ignore -export-subst -text -ident !filter !working-tree-encoding\n"
+        # Another process may export now, so a correct file is not written again.
+        if not attributes.exists() or attributes.read_bytes() != exact:
+            attributes.write_bytes(exact)
+            os.chmod(attributes, 0o644)
 
     # -- plumbing -------------------------------------------------------------
 
@@ -400,11 +413,12 @@ class GitAuthority:
     def read_snapshot(self, commit: GitSha) -> ReadSnapshot:
         """Export ``commit``'s tree and prove the export IS that tree.
 
-        ``git archive`` honours ``export-ignore``/``export-subst`` attributes,
-        so its output can omit or rewrite files. A gate run over such a
-        snapshot would attest a tree it never tested, so the exported blobs,
-        types and executable bits are compared with ``ls-tree`` before the
-        snapshot is returned; any difference refuses and removes the export.
+        ``git archive`` honours attributes such as ``export-ignore``, so its
+        output could omit or rewrite files. ``info/attributes`` turns them off.
+        A gate run over a different tree would attest what it never tested, so
+        nothing relies on that file alone: the exported blobs, types and
+        executable bits are compared with ``ls-tree`` before the snapshot is
+        returned; any difference refuses and removes the export.
         """
         slot, claim = self._claim_slot()
         dest = slot / commit[:16]
@@ -471,7 +485,15 @@ class GitAuthority:
             dest.mkdir(parents=True, exist_ok=False)
             claimed = True
             with tarfile.open(archive_path) as archive:
-                archive.extractall(dest, filter="data")
+                # Windows needs a privilege to create a link. Git writes the
+                # link's text to a file there, and so does this export.
+                links = [m for m in archive if os.name == "nt" and m.issym()]
+                archive.extractall(
+                    dest, members=[m for m in archive if m not in links], filter="data")
+                for link in links:
+                    file = tarfile.data_filter(tarfile.TarInfo(link.name), str(dest))
+                    text = link.linkname.encode(archive.encoding or "utf-8", "surrogateescape")
+                    (dest / file.name).write_bytes(text)
             archive_path.unlink()  # Checks see the snapshot directory alone.
             self._verify_export(inventory, dest)
         except BaseException:
@@ -493,8 +515,9 @@ class GitAuthority:
             mode, kind, oid = metadata.decode("ascii").split()
             if kind != "blob" or mode not in {"100644", "100755", "120000"}:
                 raise ContractViolation("snapshot contains an unsupported Git entry")
-            if os.name == "nt" and mode == "100755":
-                mode = "100644"  # NTFS keeps no executable bit; content/path still compared
+            if os.name == "nt" and mode in {"100755", "120000"}:
+                # No executable bit and no link there; content/path still compared
+                mode = "100644"
             expected[os.fsdecode(name)] = (mode, oid)
         observed: dict[str, tuple[str, str]] = {}
         for path in root.rglob("*"):
@@ -525,6 +548,10 @@ class GitAuthority:
         """Deterministic content identity of a tree on disk — the post-gate
         clean-tree verification (a gate cannot go green by mutating what it
         tests)."""
+        return digest("tree-content", 1, self.content_entries(path))
+
+    def content_entries(self, path: Path | str) -> list[tuple[str, str]]:
+        """What ``content_digest`` covers: each file's path and content."""
         entries: list[tuple[str, str]] = []
         root = Path(path)
         for file in sorted(p for p in root.rglob("*")):
@@ -535,7 +562,7 @@ class GitAuthority:
                 entries.append(
                     (rel, str(digest("file", 1, file.read_bytes().hex())))
                 )
-        return digest("tree-content", 1, entries)
+        return entries
 
     # -- staging (the WRITE boundary) -----------------------------------------
 

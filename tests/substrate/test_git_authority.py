@@ -6,11 +6,13 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -24,7 +26,13 @@ from constructicon.substrate.git.authority import (
     MergeConflict,
     PreparedMerge,
 )
-from tests.gitworld import BROKEN_FIX, GOOD_FIX, push_to_main, seed_authority
+from tests.gitworld import (
+    BROKEN_FIX,
+    GOOD_FIX,
+    let_attributes_count,
+    push_to_main,
+    seed_authority,
+)
 
 KEY = digest("idempotency", 1, {"test": "install"})
 
@@ -392,9 +400,95 @@ def test_snapshot_refuses_exports_that_differ_from_the_git_tree(
     authority: GitAuthority, tmp_path: Path, files: dict[str, str], attributes: str
 ) -> None:
     candidate = _commit_files(authority, "attr", {**files, ".gitattributes": attributes})
+    let_attributes_count(authority._repo)
     with pytest.raises(ContractViolation, match="differs from the exact Git tree"):
         authority.read_snapshot(candidate)
     assert _snapshot_dirs(authority, tmp_path) == []  # refused export is removed
+
+
+def _commit_tree(authority: GitAuthority, tree: dict[str, Any]) -> GitSha:
+    """Commit exact blobs. A folder is a dict, and a symbolic link is a tuple."""
+
+    def write(tree: dict[str, Any]) -> str:
+        rows = ""
+        for name, content in tree.items():
+            if isinstance(content, dict):
+                rows += f"040000 tree {write(content)}\t{name}\n"
+                continue
+            mode, text = ("120000", *content) if isinstance(content, tuple) else ("100644", content)
+            blob = authority._run("hash-object", "-w", "--stdin", input_text=text).stdout.strip()
+            rows += f"{mode} blob {blob}\t{name}\n"
+        return authority._run("mktree", input_text=rows).stdout.strip()
+
+    commit = authority._run("commit-tree", write(tree), input_text="tree\n").stdout.strip()
+    return GitSha(commit)
+
+
+@pytest.mark.parametrize("autocrlf", ["true", "false"])
+def test_no_attribute_of_a_commit_changes_its_export(
+    authority: GitAuthority, tmp_path: Path, autocrlf: str,
+) -> None:
+    """Regression for issue #662: attributes that many projects use blocked good merges."""
+    authority._run("config", "core.autocrlf", autocrlf)
+    authority._run("config", "filter.upper.smudge", "tr a-z A-Z")
+    files = {
+        "ignored.txt": "still here\n", "stamp.txt": "$Format:%H$\n", "eol.txt": "a\nb\n",
+        "ident.txt": "$Id$\n", "filtered.txt": "lower\n", "wide.txt": "wide\n",
+        "plain.txt": "a\nb\n", "crlf.txt": "a\r\nb\n",
+    }
+    attributes = (
+        "ignored.txt export-ignore\nstamp.txt export-subst\neol.txt text eol=crlf\n"
+        "ident.txt ident\nfiltered.txt filter=upper\nwide.txt working-tree-encoding=UTF-16\n")
+    every = "* export-ignore export-subst text eol=crlf ident filter=upper\n"
+    commit = _commit_tree(authority, {
+        **files, ".gitattributes": attributes, "nested": {**files, ".gitattributes": every}})
+    snapshot = authority.read_snapshot(commit)
+    for name, text in files.items():
+        for folder in (".", "nested"):
+            assert Path(snapshot.path, folder, name).read_bytes() == text.encode(), (folder, name)
+    authority.discard_snapshot(snapshot)
+    let_attributes_count(authority._repo)
+    with pytest.raises(ContractViolation, match="differs from the exact Git tree"):
+        authority.read_snapshot(commit)
+
+
+def test_a_changed_or_missing_attributes_file_is_put_right(
+    authority: GitAuthority, tmp_path: Path,
+) -> None:
+    path = authority._repo / "info/attributes"
+    exact = path.read_bytes()
+    path.write_bytes(b"* export-ignore\n")
+    GitAuthority(authority.repository_id, tmp_path / "workspaces")
+    assert path.read_bytes() == exact
+    shutil.rmtree(path.parent)
+    before = os.umask(0o002)
+    try:
+        GitAuthority(authority.repository_id, tmp_path / "workspaces")
+    finally:
+        os.umask(before)
+    assert path.read_bytes() == exact
+    if os.name != "nt":  # The custody checks refuse what others may write.
+        assert not (path.stat().st_mode | path.parent.stat().st_mode) & 0o022
+
+
+@pytest.mark.skipif(os.name != "nt", reason="elsewhere the export holds real links")
+def test_a_link_is_exported_to_windows_as_git_writes_it_there(
+    authority: GitAuthority, tmp_path: Path,
+) -> None:
+    links = {
+        "file": "target.txt", "folder": "../nested", "dangling": "./a/../b/", "outside": "../../x",
+        "absolute": "/etc/hosts", "long": "d/" * 90 + "target", "accent": "caf\u00e9",
+    }
+    commit = _commit_tree(authority, {
+        "target.txt": "text\n", "top": ("nested/target.txt",),
+        "nested": {"target.txt": "other\n", **{name: (text,) for name, text in links.items()}},
+    })
+    snapshot = authority.read_snapshot(commit)
+    for name, text in links.items():
+        path = Path(snapshot.path, "nested", name)
+        assert not path.is_symlink() and path.read_bytes() == text.encode(), name
+    assert Path(snapshot.path, "top").read_bytes() == b"nested/target.txt"
+    authority.discard_snapshot(snapshot)
 
 
 def test_snapshot_accepts_ordinary_candidate_with_attributes_and_modes(
@@ -497,10 +591,13 @@ def test_exact_extraction_never_removes_a_preexisting_destination(authority, tmp
     assert not archive.exists()
 
 
-def test_exact_extraction_refuses_escaping_tar_members_and_cleans_up(authority, tmp_path):
+@pytest.mark.parametrize("kind", [tarfile.REGTYPE, tarfile.SYMTYPE], ids=["file", "symlink"])
+def test_exact_extraction_refuses_escaping_tar_members_and_cleans_up(authority, tmp_path, kind):
     archive, dest = tmp_path / "unsafe.tar", tmp_path / "snapshot"
     with tarfile.open(archive, "w") as output:
-        output.addfile(tarfile.TarInfo("../escaped"))
+        member = tarfile.TarInfo("../escaped")
+        member.type, member.linkname = kind, "snapshot" if kind == tarfile.SYMTYPE else ""
+        output.addfile(member)
     with pytest.raises(tarfile.FilterError):
         authority.extract_exact(b"", archive, dest)
     assert not archive.exists() and not dest.exists() and not (tmp_path / "escaped").exists()
@@ -509,15 +606,6 @@ def test_exact_extraction_refuses_escaping_tar_members_and_cleans_up(authority, 
 @pytest.mark.parametrize("entry", ["executable", "symlink", "blob-mismatch", "gitlink"])
 def test_exact_extraction_preserves_blob_type_and_mode_laws(authority, tmp_path, entry):
     archive, dest = tmp_path / "tree.tar", tmp_path / "snapshot"
-    if entry == "symlink" and os.name == "nt":
-        probe = tmp_path / "symlink-probe"
-        try:
-            probe.symlink_to("target")
-        except OSError as exc:
-            if exc.winerror == 1314:
-                pytest.skip("Windows account cannot create symbolic links")
-            raise
-        probe.unlink()
     raw = b"target" if entry == "symlink" else b"blob contents\n"
     oid = hashlib.new(authority.environment.object_format,
                       f"blob {len(raw)}\0".encode() + raw).hexdigest()
@@ -540,7 +628,7 @@ def test_exact_extraction_preserves_blob_type_and_mode_laws(authority, tmp_path,
         assert not dest.exists()
     else:
         authority.extract_exact(inventory, archive, dest)
-        if entry == "symlink":
+        if entry == "symlink" and os.name != "nt":
             assert (dest / "file").is_symlink() and os.readlink(dest / "file") == "target"
         else:
             assert (dest / "file").read_bytes() == raw

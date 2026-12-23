@@ -32,7 +32,7 @@ from constructicon.substrate.git.acquisition import AcquisitionPaths, acquisitio
 from constructicon.substrate.git.authority import GitAuthority
 from constructicon.substrate.git.contained import ContainedWorkspaceProvider
 from constructicon.substrate.git.process import GitProcess
-from tests.gitworld import SEED_CALC, push_to_main, seed_authority
+from tests.gitworld import SEED_CALC, let_attributes_count, push_to_main, seed_authority
 from tests.substrate.test_linux_containment import launcher as launcher
 
 LINUX = pytest.mark.skipif(
@@ -143,6 +143,10 @@ async def test_read_workspace_refuses_lossy_git_archive(read_export, attribute):
     push_to_main(Path(provider.authority.repository_id), {
         ".gitattributes": f"stamp.txt {attribute}\n", "stamp.txt": "$Format:%H$\n",
     }, "lossy archive")
+    exact = await provider.acquire(context(run_id="exact-run"))
+    await exact.materialize()
+    assert (Path(exact.resource.path) / "stamp.txt").read_text() == "$Format:%H$\n"
+    let_attributes_count(Path(provider.authority.repository_id))
     acquired = await provider.acquire(context())
     with pytest.raises(ContractViolation, match="differs from the exact Git tree"):
         await acquired.materialize()
@@ -152,19 +156,10 @@ async def test_read_workspace_refuses_lossy_git_archive(read_export, attribute):
 
 @pytest.mark.parametrize("mode", ["100755", "120000"])
 async def test_read_disk_export_preserves_git_executable_and_internal_symlink(
-    read_export, tmp_path, mode,
+    read_export, mode,
 ):
     provider = read_export
     authority = provider.authority
-    if mode == "120000" and os.name == "nt":
-        probe = tmp_path / "symlink-probe"
-        try:
-            probe.symlink_to("target")
-        except OSError as exc:
-            if exc.winerror == 1314:
-                pytest.skip("Windows account cannot create symbolic links")
-            raise
-        probe.unlink()
     base = authority.resolve_ref("refs/heads/main")
     # Git's actual tree and archive are the producer, including on platforms
     # where checkout mode handling cannot create this tree representation.
@@ -182,7 +177,7 @@ async def test_read_disk_export_preserves_git_executable_and_internal_symlink(
     await acquired.materialize()
     exported = Path(acquired.resource.path) / "run"
     assert acquired.resource.ready
-    if mode == "120000":
+    if mode == "120000" and os.name != "nt":
         assert exported.is_symlink() and os.readlink(exported) == raw
     else:
         assert exported.read_text() == raw
@@ -218,8 +213,9 @@ async def test_read_export_refuses_hostile_or_failed_archive_and_cleans_its_clai
 
     monkeypatch.setattr(GitProcess, "run", run)
     acquired = await provider.acquire(context())
-    error = (tarfile.FilterError if damage in {"traversal", "external-symlink"}
-             else ContractViolation)
+    # Windows gets a text file, not a link, so there only the comparison refuses it.
+    unsafe = {"traversal"} if os.name == "nt" else {"traversal", "external-symlink"}
+    error = tarfile.FilterError if damage in unsafe else ContractViolation
     with pytest.raises(error):
         await acquired.materialize()
     assert not acquired.resource.ready and not Path(acquired.resource.path).exists()

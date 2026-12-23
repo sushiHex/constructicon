@@ -500,8 +500,9 @@ mount and must finish before publishing its revision. Supply absolute paths
 inside that runtime, not this process's interpreter or host package environment.
 Invocation alone prepares the candidate against the current target and mounts
 that exact snapshot READ-only. Both phases have private scratch and no network
-or provider route. Gitlinks and archive attributes producing a lossy export are
-refused before running code. The legacy M3 runner remains trusted/fake-only.
+or provider route. The authority's `info/attributes` stops a commit's attributes
+from changing its export. Gitlinks and any export that still differs are refused
+before running code. The legacy M3 runner remains trusted/fake-only.
 
 Reuse the existing acquisition guard and closure marker. Keep the recovery
 reference independent of candidate and base, join trusted preparation and

@@ -423,6 +423,12 @@ a linked folder that the merge lacks, is an `infrastructure_error` with a reason
 The rule's version is part of `check_set_hash`. A snapshot owns a locked slot of
 the workspace folder, and the next snapshot empties every slot whose owner died.
 
+The exported files are exactly the commit's. `GitAuthority` writes `info/attributes`
+in its own repository, so that no `.gitattributes` file can omit or rewrite one. On
+Windows a symbolic link becomes a text file with the link's target, as Git writes it
+without the privilege for links. Every export is still compared with the Git tree,
+and the tree is compared again after the checks.
+
 ## Registry and release
 
 Registration appends an immutable exact-hash version and moves no pointer.

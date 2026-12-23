@@ -114,7 +114,7 @@ class GateRunner:
                     for s in self._checks
                 ],
                 "env": {"PYTHONDONTWRITEBYTECODE": "1", "isolated_tmp": True,
-                        "merge_environment": environment.RULE},
+                        "hypothesis_in_tmp": True, "merge_environment": environment.RULE},
                 "versions": versions,
                 "git": self._authority.environment.model_dump(mode="json"),
             },
@@ -182,6 +182,7 @@ class GateRunner:
             PYTHONDONTWRITEBYTECODE="1",
             TMPDIR=tmp_dir,
             RUFF_CACHE_DIR=os.path.join(tmp_dir, "ruff"),
+            HYPOTHESIS_STORAGE_DIRECTORY=os.path.join(tmp_dir, "hypothesis"),
         )
         try:
             process = subprocess.Popen(
@@ -256,19 +257,21 @@ class GateRunner:
         snapshot = self._authority.read_snapshot(subject.merge_commit)
         checks: list[CheckResult] = []
         try:
-            before = self._authority.content_digest(snapshot.path)
+            before = self._authority.content_entries(snapshot.path)
             environments: dict[Path, environment.GateEnvironment] = {}
             # A process that a check left behind can still hold a file here.
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
                 for spec in self._checks:
                     checks.append(self._run_check(spec, snapshot, tmp_dir, environments))
-            after = self._authority.content_digest(snapshot.path)
+            after = self._authority.content_entries(snapshot.path)
             if after != before:
+                changed = sorted({Path(name).as_posix() for name, _ in {*before} ^ {*after}})
+                named = ", ".join(map(repr, changed[:5])) + (", ..." if changed[5:] else "")
                 checks.append(
                     CheckResult(
                         name="snapshot-integrity",
                         status="failed",
-                        detail="the gate run mutated the tree it tested",
+                        detail=_bounded(f"the gate run mutated the tree it tested: {named}"),
                         elapsed_s=0.0,
                     )
                 )
