@@ -16,6 +16,15 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The change trace reads clean connector reviews (#654)
+
+When the connector finds nothing, it edits one summary comment and creates no
+review. `capture` read only reviews, so it called reviewed changes unreviewed.
+It now records that summary as `NO_FINDINGS` for the commit it names. The table
+below is corrected: #646 was reviewed at its final head, and #647 at the commit
+before it. The connector is recognised by its account id, not its name. An older
+record still traces and says that these comments were not read.
+
 ## The required test run is split over four jobs
 
 The `verify` job ran every test in one process, and its last six runs on main took
@@ -44,8 +53,8 @@ has the commands. Against an installation that an operator stated as `607bc8b`:
 | Change | Review | Controller | Changed paths outside the controller |
 | --- | --- | --- | --- |
 | #645 | `stale`: it covered an earlier commit, and 12 paths changed after it | `exact` | 12 of 20 |
-| #646 | `missing` | `matching_tree`: the change contains nothing the controller installs | 7 of 7 |
-| #647 | `missing` | `stale`: the installed content differs | 2 of 3 |
+| #646 | `exact`: it names the final head | `matching_tree`: the change contains nothing the controller installs | 7 of 7 |
+| #647 | `stale`: one path changed after it | `stale`: the installed content differs | 2 of 3 |
 
 The installed commit does not show whether the outside paths, such as operator
 scripts, were delivered. Checks are `matching_tree` for all three: `qualify` and
