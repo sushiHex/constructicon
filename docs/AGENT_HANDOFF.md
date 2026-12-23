@@ -16,6 +16,18 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The required test run is split over four jobs
+
+The `verify` job ran every test in one process, and its last six runs on main took
+31 to 45 minutes. Four jobs now each collect the whole suite, run every fourth
+test file and publish a receipt over all four shares. `verify-complete` refuses
+unless the four receipts agree, so a missing or differently divided share blocks
+the merge and is named. [The CI guide](M8_CI.md#stable-merge-checks) has the
+rule and its limit: equal receipts do not prove that the collection was complete.
+Four processes cannot show that one test file breaks another, so the push to
+`main` still runs the whole suite in one process. Plain `uv run verify` does too.
+The pull request holds the measured times.
+
 ## Helper scripts refuse bad input early (#653)
 
 `bench` checks `--out` and `--step-timeout` before it measures. A failed wheel

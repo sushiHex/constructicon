@@ -8,10 +8,13 @@ checks and review. The full code gate is:
 uv run verify        # ruff + mypy --strict + import-linter + pytest
 ```
 
-CI runs this command for code changes; a duplicate full local run is not required
-without a concrete reason. Additional CI jobs cover platform and physical proofs
-that this command does not. The full lifecycle runs with zero credentials (I7)
-— if your change needs a secret to be tested, the design is wrong.
+CI runs this command for code changes. A pull request divides it over four
+shards: each collects the whole suite, and [all four must agree](M8_CI.md#stable-merge-checks).
+The push to `main` runs the whole suite in one process, as the command above does.
+A duplicate full local run is not required without a concrete reason. Additional
+CI jobs cover platform and physical proofs that this command does not. The full
+lifecycle runs with zero credentials (I7) — if your change needs a secret to be
+tested, the design is wrong.
 
 The root pytest bootstrap checks that `constructicon` resolves to this
 checkout's `src/constructicon/__init__.py` before importing test fixtures or
