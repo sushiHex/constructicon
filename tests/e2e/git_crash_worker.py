@@ -1,11 +1,13 @@
 """Acceptance-lane crash worker for the git authority (M3): dies via
-``os._exit`` at a named probe mid-merge; a fresh process must recover the
-install from durable git + journal state alone."""
+``os._exit`` at a named probe mid-merge, or while a check of its gate runs; a
+fresh process must recover from durable git + journal state alone."""
 
 from __future__ import annotations
 
 import asyncio
 import os
+import threading
+import time
 from pathlib import Path
 
 from constructicon.core.address import RunId
@@ -27,7 +29,14 @@ def main() -> None:
         if name == probe:
             os._exit(CRASH_EXIT_CODE)  # real, immediate process death
 
+    def die_inside_a_check(started: Path) -> None:
+        while not started.exists():
+            time.sleep(0.05)
+        os._exit(CRASH_EXIT_CODE)
+
     journal.fault_probe = die
+    if check := os.environ.get("CONSTRUCTICON_HELD_CHECK"):
+        threading.Thread(target=die_inside_a_check, args=(Path(check),), daemon=True).start()
     result = asyncio.run(system._start_direct(build_graph(), GOAL_INPUT, run_id=run_id))
     print(result.status.value)
 

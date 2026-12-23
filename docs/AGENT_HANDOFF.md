@@ -16,6 +16,36 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The merge gate tests the merge, not the developer's folder (#660, #661)
+
+A check started in the exported merge, but an editable install sent its imports
+to the developer's folder. A broken merge then passed. Each gate run now makes
+its own Python environment (`substrate/gates/environment.py`). Where the caller's
+environment links to a working copy of the same repository, this one has the
+merge's folder. It finds the caller's installed packages and follows none of the
+other links except to projects outside the repository. An installed copy, a built
+file or a link that the merge cannot replace gives `infrastructure_error` with a
+reason. The rule's version is in `check_set_hash`, so a run sealed under the old
+gate refuses to resume.
+
+Three designs that watched imports with an audit hook were tried first. Each could
+still be made to approve a broken merge, for example with `python -I` in a script.
+
+A process that died during a check left a folder that blocked every rerun. A
+snapshot now owns a numbered slot with an operating-system lock. The next snapshot
+empties every slot whose owner died, and never one that is in use.
+
+Known limits: a test that itself starts another Python by its full path gets that
+Python. A `sitecustomize` module of the caller still runs. A project installed from
+an index is recognised by its name, so a merge that renames it is not refused. A
+strict editable install of setuptools is refused, because its link folder is a build
+output. Entry points and other metadata stay those of the installed version.
+A file that a build writes into the checkout but that Git ignores, such as a
+generated `_version.py`, is not in the merge, so its import fails. On Windows a
+test that starts the project's own console script by path does not find it. The
+contained gate was read, not changed. It does not see the host's environment. Its
+own `check_set_hash` moves, because it covers `authority.py`.
+
 ## Before the next source review start (#589)
 
 The start on 2026-12-23 activated the store and stopped before the source claim.

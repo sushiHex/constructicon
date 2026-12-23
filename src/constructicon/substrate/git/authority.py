@@ -36,9 +36,11 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import IO
 
 from pydantic import BaseModel, ConfigDict
 
@@ -143,6 +145,8 @@ class ReadSnapshot:
     repository: str
     commit: GitSha
     _path: str
+    # The slot's lock. It is held until discard, and nobody empties a locked slot.
+    claim: IO[bytes] = field(repr=False, compare=False)
 
     @property
     def path(self) -> str:
@@ -260,7 +264,6 @@ class GitAuthority:
         self._repo = Path(repo_path)
         self._root = Path(workspaces_root)
         self._root.mkdir(parents=True, exist_ok=True)
-        self._snapshot_seq = 0
         version_text = self._run("--version", cwd=None).stdout.strip()
         parts = version_text.split()[-1].split(".")
         version = (int(parts[0]), int(parts[1]))
@@ -377,6 +380,21 @@ class GitAuthority:
         )
         return result.returncode == 0
 
+    def shares_history(self, checkout: Path) -> bool:
+        """Whether a working copy began with a commit of this repository.
+
+        Its newest commits prove nothing, because a clone can be behind or ahead.
+        A working copy that Git cannot read raises: nobody may guess whose it is.
+        """
+        first = self._run("rev-list", "--max-parents=0", "HEAD", cwd=checkout).stdout.split()
+        if any(self._run("cat-file", "-e", commit, check=False).returncode == 0
+               for commit in first):
+            return True
+        if self._run("rev-parse", "--is-shallow-repository", cwd=checkout).stdout.strip() == "true":
+            raise ContractViolation(f"{checkout} is a shallow clone, so its history does not show "
+                                    "whose working copy it is. Use: git fetch --unshallow")
+        return False
+
     # -- read snapshots (exported trees) --------------------------------------
 
     def read_snapshot(self, commit: GitSha) -> ReadSnapshot:
@@ -388,17 +406,15 @@ class GitAuthority:
         types and executable bits are compared with ``ls-tree`` before the
         snapshot is returned; any difference refuses and removes the export.
         """
-        self._snapshot_seq += 1
-        dest = self._root / "snapshots" / f"{commit[:16]}-{self._snapshot_seq}"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        archive_path = (dest.parent / f"{dest.name}.tar").absolute()
-        archive_claimed = False
-        extracted = False
+        slot, claim = self._claim_slot()
+        dest = slot / commit[:16]
+        archive_path = (slot / "export.tar").absolute()
+        snapshot = ReadSnapshot(
+            repository=self.repository_id, commit=commit, _path=str(dest), claim=claim)
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(_PINNED_ENV)
         try:
-            archive_path.touch(exist_ok=False)
-            archive_claimed = True
+            slot.mkdir(parents=True)
             inventory = subprocess.run(
                 [self.git_executable, "ls-tree", "-r", "-z", "--full-tree", commit],
                 cwd=self._repo,
@@ -419,16 +435,29 @@ class GitAuthority:
                 timeout=60,
             )
             self.extract_exact(inventory, archive_path, dest)
-            extracted = True
             _set_write_bits(dest, writable=False)
         except BaseException:
-            if extracted:
-                _remove_tree(dest, best_effort=True)
+            self.discard_snapshot(snapshot)
             raise
-        finally:
-            if archive_claimed:
-                archive_path.unlink(missing_ok=True)
-        return ReadSnapshot(repository=self.repository_id, commit=commit, _path=str(dest))
+        return snapshot
+
+    def _claim_slot(self) -> tuple[Path, IO[bytes]]:
+        """Own the first free slot of ``snapshots/``, and empty every dead one.
+
+        A slot is one folder that holds a snapshot and all that its use creates.
+        Its lock file stays for good, so nobody can lock a file that is gone.
+        """
+        owned: tuple[Path, IO[bytes]] | None = None
+        number = 1
+        while (lock := self._root / f"snapshot-{number}.lock").exists() or owned is None:
+            slot = self._root / "snapshots" / str(number)
+            claim = _claim(lock, slot)
+            if claim is not None and owned is None:
+                owned = slot, claim
+            elif claim is not None:
+                claim.close()
+            number += 1
+        return owned
 
     def extract_exact(self, inventory: bytes, archive_path: Path, dest: Path) -> None:
         """Claim and verify one disk export; refuse lossy trees before use.
@@ -488,7 +517,9 @@ class GitAuthority:
             )
 
     def discard_snapshot(self, snapshot: ReadSnapshot) -> None:
-        _remove_tree(Path(snapshot.path), best_effort=True)
+        if not snapshot.claim.closed:  # Afterwards the slot may be someone else's.
+            _remove_tree(Path(snapshot.path).parent, best_effort=True)
+            snapshot.claim.close()
 
     def content_digest(self, path: Path | str) -> Digest:
         """Deterministic content identity of a tree on disk — the post-gate
@@ -754,6 +785,38 @@ class GitWorkspaceCapability:
         current = self._authority.read_ref(candidate_ref)
         if current is not None:
             self._authority.delete_ref_cas(candidate_ref, current)
+
+
+def _claim(lock: Path, slot: Path) -> IO[bytes] | None:
+    """Lock a slot and empty it; None while a live process uses it.
+
+    The operating system drops a lock with its last holder, so a dead owner
+    cannot keep a slot and a reused process id cannot pass for a live one. A
+    check may outlive its gate. On POSIX it inherits the lock. Windows refuses to
+    rename a folder, even to itself, while a process works in it.
+    """
+
+    claim = lock.open("ab")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(claim.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(claim, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if slot.exists():
+            slot.rename(slot)
+    except (BlockingIOError, PermissionError):
+        claim.close()
+        return None
+    if slot.exists():
+        _remove_tree(slot, best_effort=True)
+        if slot.exists():
+            claim.close()
+            return None
+    return claim
 
 
 def _set_write_bits(root: Path, *, writable: bool) -> None:

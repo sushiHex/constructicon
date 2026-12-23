@@ -9,7 +9,9 @@ manifest hash arrive from the walker — provenance is never caller-supplied.
 Checks run inside the **exported read-only snapshot of the prepared merge
 commit** — the read-only snapshot's real consumer: a gate cannot go green by
 mutating what it tests (content-verified after the run, regardless of
-platform permission semantics). Timeouts kill the whole process group;
+platform permission semantics), nor by testing something else: the checks' Python
+environment has the merge where the caller's has a link to a working folder
+(``environment.py``). Timeouts kill the whole process group;
 damaged, hung, or missing-executable outcomes map to their honest statuses,
 never clean success (I4). Output is bounded inline with a truncation marker
 (a content-addressed artifact store is future work).
@@ -26,10 +28,12 @@ import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import cast
 
 from constructicon.core.address import GitSha
 from constructicon.core.effect import AttestationDraft, CheckResult
+from constructicon.core.errors import ContractViolation
 from constructicon.core.gates import MergeEvaluation as MergeEvaluation
 from constructicon.core.identity import Digest, digest
 from constructicon.core.journal import Journal
@@ -41,10 +45,12 @@ from constructicon.core.workspace import (
     LeaseReconciliation,
     StaleAcquisition,
 )
+from constructicon.substrate.gates import environment
 from constructicon.substrate.git.authority import (
     AlreadyIntegrated,
     GitAuthority,
     MergeConflict,
+    ReadSnapshot,
 )
 
 DETAIL_CAP = 8_000  # bytes of inline check output before truncation
@@ -85,9 +91,9 @@ class GateRunner:
         self.check_set_hash = self._compute_check_set_hash()
 
     def _compute_check_set_hash(self) -> Digest:
-        """Binds what actually runs: names, argv, timeouts, env policy, and
-        resolved tool versions — the tested tree binds pyproject.toml, not
-        which binaries ran."""
+        """Binds what actually runs: names, argv, timeouts, env policy, the
+        import rule, and resolved tool versions — the tested tree binds
+        pyproject.toml, not which binaries ran."""
         versions: dict[str, str] = {}
         for spec in self._checks:
             probe = subprocess.run(
@@ -101,13 +107,14 @@ class GateRunner:
             versions[spec.name] = probe.stdout.strip()[:200] or probe.stderr.strip()[:200]
         return digest(
             "check-set",
-            1,
+            2,
             {
                 "checks": [
                     {"name": s.name, "argv": list(s.argv), "timeout_s": s.timeout_s}
                     for s in self._checks
                 ],
-                "env": {"PYTHONDONTWRITEBYTECODE": "1", "isolated_tmp": True},
+                "env": {"PYTHONDONTWRITEBYTECODE": "1", "isolated_tmp": True,
+                        "merge_environment": environment.RULE},
                 "versions": versions,
                 "git": self._authority.environment.model_dump(mode="json"),
             },
@@ -139,23 +146,50 @@ class GateRunner:
     async def reconcile(
         self, context: LeaseContext, stale: tuple[StaleAcquisition, ...]
     ) -> LeaseReconciliation:
-        return LeaseReconciliation()  # snapshots are transient within verify()
+        # Snapshots are transient within verify(). The next one empties what a
+        # killed process left; no lease row knows whether its check still runs.
+        return LeaseReconciliation()
 
     # -- the check run --------------------------------------------------------
 
-    def _run_check(self, spec: CheckSpec, cwd: str, tmp_dir: str) -> CheckResult:
-        env = dict(os.environ)
+    def _run_check(
+        self, spec: CheckSpec, snapshot: ReadSnapshot, tmp_dir: str,
+        environments: dict[Path, environment.GateEnvironment],
+    ) -> CheckResult:
+        started = time.monotonic()
+        argv, env = list(spec.argv), dict(os.environ)
+        # Windows would start a relative program from this process's folder.
+        if os.path.dirname(argv[0]) and (own := Path(snapshot.path, argv[0])).is_file():
+            argv[0] = str(own.absolute())
+        if (python := environment.python_of(tuple(argv))) is not None:
+            try:
+                if python not in environments:
+                    merge = Path(snapshot.path).absolute()
+                    environments[python] = environment.build(
+                        python, merge, merge.parent / f"env{len(environments)}",
+                        shares_history=self._authority.shares_history,
+                    )
+                argv, env = environments[python].start(tuple(argv), os.environ)
+            except (environment.Unprovable, ContractViolation, OSError,
+                    subprocess.SubprocessError) as exc:
+                return CheckResult(
+                    name=spec.name,
+                    status="infrastructure_error",
+                    detail=_bounded(f"refused: these checks would not test the merge: {exc}"),
+                    elapsed_s=time.monotonic() - started,
+                )
         env.update(
             PYTHONDONTWRITEBYTECODE="1",
             TMPDIR=tmp_dir,
             RUFF_CACHE_DIR=os.path.join(tmp_dir, "ruff"),
         )
-        started = time.monotonic()
         try:
             process = subprocess.Popen(
-                list(spec.argv),
-                cwd=cwd,
+                argv,
+                cwd=snapshot.path,
                 env=env,
+                # A check that outlives a killed gate keeps the snapshot it uses.
+                pass_fds=() if os.name == "nt" else (snapshot.claim.fileno(),),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -223,9 +257,11 @@ class GateRunner:
         checks: list[CheckResult] = []
         try:
             before = self._authority.content_digest(snapshot.path)
-            with tempfile.TemporaryDirectory() as tmp_dir:
+            environments: dict[Path, environment.GateEnvironment] = {}
+            # A process that a check left behind can still hold a file here.
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
                 for spec in self._checks:
-                    checks.append(self._run_check(spec, snapshot.path, tmp_dir))
+                    checks.append(self._run_check(spec, snapshot, tmp_dir, environments))
             after = self._authority.content_digest(snapshot.path)
             if after != before:
                 checks.append(

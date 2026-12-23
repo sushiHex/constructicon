@@ -413,6 +413,16 @@ prepared merge commit of candidate into the *current* base;
 `merge_verified(attestation_id)` installs that exact commit or refuses if the
 base moved. "Approval" is reserved for human discretion (`ApprovalRecord`).
 
+A check is evidence only about the code it used. The legacy gate therefore makes
+one Python environment for each gate run (`gates/environment.py`). It finds the
+caller's installed packages but follows none of its links: where the caller's
+environment links to a working copy of the merge's repository, this one has the
+merge's own folder. Child processes and isolated Pythons get the same answer,
+because no other folder is named. Project code that an install copied or built, or
+a linked folder that the merge lacks, is an `infrastructure_error` with a reason.
+The rule's version is part of `check_set_hash`. A snapshot owns a locked slot of
+the workspace folder, and the next snapshot empties every slot whose owner died.
+
 ## Registry and release
 
 Registration appends an immutable exact-hash version and moves no pointer.
