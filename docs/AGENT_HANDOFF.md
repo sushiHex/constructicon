@@ -27,6 +27,13 @@ rule and its limit: equal receipts do not prove that the collection was complete
 Plain `uv run verify` still runs the whole suite. The pull request holds the
 measured times.
 
+## Helper scripts refuse bad input early (#653)
+
+`bench` checks `--out` and `--step-timeout` before it measures. A failed wheel
+write removes its partial file, so a retry can succeed. The native path check
+refuses any second `NAME=` text in the recipe, because the shell would use the
+later value. It is a text search and does not find `read` or `printf -v`.
+
 ## One merged change, traced to installation (#649)
 
 [change_trace](../scripts/change_trace.py) answers "merged?" and "controller?"
