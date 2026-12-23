@@ -16,6 +16,19 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## An answer for each check, not for each branch (#662)
+
+A branch that had landed was answered with exit code 0 and "Already landed", without
+running anything. So a branch that landed with a narrow check also "passed" the full
+suite when somebody asked for it. Astra's review of the shipped command found this.
+
+- The command now runs the check that was asked for on what is there, and refuses when
+  it fails. Exit code 0 always means that this check passed on the named commit.
+- The name of a run includes the commit to land on. A run that was killed cannot answer
+  for a newer state, which also removes the special case for a late answer.
+- The README says when a plain merge or a merge queue is the better choice, and that a
+  landing is an unsigned merge commit.
+
 ## Three agents at once with the landing command (#662)
 
 Three coding agents worked in worktrees of one small project, with the README's lines in
@@ -39,7 +52,7 @@ tests pass.
 - A run that was killed after it landed, and finished after another landing, printed its
   own older commit and said that the reference was there. It now names the newest one.
 
-The command was also killed 462 times at random moments, over 395 pieces of work with a
+The command was also killed 609 times at random moments, over 501 pieces of work with a
 known right answer, on Linux and Windows. The false sentence above was found this way.
 No broken merge landed, none landed twice or was lost, and the developer's branches, index
 and files did not change.

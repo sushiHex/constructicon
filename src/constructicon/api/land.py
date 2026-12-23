@@ -8,9 +8,13 @@ commit under ``refs/constructicon/`` and the fast-forward to type.
 
 A landing is an ordinary journaled run, and a repository has one lane of them. The
 same command line finds its unfinished run by name and finishes it, so a command
-that was killed lands once. A landed commit stays the base of the next check until
-the developer's branch contains it. When that branch gets other commits first, they
-are checked together with it like any candidate, and only a failure asks for a person.
+that was killed lands once. The name has the commit to land on, so an old run never
+answers for a newer state. Exit code 0 always means that this check passed on the
+named commit, also when the branch had landed before.
+
+A landed commit stays the base of the next check until the developer's branch
+contains it. When that branch gets other commits first, they are checked together
+with it like any candidate, and only a failure asks for a person.
 """
 
 from __future__ import annotations
@@ -71,7 +75,11 @@ async def gate(
 ) -> Annotated[MergeEvaluation, port_type("land/Evaluation")]:
     gates = ctx.capability("gates")
     assert isinstance(gates, BoundGateRunner)
-    return gates.verify(GitSha(candidate))
+    evaluation = gates.verify(GitSha(candidate))
+    if evaluation.subject is None and all(check.ok for check in evaluation.checks):
+        # Nothing to merge: it landed before, perhaps with another check than this one.
+        return evaluation.model_copy(update={"checks": gates.check_target()})
+    return evaluation
 
 
 @task("land/merge", output="landing")
@@ -79,8 +87,9 @@ async def merge(
     evaluation: Annotated[MergeEvaluation, port_type("land/Evaluation")], ctx: NodeContext,
 ) -> Annotated[Landing, port_type("land/Landing")]:
     checks = tuple((check.name, check.status, check.detail) for check in evaluation.checks)
-    if evaluation.subject is None and all(check.ok for check in evaluation.checks):
-        return Landing(outcome="already landed")
+    if evaluation.subject is None and not any(
+            check.name == "merge-conflict" for check in evaluation.checks):
+        return Landing(outcome="already landed", checks=checks)
     if evaluation.subject is None or not evaluation.ok:
         return Landing(outcome="refused", checks=checks)
     receipt = await ctx.effect("merge_verified", evaluation.subject.model_dump(mode="json"),
@@ -170,7 +179,8 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
         inputs=gate.definition.inputs, outputs=merge.definition.outputs).definition.body
     assert isinstance(graph, Graph)
     request = str(digest("land", 1, {
-        "target": target, "candidate": candidate, "graph": graph.model_dump(mode="json"),
+        "target": target, "onto": _git(authority, "rev-parse", target), "candidate": candidate,
+        "graph": graph.model_dump(mode="json"),
         "gates": str(world.gates.check_set_hash)}))
     number = 1
     while (found := system.run_state(run := RunId(f"land-{request[-16:]}-{number}"))) and (
@@ -193,11 +203,12 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
     if result.status is not RunStatus.SUCCEEDED:
         raise Unready(f"run {run} {result.status}: {'; '.join(result.failures.values())}")
     landing = Landing.model_validate(result.outputs["landing"])
-    if landing.commit and not _contains(authority, target, landing.commit):
+    now = str(world.authority.resolve_ref(target))
+    if landing.commit and landing.commit != now:
         return Landing(outcome="moved")  # The developer dropped it after the run died.
-    if landing.commit or landing.outcome == "already landed":
-        # Another landing may lie on top of it by now. The newest contains them all.
-        return landing.model_copy(update={"commit": str(world.authority.resolve_ref(target))})
+    if landing.outcome == "already landed" and all(
+            status == "passed" for _, status, _ in landing.checks):
+        return landing.model_copy(update={"commit": now})
     return landing
 
 
@@ -212,7 +223,9 @@ def _show(landing: Landing) -> None:
 def _report(repo: Path, authority: Path, target: str, landing: Landing, fix: str) -> int:
     _show(landing)
     if landing.commit is None:
-        print("\nNot landed. This command changed none of your branches or files.")
+        print("\nNot landed." if landing.outcome == "refused" else
+              "\nIt had landed before, and what is there now does not pass this check.",
+              "This command changed none of your branches or files.")
         if any(status == "infrastructure_error" for _, status, _ in landing.checks):
             return 2
         print(fix)

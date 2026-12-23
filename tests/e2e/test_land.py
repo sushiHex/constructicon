@@ -224,6 +224,19 @@ def test_a_landing_that_the_developer_never_heard_of_is_delivered(shop: Shop, pa
     assert shop.merges() == [commit]
 
 
+def test_a_landing_with_a_narrow_check_does_not_answer_for_a_wider_one(shop: Shop) -> None:
+    shop.branch("work", {"price.py": PRICE.format(4), "narrow.py": "import price\n"})
+    assert shop.land("work", sys.executable, "narrow.py").returncode == 0
+    commit, = shop.merges()
+    full = shop.land("work")  # Its price test still wants 3.
+    assert full.returncode == 1 and "assert 4 == 3" in full.stdout, full.stdout + full.stderr
+    assert "It had landed before, and what is there now does not pass this check." in full.stdout
+    assert "takes exactly the tested commit" not in full.stdout
+    again = shop.land("work", sys.executable, "narrow.py")
+    assert again.returncode == 0 and f"git merge --ff-only {commit}" in again.stdout
+    assert shop.merges() == [commit]
+
+
 def test_a_late_answer_names_the_newest_landing(shop: Shop) -> None:
     died = shop.land("cents", start=DIE_AT.format(patch="land.SqliteJournal = dying"))
     assert died.returncode == 9, died.stdout + died.stderr
@@ -232,8 +245,7 @@ def test_a_late_answer_names_the_newest_landing(shop: Shop) -> None:
     newest, _ = shop.merges()
     done = shop.land("cents")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "Finishing the run that was interrupted." in done.stdout
-    assert f"\nLanded on refs/constructicon/main: {newest}\n" in done.stdout
+    assert f"\nAlready landed on refs/constructicon/main: {newest}\n" in done.stdout
     assert f"git merge --ff-only {newest}" in done.stdout
     assert shop.git("rev-parse", "refs/constructicon/main") == newest == shop.merges()[0]
 

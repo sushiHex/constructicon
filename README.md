@@ -20,6 +20,7 @@ other, even before you take the first one.
 
 You need [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and Git 2.38 or newer.
 There is no account, no API key and no service. Your command runs as you, with no sandbox.
+To pin a version, add `@` and a commit to the address.
 
 ## See it refuse a merge that Git accepts
 
@@ -69,6 +70,18 @@ AssertionError: two should cost 6 dollars
 Not landed. This command changed none of your branches or files.
 ```
 
+## Why not just merge and run the tests?
+
+For one branch, do that. This command helps when several branches are ready at once.
+
+- When the tests fail, your `main` and your folder are as before. There is nothing to undo.
+- Two agents that each rebase on the same `main` and pass have not tested each other's work.
+  Here the second one waits, and is tested on top of the first.
+- The tests run on a clean copy of the merge, also when your project is installed in
+  editable mode. In your own folder, a file that you never committed can make them pass.
+- A merge queue on your Git host does this for pull requests. For a team on several
+  computers it is the better choice. This command needs no pull request and no server.
+
 ## Use it in your project
 
 | Your project | Command |
@@ -94,11 +107,16 @@ Exit code 2: nothing was decided. If your command was right, stop and report the
 
 Several agents can run it at the same time, each in its own worktree. They wait for
 each other, and each branch is tested on top of the ones that landed before it. When
-you want them, take them all at once, in the folder that has `main`:
+you want them, look at them and take them all at once, in the folder that has `main`:
 
 ```bash
+git log --oneline main..refs/constructicon/main
 git merge --ff-only refs/constructicon/main
 ```
+
+To test all of them together once more, perhaps with more tests than the agents ran, land any
+of them again with that command. To leave one out, give them all up with
+`constructicon-land --drop`, and land the others again.
 
 We tried this with three agents at once on a small shop. One changed prices from
 dollars to cents. The others added a discount and a receipt, in dollars, with tests that
@@ -109,7 +127,8 @@ them, and all 5 tests pass.
 ## What it does and does not do
 
 - The exit code is 0 when it landed, 1 when the merge was refused, and 2 when
-  nothing could be decided. The output says why.
+  nothing could be decided. The output says why. 0 always means that this command passed
+  on the commit that is named, also when the branch had landed before.
 - If it is killed, type the same command again. It finishes the same run and lands once.
 - If `main` gets other commits before you take a landing, the next run first tests the two
   together. Only when they break does it stop and ask the owner of `main`, who can also
@@ -120,6 +139,9 @@ them, and all 5 tests pass.
 - It tests committed files only. A file that Git ignores, such as `.env` or a
   generated `_version.py`, is not in the merge. Your environment variables are there,
   so a test can get its settings, or the path of its data, from one.
+- A landing is a merge commit without a signature. If your project wants a linear
+  history or signed commits, this is not for you yet.
+- The worktrees of one repository share the order of landings. Separate clones do not.
 - Submodules and shallow clones are not supported.
 - It keeps its state in `.constructicon/land` in your home folder, and the landed
   commits under `refs/constructicon/` in your repository.
