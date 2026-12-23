@@ -811,10 +811,11 @@ def _claim(lock: Path, slot: Path) -> IO[bytes] | None:
     except (BlockingIOError, PermissionError):
         claim.close()
         return None
-    _remove_tree(slot, best_effort=True)
     if slot.exists():
-        claim.close()
-        return None
+        _remove_tree(slot, best_effort=True)
+        if slot.exists():
+            claim.close()
+            return None
     return claim
 
 
