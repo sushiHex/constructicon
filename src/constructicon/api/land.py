@@ -112,13 +112,11 @@ def _contains(repo: Path, new: str, old: str) -> bool:
     return _git(repo, "merge-base", "--is-ancestor", old, new, no="no") != "no"
 
 
-def _deliver(repo: Path, authority: Path, target: str) -> str:
+def _deliver(repo: Path, authority: Path, target: str, newest: str) -> None:
     """Give the developer the newest landing. It contains the others and keeps them all."""
-    newest = _git(authority, "rev-parse", "--verify", target)
     _git(repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(authority), newest)
     _git(repo, "update-ref", "--no-deref",
          f"refs/constructicon/{target.removeprefix('refs/heads/')}", newest)
-    return newest
 
 
 def _prepare(state: Path, common: Path, target: str, base: str, candidate: str) -> str:
@@ -145,7 +143,7 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str) 
     if not waiting:
         _git(authority, "update-ref", target, base, ours or "0" * len(base))
         return base
-    _deliver(common, authority, target)
+    _deliver(common, authority, target, ours)
     if not _contains(authority, ours, base):
         branch = target.removeprefix("refs/heads/")
         raise Unready(
@@ -198,6 +196,8 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
     if result.status is not RunStatus.SUCCEEDED:
         raise Unready(f"run {run} {result.status}: {'; '.join(result.failures.values())}")
     landing = Landing.model_validate(result.outputs["landing"])
+    if landing.commit and not _contains(authority, target, landing.commit):
+        return Landing(outcome="moved")  # The developer dropped it after the run died.
     if landing.outcome == "already landed":
         return landing.model_copy(update={"commit": str(world.authority.resolve_ref(target))})
     return landing
@@ -214,7 +214,7 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, fix: str
         broken = any(status == "infrastructure_error" for _, status, _ in landing.checks)
         return 2 if broken else 1
     branch, commit = target.removeprefix("refs/heads/"), landing.commit
-    _deliver(repo, authority, target)
+    _deliver(repo, authority, target, _git(authority, "rev-parse", "--verify", target))
     print(f"\n{landing.outcome.capitalize()}: {commit}")
     if landing.outcome == "landed":
         print("Note: your tests may not cover what is new in it.")

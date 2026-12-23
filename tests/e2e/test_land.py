@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -212,6 +213,22 @@ def test_the_advice_works_when_the_landing_was_never_delivered(shop: Shop) -> No
     shop.git("merge", "-q", "--no-edit", commit)
 
 
+def test_a_landing_that_was_dropped_is_not_offered_again(shop: Shop) -> None:
+    died = shop.land("cents", start=DIE_AT.format(patch="land.SqliteJournal = dying"))
+    assert died.returncode == 9, died.stdout + died.stderr
+    dropped, = shop.merges()
+    shop.commit({"note.txt": "work on main\n"})
+    stopped = shop.land("basket")
+    drop = shlex.split(stopped.stderr.strip().splitlines()[-1])
+    assert stopped.returncode == 2 and drop[0] == "git" and "update-ref" in drop, stopped.stderr
+    shop.git(*drop[1:])
+    done = shop.land("cents")
+    assert done.returncode == 0, done.stdout + done.stderr
+    commit, = shop.merges()
+    assert commit != dropped and dropped not in done.stdout
+    shop.git("merge", "-q", "--ff-only", commit)
+
+
 def test_a_conflict_names_the_file_and_the_way_out(shop: Shop) -> None:
     shop.branch("euros", {"price.py": PRICE.format(4), "test_price.py": PRICE_TEST.format(4)})
     assert shop.land("cents").returncode == 0
@@ -277,6 +294,29 @@ def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> No
     shop.branch("words", {"README.md": "Tea.\n"})
     words = shop.land("words")
     assert words.returncode == 0 and "changed-files" not in words.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows exports a link as a text file")
+def test_a_link_counts_as_run_by_both_of_its_names(shop: Shop) -> None:
+    (shop.repo / "deep").symlink_to("a/b")  # So deep/../x.py is a/x.py.
+    (shop.repo / "a/b").mkdir(parents=True)
+    (shop.repo / "a/b/keep.txt").write_text("")
+    (shop.repo / "alias.py").symlink_to("price.py")
+    shop.commit({"other.py": PRICE.format(3), "test_alias.py": "import alias\n\n\n"
+                 "def test_alias():\n    assert alias.price('tea') == 3\n"})
+    shop.git("switch", "-qc", "retarget")
+    (shop.repo / "alias.py").unlink()
+    (shop.repo / "alias.py").symlink_to("other.py")
+    shop.git("commit", "-qam", "retarget")
+    shop.git("switch", "-q", "main")
+    link = shop.land("retarget", sys.executable, "-m", "pytest", "-q", "test_alias.py")
+    assert link.returncode == 0 and "changed-files" not in link.stdout, link.stdout + link.stderr
+    shop.branch("behind", {"other.py": PRICE.format(3) + "\n# Only alias.py names it.\n"})
+    file = shop.land("behind", sys.executable, "-c", "import alias")
+    assert file.returncode == 0 and "changed-files" not in file.stdout, file.stdout + file.stderr
+    shop.branch("across", {"a/x.py": "print('across')\n"})
+    folder = shop.land("across", sys.executable, "deep/../x.py")
+    assert folder.returncode == 0, folder.stdout + folder.stderr
 
 
 def test_the_first_screen_of_the_readme_does_what_it_says(tmp_path: Path) -> None:
