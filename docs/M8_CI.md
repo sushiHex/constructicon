@@ -71,11 +71,11 @@ for named-stack selection versus a leading-`&` executable attachment search.
 
 ## Offline controller import proof
 
-The required `verify` job prepares the exact lock-selected CPython 3.12 wheels
-in a separate acquisition step. It reuses the controller's existing closure,
-wheel selector and SHA-256 validator. A network failure fails that step with a
-safe package label and failure class; it is never a skipped controller proof.
-The request timeout remains 120 seconds, with no automatic retry.
+Every shard of the required `verify` job prepares the exact lock-selected
+CPython 3.12 wheels in a separate acquisition step. It reuses the controller's
+existing closure, wheel selector and SHA-256 validator. A network failure fails
+that step with a safe package label and failure class; it is never a skipped
+controller proof. The request timeout remains 120 seconds, with no automatic retry.
 
 The following isolated-import step reads `M8_CONTROLLER_WHEELS` and validates
 every file's actual bytes again, including cache hits. Missing or wrong-digest
@@ -234,16 +234,29 @@ matrix entries:
 
 | Check | Required successful evidence |
 | --- | --- |
-| `verify-complete` | `windows-discovery`, `verify` (including its host-artifact mutation inventory), and every entry of the portable `mutations` matrix |
+| `verify-complete` | `windows-discovery`, all four `verify` shards with receipts that agree, and every entry of the portable `mutations` matrix (including the host-artifact inventory) |
 | `qualify` | The unconditional hosted-runner qualification job, including evidence publication |
 | `containment` | Successful exact-base classification and either successful docs validation with physical lanes skipped, or all four successful physical lanes with docs validation skipped |
 
 The portable aggregate runs with `always()` and accepts only explicit success
 from every dependency. Failed, cancelled, skipped, missing or unknown portable
-results refuse; the matrix keeps `fail-fast: false`. Qualification runs on
+results refuse; both matrices keep `fail-fast: false`. Qualification runs on
 every PR, including prose-only changes. The containment exemption remains the
 exact-base policy described above. None of the workflows has a PR path filter,
 so these stable contexts are emitted for both code and documentation changes.
+
+Every `verify` shard collects the whole suite and all four must agree. Each one
+divides the collected test files into the same four shares and runs its own with
+`uv run verify --shard K/4`. It publishes a receipt only if pytest passed and
+exactly that share ran. The receipt holds the number of tests, the number of
+shares and a digest of the sorted test names in all four shares.
+`verify-complete` refuses a missing or different receipt and names the shard.
+Equal receipts mean that the shards divided the same tests in the same way. They
+do not show that the collection was complete, because a cause common to all
+shards would narrow each one alike. A shard therefore refuses to run unless
+`PYTEST_ADDOPTS` is unset or empty. A shard without a receipt fails its own job,
+even if pytest exited with code 0. Each shard log lists the count and digest of
+every share, so different receipts can be traced to a share.
 
 Required-check configuration is a separate repository setting, not established
 by these workflow bytes. [PR #202](https://github.com/sushiHex/constructicon/pull/202)

@@ -16,6 +16,17 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The required test run is split over four jobs
+
+The `verify` job ran every test in one process, and its last six runs on main took
+31 to 45 minutes. Four jobs now each collect the whole suite, run every fourth
+test file and publish a receipt over all four shares. `verify-complete` refuses
+unless the four receipts agree, so a missing or differently divided share blocks
+the merge and is named. [The CI guide](M8_CI.md#stable-merge-checks) has the
+rule and its limit: equal receipts do not prove that the collection was complete.
+Plain `uv run verify` still runs the whole suite. The pull request holds the
+measured times.
+
 ## One merged change, traced to installation (#649)
 
 [change_trace](../scripts/change_trace.py) answers "merged?" and "controller?"

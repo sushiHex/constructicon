@@ -80,7 +80,9 @@ def test_scope_conditions_select_docs_or_all_existing_code_jobs() -> None:
     for job in ("windows-discovery", "verify", "mutations"):
         assert "    needs: classify\n" in _job(job)
         assert "    if: needs.classify.outputs.scope == 'full'\n" in _job(job)
-    assert "      - run: uv run verify\n" in _job("verify")
+    assert ("      - run: uv run verify --shard "
+            "${{ matrix.shard }}/${{ strategy.job-total }}\n        id: suite\n") in _job("verify")
+    assert "          ref:" not in _job("verify")
     # The canonical census owns completeness/exact-once execution. Every
     # inventory in this workflow must belong to the full-scope matrix.
     matrix = re.findall(r"^          - (check_\w+_mutations\.py)$", _job("mutations"), re.M)
