@@ -14,12 +14,12 @@ constructicon-land my-branch -- python -m pytest -q
 ```
 
 It makes the merge in a private copy, runs your command on exactly that merge, and
-prints the fast-forward to the tested commit. It never moves your branches or edits
-your files. Branches that you land one after another are tested on top of each
+prints the fast-forward to the tested commit. The tool itself never moves your branches
+or edits your files. Branches that you land one after another are tested on top of each
 other, even before you take the first one.
 
 You need [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and Git 2.38 or newer.
-There is no account, no API key and no service.
+There is no account, no API key and no service. Your command runs as you, with no sandbox.
 
 ## See it refuse a merge that Git accepts
 
@@ -53,7 +53,8 @@ constructicon-land basket -- python checks.py
 The first branch lands. You get the tested merge, and the command to take it:
 
 ```text
-Your main has not moved. To take exactly the tested commit:
+Landed on refs/constructicon/main: 5f0c…
+main has not moved. Its owner takes exactly the tested commit with:
 
     git merge --ff-only 5f0c…
 ```
@@ -76,9 +77,43 @@ Not landed. This command changed none of your branches or files.
 | Python, managed by uv | `uv run constructicon-land my-branch -- pytest -q` |
 | Lands on another branch than `main` | `constructicon-land my-branch --onto develop -- pytest -q` |
 
+The tests run in the Python environment that you start the command from, with the packages
+that are installed there. Only your own project's files come from the merge.
+
+## Let your agents use it
+
+Put this in your `AGENTS.md` or `CLAUDE.md`, with the command from the table that fits your
+project:
+
+```text
+When your branch is committed and ready, run: constructicon-land <your branch> -- pytest -q
+Exit code 0: it landed, and you are done. Do not merge into main or move it.
+Exit code 1: it did not land. Do what the last line of the output says.
+Exit code 2: nothing was decided. If your command was right, stop and report the output.
+```
+
+Several agents can run it at the same time, each in its own worktree. They wait for
+each other, and each branch is tested on top of the ones that landed before it. When
+you want them, take them all at once, in the folder that has `main`:
+
+```bash
+git merge --ff-only refs/constructicon/main
+```
+
+We tried this with three agents at once on a small shop. One changed prices from
+dollars to cents. The others added a discount and a receipt, in dollars, with tests that
+passed. Git merges the three without a conflict, and then 3 of the 5 tests fail. With the
+lines above, the two late agents were refused, repaired their own branches and landed
+them, and all 5 tests pass.
+
+## What it does and does not do
+
 - The exit code is 0 when it landed, 1 when the merge was refused, and 2 when
   nothing could be decided. The output says why.
 - If it is killed, type the same command again. It finishes the same run and lands once.
+- If `main` gets other commits before you take a landing, the next run first tests the two
+  together. Only when they break does it stop and ask the owner of `main`, who can also
+  give up the landings with `constructicon-land --drop`.
 - Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
 - It names the changed Python files that your command never ran, and refuses when it
   ran none of them. A file that ran is not proof that its new behaviour is tested.

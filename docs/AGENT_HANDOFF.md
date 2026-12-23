@@ -16,6 +16,34 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Three agents at once with the landing command (#662)
+
+Three coding agents worked in worktrees of one small project, with the README's lines in
+`AGENTS.md` and no other help. One changed prices from dollars to cents. Two wrote code in
+dollars, with tests that passed. Git merges the three first versions without a conflict,
+and 3 of 5 tests fail. With the command, the two late agents were refused, merged the
+landing that the last line of the output named, repaired their code and landed. All 5
+tests pass.
+
+- The command that takes a landing did not work when another worktree has the target
+  branch checked out, which is the normal case for agents. It now names that folder.
+  Tests run the printed command in each case.
+- Every refusal ends with what to merge to see it in one's own folder.
+- `refs/constructicon/<branch>` holds the newest landing, which contains the others.
+  `constructicon-land --drop` gives up those that the branch does not have. It clears
+  that reference too, so nobody can take a dropped landing by mistake.
+- When the target branch got other commits before its owner took a landing, the command
+  stopped and advised a merge by hand, outside the gate. It now lands those commits on
+  top of the waiting landing first, with the same check, and stops only when that fails.
+
+- A run that was killed after it landed, and finished after another landing, printed its
+  own older commit and said that the reference was there. It now names the newest one.
+
+The command was also killed 383 times at random moments, over 328 pieces of work with a
+known right answer, on Linux and Windows. The false sentence above was found this way.
+No broken merge landed, none landed twice or was lost, and the developer's branches, index
+and files did not change.
+
 ## What a cold trial of the landing command found (#662)
 
 A fresh agent used `constructicon-land` from the README alone, on a project of its own.

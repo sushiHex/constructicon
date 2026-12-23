@@ -9,7 +9,8 @@ commit under ``refs/constructicon/`` and the fast-forward to type.
 A landing is an ordinary journaled run, and a repository has one lane of them. The
 same command line finds its unfinished run by name and finishes it, so a command
 that was killed lands once. A landed commit stays the base of the next check until
-the developer's branch contains it.
+the developer's branch contains it. When that branch gets other commits first, they
+are checked together with it like any candidate, and only a failure asks for a person.
 """
 
 from __future__ import annotations
@@ -104,8 +105,8 @@ def _commit(repo: Path, *names: str) -> str:
     for name in names:
         if commit := _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", no=""):
             return commit
-    raise Unready(f"there is no branch {names[-1].removeprefix('refs/heads/')!r}. To land on "
-                  "another branch than main, use --onto")
+    raise Unready(f"there is no branch {names[-1].removeprefix('refs/heads/')!r}" + (
+        "" if names[1:] else ". To land on another branch, use --onto"))
 
 
 def _contains(repo: Path, new: str, old: str) -> bool:
@@ -119,7 +120,8 @@ def _deliver(repo: Path, authority: Path, target: str, newest: str) -> None:
          f"refs/constructicon/{target.removeprefix('refs/heads/')}", newest)
 
 
-def _prepare(state: Path, common: Path, target: str, base: str, candidate: str) -> str:
+def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
+             drop: bool = False) -> str:
     """Bring both commits and the target branch to the private repository. Returns the
     commit to merge into: the developer's own, or the landing that waits for them."""
     if _git(common, "rev-parse", "--is-shallow-repository") == "true":
@@ -140,18 +142,13 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str) 
     waiting = ours and _git(  # Landed here, and not yet in the developer's branch.
         authority, "for-each-ref", "--format=%(objectname)", f"--merged={ours}",
         f"--no-merged={base}", "refs/constructicon/effects")
-    if not waiting:
+    branch = target.removeprefix("refs/heads/")
+    if drop:
+        print(f"Dropped: {', '.join(waiting.split()) or f'nothing waits for {branch}'}")
+    if drop or not waiting:
         _git(authority, "update-ref", target, base, ours or "0" * len(base))
         return base
     _deliver(common, authority, target, ours)
-    if not _contains(authority, ours, base):
-        branch = target.removeprefix("refs/heads/")
-        raise Unready(
-            f"{branch} has new commits, and it does not have {ours[:12]}, which landed earlier. "
-            f"To keep that landing, type this in {branch}:\n"
-            f"    git merge {ours}\n"
-            "The next landing tests the two together. To drop it, and all that waits with it:\n"
-            f"    git -C \"{authority.as_posix()}\" update-ref {target} {base}")
     return ours
 
 
@@ -198,32 +195,38 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
     landing = Landing.model_validate(result.outputs["landing"])
     if landing.commit and not _contains(authority, target, landing.commit):
         return Landing(outcome="moved")  # The developer dropped it after the run died.
-    if landing.outcome == "already landed":
+    if landing.commit or landing.outcome == "already landed":
+        # Another landing may lie on top of it by now. The newest contains them all.
         return landing.model_copy(update={"commit": str(world.authority.resolve_ref(target))})
     return landing
 
 
-def _report(repo: Path, authority: Path, target: str, landing: Landing, fix: str) -> int:
+def _show(landing: Landing) -> None:
     for name, status, detail in landing.checks:
         if status != "passed" or (name == "changed-files" and detail):
             print(f"\n{name}: {status}\n{detail.strip()}")
-        if name == "merge-conflict":
-            print(fix)
+
+
+def _report(repo: Path, authority: Path, target: str, landing: Landing, fix: str) -> int:
+    _show(landing)
     if landing.commit is None:
         print("\nNot landed. This command changed none of your branches or files.")
-        broken = any(status == "infrastructure_error" for _, status, _ in landing.checks)
-        return 2 if broken else 1
+        if any(status == "infrastructure_error" for _, status, _ in landing.checks):
+            return 2
+        print(fix)
+        return 1
     branch, commit = target.removeprefix("refs/heads/"), landing.commit
-    _deliver(repo, authority, target, _git(authority, "rev-parse", "--verify", target))
-    print(f"\n{landing.outcome.capitalize()}: {commit}")
+    _deliver(repo, authority, target, commit)
+    print(f"\n{landing.outcome.capitalize()} on refs/constructicon/{branch}: {commit}")
     if landing.outcome == "landed":
-        print("Note: your tests may not cover what is new in it.")
+        print("Note: a pass does not prove that the tests cover what is new.")
     if not _contains(repo, target, commit):
-        print(f"\nYour {branch} has not moved. To take exactly the tested commit:\n")
-        if _git(repo, "symbolic-ref", "--quiet", "HEAD", no="") == target:
-            print(f"    git merge --ff-only {commit}")
-        else:
-            print(f"    git fetch . {commit}:{branch}")
+        print(f"\n{branch} has not moved. Its owner takes exactly the tested commit with:\n")
+        # Git moves a branch only from the folder that has it, if there is one.
+        folder = _git(repo, "for-each-ref", "--format=%(worktreepath)", target)
+        there = f'-C "{folder}" ' if folder and Path(folder) != repo else ""
+        print(f"    git {there}merge --ff-only {commit}" if folder else
+              f"    git fetch . {commit}:{branch}")
     return 0
 
 
@@ -237,13 +240,15 @@ def _program(repo: Path, candidate: str, name: str) -> str:
     if name == "python" and not shutil.which(name):
         name = "python3"  # All that Linux and macOS have outside an environment.
     if not (found := shutil.which(name) or shutil.which(f"{name}.exe")):
-        raise Unready(f"there is no program {name!r}")
+        raise Unready(f"there is no program {name!r} here. Activate the environment that has "
+                      "it, or with uv start with: uv run constructicon-land")
     if Path(found).stem.lower() == "uv":  # It would install the project again in the merge.
         raise Unready("put uv first: uv run constructicon-land BRANCH -- pytest -q")
     return found if os.path.dirname(name) else name
 
 
-def _run(branch: str, onto: str, check: tuple[str, ...]) -> int:
+def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
+    """Land the branch. Without one, drop the landings that wait."""
     repo = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel"))
     # The worktrees of a repository share its branches, so they share the lane too.
     common = Path(_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
@@ -257,7 +262,12 @@ def _run(branch: str, onto: str, check: tuple[str, ...]) -> int:
             time.sleep(0.5)
     with lane:
         target = f"refs/heads/{onto}"
-        base, candidate = _commit(repo, target), _commit(repo, f"refs/heads/{branch}", branch)
+        base = _commit(repo, target)
+        if branch is None:
+            _prepare(state, common, target, base, base, drop=True)
+            _git(repo, "update-ref", "--no-deref", "-d", f"refs/constructicon/{onto}")
+            return 0
+        candidate = _commit(repo, f"refs/heads/{branch}", branch)
         check = _program(repo, candidate, check[0]), *check[1:]
         # Without the option, a look at the state may rewrite the developer's index.
         if _git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"):
@@ -266,15 +276,33 @@ def _run(branch: str, onto: str, check: tuple[str, ...]) -> int:
               "The command runs as you, with no sandbox.", flush=True)
         authority = state / "authority.git"
         tip = _prepare(state, common, target, base, candidate)
+
+        def land(commit: str) -> Landing:
+            while (landing := asyncio.run(
+                    _land(state, authority, target, commit, check))).outcome == "moved":
+                print("The base moved after the interrupted check. Checking again.", flush=True)
+            return landing
+
+        if not _contains(authority, tip, base):
+            print(f"{onto} has new commits, and {tip[:12]}, which landed earlier, does not have "
+                  "them. Checking the two together first.", flush=True)
+            if (both := land(base)).commit is None:
+                _show(both)
+                raise Unready(
+                    f"{onto} and {tip[:12]} did not pass together, so nothing can land on them. "
+                    f"The owner of {onto} merges the two and repairs the result there:\n"
+                    f"    git merge {tip}\n"
+                    f"or gives up every landing that {onto} does not have:\n"
+                    f"    constructicon-land --drop{'' if onto == 'main' else f' --onto {onto}'}\n"
+                    f"Then land {branch} with the same command again.")
+            tip = both.commit
+            _deliver(repo, authority, target, tip)
         if tip != base:
-            print(f"{tip[:12]} landed earlier and waits for you, so the merge contains it too.",
-                  flush=True)
-        while (landing := asyncio.run(
-                _land(state, authority, target, candidate, check))).outcome == "moved":
-            print("The base moved after the interrupted check. Checking again.", flush=True)
-        return _report(repo, authority, target, landing,
-                       f"In {branch}, merge {onto if tip == base else tip}, fix the conflict and "
-                       "commit. Then type the same command again.")
+            print(f"{tip[:12]} landed earlier and is not in {onto} yet, so the merge contains it "
+                  "too.", flush=True)
+        return _report(repo, authority, target, land(candidate),
+                       f"To go on, merge {onto if tip == base else tip} into {branch}, fix what is "
+                       "named above, commit, and type the same command again.")
 
 
 def _interrupt(*_: object) -> None:
@@ -291,21 +319,28 @@ def main() -> None:
         with contextlib.suppress(AttributeError):
             stream.reconfigure(errors="replace")  # type: ignore[union-attr]
     parser = argparse.ArgumentParser(
-        prog="constructicon-land", usage="constructicon-land BRANCH [--onto main] -- COMMAND ...",
+        prog="constructicon-land", usage="constructicon-land BRANCH [--onto main] -- COMMAND ...\n"
+        "       constructicon-land --drop [--onto main]",
         description="Land a branch only if the exact merge passes your tests.",
         epilog="The command runs as you, with no sandbox. Exit codes: 0 landed, 1 refused, "
                "2 nothing decided.")
-    parser.add_argument("branch")
+    parser.add_argument("branch", nargs="?")
     parser.add_argument("--onto", default="main", help="the branch to land on (default: main)")
+    parser.add_argument("--drop", action="store_true",
+                        help="give up the landings that this branch does not have yet")
     argv = sys.argv[1:]
     mark = argv.index("--") if "--" in argv else len(argv)
     options, check = parser.parse_args(argv[:mark]), tuple(argv[mark + 1:])
-    if not check:
-        parser.error("say how to test the merge, for example: -- python -m pytest -q")
+    if options.drop and (options.branch or check):
+        parser.error("--drop takes no branch and no command")
+    if not options.drop and not (options.branch and check):
+        parser.error("say which branch, and how to test the merge, for example: "
+                     "my-branch -- python -m pytest -q")
     signal.signal(signal.SIGINT, _interrupt)
     try:
         sys.exit(_run(options.branch, options.onto, check))
     except (Unready, ContractViolation, AdmissionError, OSError) as exc:
+        sys.stdout.flush()  # In a log, the reason comes before the advice.
         print(f"constructicon-land: {exc}", file=sys.stderr)
         sys.exit(2)
     except Exception:  # Python would exit with 1, which means that a check refused.
