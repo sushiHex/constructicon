@@ -362,6 +362,35 @@ def test_a_check_without_python_runs_as_it_is(world: World) -> None:
     assert world.only({SOURCE: BETTER}, "git", "--version").status == "passed"
 
 
+def test_what_hypothesis_stores_stays_out_of_the_merge(
+    world: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression for issue #662. Hypothesis finds its folder in the same way."""
+    monkeypatch.delenv("HYPOTHESIS_STORAGE_DIRECTORY", raising=False)
+    result = world.only({"tests/check.py": (
+        "import os\nfrom pathlib import Path\n"
+        "store = Path(os.getenv('HYPOTHESIS_STORAGE_DIRECTORY', '.hypothesis'), 'examples')\n"
+        "store.mkdir(parents=True)\n(store / 'one').write_text('stored')\n")})
+    assert result.status == "passed", result.detail
+
+
+def test_a_check_that_changes_the_merge_fails_and_names_what_changed(world: World) -> None:
+    damage = (
+        "import os\nfrom pathlib import Path\n"
+        "for path in (Path('.'), Path('pyproject.toml'), Path('src/calcdemo/__init__.py')):\n"
+        "    os.chmod(path, 0o755)\n"
+        "Path('pyproject.toml').unlink()\n"
+        "Path('src/calcdemo/__init__.py').write_text('changed')\n"
+        "for number in range({0}):\n    Path(f'new{{number}}').write_text('created')\n")
+    check, integrity = world.checks({"tests/check.py": damage.format(1)})
+    assert check.status == "passed", check.detail
+    assert (integrity.name, integrity.status) == ("snapshot-integrity", "failed")
+    assert integrity.detail == ("the gate run mutated the tree it tested: "
+                                "'new0', 'pyproject.toml', 'src/calcdemo/__init__.py'")
+    _, integrity = world.checks({"tests/check.py": damage.format(9)})
+    assert integrity.detail.endswith(": 'new0', 'new1', 'new2', 'new3', 'new4', ...")
+
+
 def test_the_import_rule_is_part_of_the_check_set(
     world: World, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -79,6 +79,11 @@ def seed_authority(root: Path, files: dict[str, str] | None = None) -> Path:
     return repo
 
 
+def let_attributes_count(repo: Path) -> None:
+    """Take away what makes exports exact, so that a commit's attributes change them."""
+    (repo / "info/attributes").unlink()
+
+
 def push_to_main(repo: Path, files: dict[str, str], message: str) -> GitSha:
     """Test-side base movement: commit files onto main via a throwaway clone.
     (The deny-push hook guards the authority against agent workspaces; the

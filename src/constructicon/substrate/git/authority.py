@@ -38,6 +38,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
@@ -288,6 +289,7 @@ class GitAuthority:
             repository_id=self.repository_id,
         )
         self._install_deny_push_hook()
+        self._export_exact_bytes()
 
     def _install_deny_push_hook(self) -> None:
         """Physically refuse every push: ordinary git commands cannot reach
@@ -302,6 +304,21 @@ class GitAuthority:
             "exit 1\n"
         )
         os.chmod(hook, 0o755)
+
+    def _export_exact_bytes(self) -> None:
+        """No attribute of a commit may change what ``git archive`` exports.
+        Git puts this file above every ``.gitattributes`` in the tree."""
+        info = self._repo / "info"
+        info.mkdir(mode=0o755, exist_ok=True)
+        attributes = info / "attributes"
+        exact = b"* -export-ignore -export-subst -text -ident !filter !working-tree-encoding\n"
+        if not attributes.exists() or attributes.read_bytes() != exact:
+            # In one step, because another process may export or check custody now.
+            handle, made = tempfile.mkstemp(dir=info)
+            with os.fdopen(handle, "wb") as file:
+                file.write(exact)
+            os.chmod(made, 0o644)
+            os.replace(made, attributes)
 
     # -- plumbing -------------------------------------------------------------
 
@@ -374,6 +391,11 @@ class GitAuthority:
         out = self._run("rev-list", "--parents", "-n", "1", commit).stdout.split()
         return tuple(GitSha(sha) for sha in out[1:])
 
+    def changed_files(self, old: GitSha, new: GitSha) -> tuple[str, ...]:
+        """The files that ``new`` adds or changes, without those that it deletes."""
+        names = self._run("diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", old, new)
+        return tuple(filter(None, names.stdout.split("\0")))
+
     def is_ancestor(self, commit: GitSha, ref: str) -> bool:
         result = self._run(
             "merge-base", "--is-ancestor", commit, ref, check=False
@@ -400,11 +422,12 @@ class GitAuthority:
     def read_snapshot(self, commit: GitSha) -> ReadSnapshot:
         """Export ``commit``'s tree and prove the export IS that tree.
 
-        ``git archive`` honours ``export-ignore``/``export-subst`` attributes,
-        so its output can omit or rewrite files. A gate run over such a
-        snapshot would attest a tree it never tested, so the exported blobs,
-        types and executable bits are compared with ``ls-tree`` before the
-        snapshot is returned; any difference refuses and removes the export.
+        ``git archive`` honours attributes such as ``export-ignore``, so its
+        output could omit or rewrite files. ``info/attributes`` turns them off.
+        A gate run over a different tree would attest what it never tested, so
+        nothing relies on that file alone: the exported blobs, types and
+        executable bits are compared with ``ls-tree`` before the snapshot is
+        returned; any difference refuses and removes the export.
         """
         slot, claim = self._claim_slot()
         dest = slot / commit[:16]
@@ -471,7 +494,15 @@ class GitAuthority:
             dest.mkdir(parents=True, exist_ok=False)
             claimed = True
             with tarfile.open(archive_path) as archive:
-                archive.extractall(dest, filter="data")
+                # Windows needs a privilege to create a link. Git writes the
+                # link's text to a file there, and so does this export.
+                links = [m for m in archive if os.name == "nt" and m.issym()]
+                archive.extractall(
+                    dest, members=[m for m in archive if m not in links], filter="data")
+                for link in links:
+                    file = tarfile.data_filter(tarfile.TarInfo(link.name), str(dest))
+                    text = link.linkname.encode(archive.encoding or "utf-8", "surrogateescape")
+                    (dest / file.name).write_bytes(text)
             archive_path.unlink()  # Checks see the snapshot directory alone.
             self._verify_export(inventory, dest)
         except BaseException:
@@ -493,8 +524,9 @@ class GitAuthority:
             mode, kind, oid = metadata.decode("ascii").split()
             if kind != "blob" or mode not in {"100644", "100755", "120000"}:
                 raise ContractViolation("snapshot contains an unsupported Git entry")
-            if os.name == "nt" and mode == "100755":
-                mode = "100644"  # NTFS keeps no executable bit; content/path still compared
+            if os.name == "nt" and mode in {"100755", "120000"}:
+                # No executable bit and no link there; content/path still compared
+                mode = "100644"
             expected[os.fsdecode(name)] = (mode, oid)
         observed: dict[str, tuple[str, str]] = {}
         for path in root.rglob("*"):
@@ -525,6 +557,10 @@ class GitAuthority:
         """Deterministic content identity of a tree on disk — the post-gate
         clean-tree verification (a gate cannot go green by mutating what it
         tests)."""
+        return digest("tree-content", 1, self.content_entries(path))
+
+    def content_entries(self, path: Path | str) -> list[tuple[str, str]]:
+        """What ``content_digest`` covers: each file's path and content."""
         entries: list[tuple[str, str]] = []
         root = Path(path)
         for file in sorted(p for p in root.rglob("*")):
@@ -535,7 +571,7 @@ class GitAuthority:
                 entries.append(
                     (rel, str(digest("file", 1, file.read_bytes().hex())))
                 )
-        return digest("tree-content", 1, entries)
+        return entries
 
     # -- staging (the WRITE boundary) -----------------------------------------
 
@@ -787,16 +823,13 @@ class GitWorkspaceCapability:
             self._authority.delete_ref_cas(candidate_ref, current)
 
 
-def _claim(lock: Path, slot: Path) -> IO[bytes] | None:
-    """Lock a slot and empty it; None while a live process uses it.
+def lock_file(path: Path) -> IO[bytes] | None:
+    """Hold a file's lock until it is closed; None while another process holds it.
 
     The operating system drops a lock with its last holder, so a dead owner
-    cannot keep a slot and a reused process id cannot pass for a live one. A
-    check may outlive its gate. On POSIX it inherits the lock. Windows refuses to
-    rename a folder, even to itself, while a process works in it.
+    cannot keep it and a reused process id cannot pass for a live one.
     """
-
-    claim = lock.open("ab")
+    claim = path.open("ab")
     try:
         if sys.platform == "win32":
             import msvcrt
@@ -806,9 +839,24 @@ def _claim(lock: Path, slot: Path) -> IO[bytes] | None:
             import fcntl
 
             fcntl.flock(claim, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError):
+        claim.close()
+        return None
+    return claim
+
+
+def _claim(lock: Path, slot: Path) -> IO[bytes] | None:
+    """Lock a slot and empty it; None while a live process uses it.
+
+    A check may outlive its gate. On POSIX it inherits the lock. Windows refuses to
+    rename a folder, even to itself, while a process works in it.
+    """
+    if (claim := lock_file(lock)) is None:
+        return None
+    try:
         if slot.exists():
             slot.rename(slot)
-    except (BlockingIOError, PermissionError):
+    except PermissionError:
         claim.close()
         return None
     if slot.exists():

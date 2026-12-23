@@ -4,16 +4,96 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+**Two branches can each pass their tests, merge without a conflict, and still break
+together.** `constructicon-land` lands a branch only if the exact merge passes your tests.
+
+```bash
+uv tool install git+https://github.com/sushiHex/constructicon
+cd your-project
+constructicon-land my-branch -- python -m pytest -q
+```
+
+It makes the merge in a private copy, runs your command on exactly that merge, and
+prints the fast-forward to the tested commit. It never moves your branches or edits
+your files. Branches that you land one after another are tested on top of each
+other, even before you take the first one.
+
+You need Python 3.11, Git 2.38 and [uv](https://docs.astral.sh/uv/), or newer.
+There is no account, no API key and no service.
+
+## See it refuse a merge that Git accepts
+
+`main` has prices in dollars. One branch changes them to cents. Another adds a
+basket that counts in dollars. Both pass their own tests. On Windows, use Git Bash.
+
+```bash
+git init -q -b main shop
+cd shop
+echo "def price(): return 3" > price.py
+echo "import price; assert price.price() == 3" > check_price.py
+echo "import glob, runpy; [runpy.run_path(f) for f in glob.glob('check_*.py')]" > checks.py
+git add .
+git commit -qm "Prices in dollars"
+
+git switch -qc cents
+echo "def price(): return 300" > price.py
+echo "import price; assert price.price() == 300" > check_price.py
+git commit -qam "Prices in cents"
+
+git switch -qc basket main
+echo "import price; assert 2 * price.price() == 6, 'two should cost 6 dollars'" > check_basket.py
+git add .
+git commit -qm "Baskets"
+git switch -q main
+
+constructicon-land cents -- python checks.py
+constructicon-land basket -- python checks.py
+```
+
+The first branch lands. The second does not, although `git merge` would take it:
+
+```text
+check: failed
+...
+AssertionError: two should cost 6 dollars
+
+Not landed. This command changed none of your branches or files.
+```
+
+## Use it in your project
+
+| Your project | Command |
+| --- | --- |
+| Python, in an active environment | `constructicon-land my-branch -- pytest -q` |
+| Python, managed by uv | `uv run constructicon-land my-branch -- pytest -q` |
+| Lands on another branch than `main` | `constructicon-land my-branch --onto develop -- pytest -q` |
+
+- The exit code is 0 when it landed, 1 when the merge was refused, and 2 when
+  nothing could be decided. The output says why.
+- If it is killed, type the same command again. It finishes the same run and lands once.
+- Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
+- It names the changed Python files that your command never ran, and refuses when it
+  ran none of them. A file that ran is not proof that its new behaviour is tested.
+- It tests committed files only. A file that Git ignores, such as a generated
+  `_version.py`, is not in the merge. Submodules and shallow clones are not supported.
+- It keeps its state in `.constructicon/land` in your home folder, and the landed
+  commits under `refs/constructicon/` in your repository.
+
+This is a developer preview. If it refuses a good branch, please
+[open an issue](https://github.com/sushiHex/constructicon/issues/new/choose).
+
+## What it is built on
+
 Constructicon runs software engineering workflows that combine agents, human
 decisions, and Git changes. It validates the plan before execution and records
 what ran, who approved it, and what changed. A paused workflow can resume from
 its journal after a restart.
 
-**Developer preview** · [Quick start](#quick-start) · [How it works](#how-it-works) · [Implementation status](#what-is-implemented) · [Documentation](#documentation) · [Contributing](#contributing)
+**Developer preview** · [Python engine](#use-the-engine-from-python) · [How it works](#how-it-works) · [Implementation status](#what-is-implemented) · [Documentation](#documentation) · [Contributing](#contributing)
 
 | I want to… | Start here |
 | --- | --- |
-| Run my first workflow | [Set up Python and uv](#quick-start), then [run and replay the two-file example](#run-a-small-workflow). |
+| Run my first workflow | [Run and replay the two-file example](#run-a-small-workflow). |
 | Review a Python change without credentials | [See coverage and record a decision](docs/CHANGE_REVIEW.md#open-a-change). |
 | Connect an agent | [Use the MCP control plane](#agent-control-through-mcp) to inspect and operate runs. |
 | Build a component or workflow | [Explore the authoring guide](docs/CONTRIBUTING.md#authoring-components-and-graphs-l3l4) and [examples](examples/). |
@@ -136,27 +216,13 @@ evidence; nothing authorizes copying desktop credentials or silently
 substituting API billing.
 See [adding an executor](docs/CONTRIBUTING.md#adding-an-executor-l1).
 
-## Quick start
-
-Constructicon currently targets Python 3.11 or newer and uses
-[`uv`](https://docs.astral.sh/uv/) for development. In Bash/Git Bash:
+## Use the engine from Python
 
 ```bash
 git clone https://github.com/sushiHex/constructicon.git
 cd constructicon
 uv sync --dev --python 3.11
-PYTHONIOENCODING=utf-8 uv run verify
 ```
-
-The setup command selects standard CPython 3.11, matching the primary CI
-interpreter, rather than an arbitrary installed interpreter variant. This
-does not change the package's Python 3.11+ requirement. In PowerShell, use the
-same setup commands, then `$env:PYTHONIOENCODING = "utf-8"` followed by
-`uv run verify`.
-
-`uv run verify` runs Ruff, strict mypy, import-linter, and the credential-free
-pytest suite. CI runs mutation checks and [Linux containment proofs](docs/M8_CI.md#pr-b-the-separate-containment-gate)
-separately. A test skipped locally leaves that behavior unverified.
 
 To follow a proposed change through capture, trusted checks and recorded
 acceptance or refusal, run the existing
@@ -589,7 +655,7 @@ change so contributors and agent sessions share one queue.
 Before adding a new concept, read [the invariants](docs/INVARIANTS.md), inspect
 `system.describe()`, and look for an existing contract to compose. Choose
 local checks using the [delivery policy](docs/WORK_TRACKING.md#delivery-policy).
-See the [quick start](#quick-start) for the verification command and its scope.
+See [the code gate](docs/CONTRIBUTING.md#contributing) for the verification command and its scope.
 
 When a change spans two durable writes, test a crash between them.
 

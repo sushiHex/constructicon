@@ -423,6 +423,22 @@ a linked folder that the merge lacks, is an `infrastructure_error` with a reason
 The rule's version is part of `check_set_hash`. A snapshot owns a locked slot of
 the workspace folder, and the next snapshot empties every slot whose owner died.
 
+The exported files are exactly the commit's. `GitAuthority` writes `info/attributes`
+in its own repository, so that no `.gitattributes` file can omit or rewrite one. On
+Windows a symbolic link becomes a text file with the link's target, as Git writes it
+without the privilege for links. Every export is still compared with the Git tree,
+and the tree is compared again after the checks.
+
+`constructicon-land` (`api/land.py`) puts this in one command. It is a graph of two
+components, the gate and `merge_verified`, over a private bare repository in the
+developer's home folder. An operating-system lock gives each developer repository
+one lane. A command line names its run, so the same line finishes a run whose
+process died. The private target follows the developer's branch, except when that
+would drop a landed commit: then the command refuses. The gate's option
+`changes_must_run` adds the check `changed-files`, which fails when no changed Python
+file ran. An audit hook in the gate's environment notes what ran. It is evidence for
+the reader, not a guard.
+
 ## Registry and release
 
 Registration appends an immutable exact-hash version and moves no pointer.

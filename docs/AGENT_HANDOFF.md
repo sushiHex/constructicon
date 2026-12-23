@@ -16,6 +16,37 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## One command lands a branch only if the exact merge passes (#662)
+
+`constructicon-land BRANCH -- COMMAND` (`api/land.py`) is the first way to use the
+merge gate without writing Python. The README's first screen is its story, and a
+test runs that screen as printed.
+
+- Tests kill it during the check, between the Git install and the receipt, and
+  before the developer hears of the landing. Each time the same command line
+  finishes with one merge commit.
+- The gate now sends the caches of pytest, mypy and coverage to its temporary
+  folder. Without that, a plain `pytest` changed the tree and was refused.
+- A command that names the developer's own folder by an absolute path is refused.
+- The output of a long check keeps its end, where a test run says what failed.
+- The gate refused good changes of ordinary projects. `git archive` obeyed their
+  `.gitattributes`, for example `* text=auto` on Windows. A symbolic link could not
+  be made on Windows, and Hypothesis stored its examples in the tested tree. The
+  authority now exports exact bytes, and the comparison with the Git tree is as
+  strict as before.
+
+Tried on 21 public projects, each from an ordinary editable install on Windows. No
+broken change landed. 13 took a good change. `attrs` and `python-dotenv` were refused
+for tests that also fail in their own folders. `loky` was refused because a test
+writes into the tree, and `hatch` and `platformdirs` because they need a version file
+that Git ignores. `boltons`, `pyyaml` and `zope.event` could not pass their own tests
+in that setup.
+
+Known limits: two home folders that share one checkout have two lanes. A home folder
+that is itself a repository is refused. A check that starts another Python leaves no
+note, so a change can be refused as never run. On Linux, a commit is refused when it
+has a symbolic link whose target `tarfile` rewrites, such as `./name` or `folder/`.
+
 ## The merge gate tests the merge, not the developer's folder (#660, #661)
 
 A check started in the exported merge, but an editable install sent its imports

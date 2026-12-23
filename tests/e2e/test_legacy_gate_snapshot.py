@@ -15,7 +15,7 @@ from constructicon.core.run import RunStatus
 from constructicon.runtime.context import NodeContext
 from constructicon.substrate.git.authority import StagedWriteWorkspace
 from constructicon.substrate.journal.sqlite import SqliteJournal
-from tests.gitworld import GOOD_FIX, build_git_system, build_graph
+from tests.gitworld import GOOD_FIX, build_git_system, build_graph, let_attributes_count
 
 
 async def _propose_files(
@@ -55,6 +55,7 @@ async def test_export_ignored_failing_test_cannot_pass_gates_or_merge(
     system, world = build_git_system(
         tmp_path, journal, propose=propose_export_ignored_failure
     )
+    let_attributes_count(tmp_path / "authority.git")
     base = world.authority.resolve_ref("refs/heads/main")
 
     result = await system._start_direct(build_graph(), GOAL, run_id=RunId("run-ignore"))
@@ -72,6 +73,23 @@ async def test_export_ignored_failing_test_cannot_pass_gates_or_merge(
     assert "snapshot export differs from the exact Git tree" in str(failure.payload)
     snapshots = tmp_path / "workspaces" / "snapshots"
     assert not snapshots.exists() or list(snapshots.iterdir()) == []
+
+
+async def test_an_export_ignored_failing_test_runs_and_blocks_the_merge(
+    tmp_path: Path, journal: SqliteJournal
+) -> None:
+    system, world = build_git_system(
+        tmp_path, journal, propose=propose_export_ignored_failure
+    )
+    base = world.authority.resolve_ref("refs/heads/main")
+
+    result = await system._start_direct(build_graph(), GOAL, run_id=RunId("run-ignore"))
+
+    assert result.status is not RunStatus.SUCCEEDED
+    assert world.authority.resolve_ref("refs/heads/main") == base  # nothing merged
+    events = journal.events(RunId("run-ignore"), limit=400)
+    assert "EffectCommitted" not in [event.kind for event in events]
+    assert "attestation checks failing: ['pytest']" in str([event.payload for event in events])
 
 
 async def test_ordinary_attributes_still_gate_and_merge(

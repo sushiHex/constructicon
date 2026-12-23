@@ -1,0 +1,341 @@
+"""The landing command, as a developer types it: real repositories, processes and deaths."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from constructicon.api import land
+from constructicon.api.land import Unready, _program
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+START = "from constructicon.api.land import main; main()"
+# Dies at one named point, as a power cut would.
+DIE_AT = """
+import os
+from constructicon.api import land
+journal = land.SqliteJournal
+def dying(path):
+    made = journal(path)
+    made.fault_probe = lambda name: os._exit(9) if name == 'effect.before_receipt_txn' else None
+    return made
+{patch}
+land.main()
+"""
+CHECK = (sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider")
+PRICE = "def price(item):\n    return {{'tea': {0}}}[item]\n"
+PRICE_TEST = "from price import price\n\n\ndef test_tea():\n    assert price('tea') == {0}\n"
+BASKET = {
+    "basket.py": "from price import price\n\n\ndef total(items):\n"
+                 "    return sum(map(price, items))\n",
+    "test_basket.py": "from basket import total\n\n\ndef test_total():\n"
+                      "    assert total(['tea', 'tea']) == 6\n",
+}
+# Holds the check open for as long as the named file exists.
+HELD = """import os
+import pathlib
+import time
+
+name = pathlib.Path(os.environ["HELD"])
+if name.exists():
+    name.with_suffix(".started").write_text(str(os.getpid()))
+    while name.exists():
+        time.sleep(0.05)
+"""
+
+
+class Shop:
+    """A repository with two branches that each pass alone and break together."""
+
+    def __init__(self, root: Path) -> None:
+        self.root, self.repo = root, root / "my shop"
+        self.repo.mkdir()
+        self.env = dict(
+            os.environ, HOME=str(root), USERPROFILE=str(root), HELD=str(root / "held"),
+            PYTHONPATH=os.pathsep.join((str(REPO_ROOT), str(REPO_ROOT / "src"))),
+            GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@test.invalid",
+            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@test.invalid")
+        self.git("init", "-q", "-b", "main")
+        self.commit({"price.py": PRICE.format(3), "test_price.py": PRICE_TEST.format(3),
+                     "conftest.py": HELD})
+        self.branch("cents", {"price.py": PRICE.format(300),
+                              "test_price.py": PRICE_TEST.format(300)})
+        self.branch("basket", BASKET)
+
+    def git(self, *argv: str, cwd: Path | None = None) -> str:
+        return subprocess.run(["git", *argv], cwd=cwd or self.repo, env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "change")
+
+    def branch(self, name: str, files: dict[str, str]) -> None:
+        self.git("switch", "-qc", name, "main")
+        self.commit(files)
+        self.git("switch", "-q", "main")
+
+    def argv(self, branch: str, *check: str, start: str = START) -> list[str]:
+        return [sys.executable, "-B", "-c", start, branch, "--", *(check or CHECK)]
+
+    def land(self, branch: str, *check: str, start: str = START,
+             cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            self.argv(branch, *check, start=start), cwd=cwd or self.repo, env=self.env, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=240)
+
+    def merges(self) -> list[str]:
+        """The merge commits that the private repository has on its main branch."""
+        authority, = self.root.glob(".constructicon/land/*/authority.git")
+        return self.git("rev-list", "--merges", "refs/heads/main", cwd=authority).split()
+
+
+@pytest.fixture
+def shop(tmp_path: Path) -> Shop:
+    return Shop(tmp_path)
+
+
+def test_the_second_of_two_branches_that_break_together_is_refused(shop: Shop) -> None:
+    before = shop.git("rev-parse", "main"), shop.git("for-each-ref", "refs/heads")
+    first = shop.land("cents")
+    assert first.returncode == 0, first.stdout + first.stderr
+    commit, = shop.merges()
+    assert f"git merge --ff-only {commit}" in first.stdout
+    assert "with no sandbox" in first.stdout and "is not proof" in first.stdout
+
+    # The developer has not taken the first one yet, and it counts all the same.
+    second = shop.land("basket")
+    assert second.returncode == 1, second.stdout + second.stderr
+    assert "assert 600 == 6" in second.stdout and "Not landed" in second.stdout
+    assert (shop.git("rev-parse", "main"), shop.git("for-each-ref", "refs/heads")) == before
+    assert shop.git("status", "--porcelain") == ""
+
+    shop.git("merge", "-q", "--ff-only", commit)
+    assert shop.merges() == [commit]
+    assert shop.land("basket").returncode == 1
+    shop.git("merge", "-q", "--no-edit", "basket")  # Git alone accepts it.
+
+
+def test_a_repeated_landing_and_a_second_worktree_share_one_history(shop: Shop) -> None:
+    assert shop.land("cents").returncode == 0
+    again = shop.land("cents")
+    assert again.returncode == 0 and "Already landed" in again.stdout
+    other = shop.root / "other"
+    shop.git("worktree", "add", "-q", "--detach", str(other), "main")
+    refused = shop.land("basket", cwd=other)
+    assert refused.returncode == 1 and "assert 600 == 6" in refused.stdout
+    assert len(shop.merges()) == 1
+
+
+@pytest.mark.parametrize("ending", [
+    "kill", pytest.param("interrupt", marks=pytest.mark.skipif(
+        os.name == "nt", reason="Windows sends Ctrl+C to a whole console")),
+])
+def test_a_command_that_dies_in_its_check_finishes_the_same_run(shop: Shop, ending: str) -> None:
+    held = Path(shop.env["HELD"])
+    held.write_text("")
+    process = subprocess.Popen(shop.argv("cents"), cwd=shop.repo, env=shop.env,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 120
+        while not held.with_suffix(".started").exists():
+            assert process.poll() is None and time.monotonic() < deadline
+            time.sleep(0.05)
+        if ending == "kill":
+            process.kill()
+            process.wait()
+        else:
+            process.send_signal(signal.SIGINT)
+            assert process.wait(30) == 130
+            check = int(held.with_suffix(".started").read_text())
+            while Path("/proc", str(check)).exists():  # Its check goes with it.
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+    finally:
+        held.unlink()  # The check outlives its command for a moment.
+    done = shop.land("cents")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Finishing the run that was interrupted." in done.stdout
+    assert len(shop.merges()) == 1
+
+
+@pytest.mark.parametrize("patch", [
+    # After the merge is in the private repository, before the journal knows.
+    "land.SqliteJournal = dying",
+    # After the run is finished, before the developer gets the commit.
+    "land._report = lambda *_: os._exit(9)",
+], ids=["before-the-receipt", "before-the-delivery"])
+def test_a_landing_that_the_developer_never_heard_of_is_delivered(shop: Shop, patch: str) -> None:
+    died = shop.land("cents", start=DIE_AT.format(patch=patch))
+    assert died.returncode == 9, died.stdout + died.stderr
+    commit, = shop.merges()
+    done = shop.land("cents")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"git merge --ff-only {commit}" in done.stdout
+    assert shop.merges() == [commit]
+
+
+def test_a_main_that_leaves_a_landing_behind_is_never_followed_silently(shop: Shop) -> None:
+    assert shop.land("cents").returncode == 0
+    commit, = shop.merges()
+    shop.commit({"note.txt": "work on main\n"})
+    stopped = shop.land("basket")
+    assert stopped.returncode == 2 and f"git merge {commit}" in stopped.stderr
+    shop.git("merge", "-q", "--no-edit", commit)
+    assert shop.land("basket").returncode == 1
+    # A refusal landed nothing, so a rewritten main is only a new base.
+    shop.git("commit", "-q", "--amend", "-m", "again")
+    assert shop.land("basket").returncode == 1
+
+
+def test_a_run_that_dies_before_it_starts_does_not_block_the_next(shop: Shop) -> None:
+    died = shop.land("cents", start=DIE_AT.format(
+        patch="import constructicon.runtime.walker as walker\n"
+              "walker.Walker._execute = lambda *_, **__: os._exit(9)"))
+    assert died.returncode == 9, died.stdout + died.stderr
+    authority, = shop.root.glob(".constructicon/land/*/authority.git")
+    (authority / "config.lock").write_text("")  # And a Git died in the same moment.
+    assert shop.land("cents").returncode == 0
+    assert len(shop.merges()) == 1
+
+
+def test_a_newer_release_goes_on_where_an_older_one_died(shop: Shop) -> None:
+    died = shop.land("cents", start=DIE_AT.format(
+        patch="import constructicon.runtime.walker as walker\n"
+              "walker.Walker._execute = lambda *_, **__: os._exit(9)"))
+    assert died.returncode == 9, died.stdout + died.stderr
+    source = Path(land.__file__).read_text(encoding="utf-8")
+    for step in ("gates = ctx.capability", "checks = tuple("):
+        assert source.count(step) == 1
+        source = source.replace(step, f"assert ctx  # newer\n    {step}")
+    (shop.root / "newer_land.py").write_text(source, encoding="utf-8")
+    shop.env["PYTHONPATH"] += os.pathsep + str(shop.root)
+    newer = START.replace("constructicon.api.land", "newer_land")
+    done = shop.land("cents", start=newer)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(shop.merges()) == 1
+    assert shop.land("basket", start=newer).returncode == 1
+
+
+def test_the_command_takes_the_branch_and_writes_no_other_reference(shop: Shop) -> None:
+    shop.git("tag", "cents", "main")
+    shop.git("branch", "staging")
+    shop.git("symbolic-ref", "refs/constructicon/main", "refs/heads/staging")
+    heads = shop.git("for-each-ref", "refs/heads")
+    landed = shop.land("cents")
+    assert landed.returncode == 0 and "\nLanded: " in landed.stdout, landed.stdout
+    assert shop.git("for-each-ref", "refs/heads") == heads
+    assert shop.git("rev-parse", "refs/constructicon/main") == shop.merges()[0]
+
+
+def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> None:
+    shop.branch("unused", {"unused.py": "X = 1\n"})
+    refused = shop.land("unused")
+    assert refused.returncode == 1 and "changed-files: failed" in refused.stdout
+    assert "unused.py" in refused.stdout
+
+    shop.branch("partly", {"unused.py": "X = 1\n", "price.py": PRICE.format(3) + "\nX = 1\n"})
+    named = shop.land("partly")
+    assert named.returncode == 0, named.stdout + named.stderr
+    assert "not seen running:\nunused.py" in named.stdout.replace("\r", "")
+
+    shop.branch("words", {"README.md": "Tea.\n"})
+    words = shop.land("words")
+    assert words.returncode == 0 and "changed-files" not in words.stdout
+
+
+def test_the_first_screen_of_the_readme_does_what_it_says(tmp_path: Path) -> None:
+    bash = shutil.which("bash", path=os.pathsep.join(
+        (*(str(Path(git).parents[1] / "bin") for git in [shutil.which("git")] if git),
+         os.environ["PATH"])))
+    if bash is None:
+        pytest.skip("no Bash here")
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    story = readme.split("## See it refuse", 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
+    python = Path(sys.executable).as_posix()
+    start = f'constructicon-land() {{ "{python}" -B -c "{START}" "$@"; }}\n'
+    script = tmp_path / "story.sh"
+    script.write_text(start + story + "echo exit $?\ngit merge -q --no-edit cents\n"
+                      "git merge -q --no-edit basket && echo Git accepts it\n",
+                      "utf-8", newline="\n")
+    env = Shop(tmp_path).env
+    env["PATH"] = os.pathsep.join((str(Path(sys.executable).parent), env["PATH"]))
+    done = subprocess.run([bash, script.name], cwd=tmp_path, env=env, text=True, encoding="utf-8",
+                          errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
+                          timeout=240)
+    said = done.stdout
+    assert said.index("Landed: ") < said.index("check: failed"), said + done.stderr
+    for line in ("AssertionError: two should cost 6 dollars", "exit 1", "Git accepts it",
+                 "Not landed. This command changed none of your branches or files."):
+        assert line in said, said + done.stderr
+
+
+def test_a_git_alias_does_not_redirect_the_private_repository(shop: Shop) -> None:
+    before = shop.git("for-each-ref", "refs/heads")
+    shop.env["GIT_DIR"] = str(shop.repo / ".git")
+    landed = shop.land("cents")
+    del shop.env["GIT_DIR"]
+    assert landed.returncode == 0, landed.stdout + landed.stderr
+    assert shop.git("for-each-ref", "refs/heads") == before and len(shop.merges()) == 1
+
+
+def test_the_usual_ways_to_start_pytest_all_work(shop: Shop) -> None:
+    # Pytest writes a cache unless it is told not to, and that is not the merge's fault.
+    python = os.path.relpath(sys.executable, shop.repo) if (
+        Path(sys.executable).drive == shop.repo.drive) else sys.executable
+    done = shop.land("cents", python, "-m", "pytest", "-q")
+    assert done.returncode == 0, done.stdout + done.stderr
+    shop.branch("strict", {"pytest.ini": "[pytest]\nfilterwarnings = error\n",
+                           "test_more.py": "def test_more(): pass\n"})
+    done = shop.land("strict")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_python_means_python3_where_only_that_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program = tmp_path / ("python3.exe" if os.name == "nt" else "python3")
+    program.touch(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert _program(tmp_path, "main", "python") == "python3"
+    with pytest.raises(Unready, match="no program 'pytest'"):
+        _program(tmp_path, "main", "pytest")
+
+
+def test_a_command_that_names_the_working_folder_is_refused(shop: Shop) -> None:
+    shop.branch("setting", {"setting.txt": "bad\n"})
+    done = shop.land("setting", sys.executable, str(shop.repo / "test_price.py"))
+    assert done.returncode == 2 and "names a working copy" in done.stdout, done.stdout
+
+
+def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:
+    for argv, reason in (
+        (("cents", "uv", "run", "pytest"), "put uv first"),
+        (("nowhere",), "no branch 'nowhere'"),
+        (("cents", "no-such-program"), "no program 'no-such-program'"),
+    ):
+        done = shop.land(*argv)
+        assert done.returncode == 2 and reason in done.stderr, done.stderr
+    broken = shop.land("cents", start=DIE_AT.format(patch="land._prepare = None"))
+    assert broken.returncode == 2 and "TypeError" in broken.stderr, broken.stderr
+    shop.git("clone", "-q", "--depth", "1", shop.repo.as_uri(), str(shop.root / "shallow"))
+    shallow = shop.land("main", cwd=shop.root / "shallow")
+    assert shallow.returncode == 2 and "git fetch --unshallow" in shallow.stderr
+    shop.git("update-index", "--add", "--cacheinfo", f"160000,{shop.git('rev-parse', 'main')},sub")
+    tree = shop.git("write-tree")
+    shop.git("reset", "-q")
+    shop.git("branch", "modules", shop.git("commit-tree", tree, "-p", "main", "-m", "sub"))
+    modules = shop.land("modules")
+    assert modules.returncode == 2 and "submodules are not supported" in modules.stderr

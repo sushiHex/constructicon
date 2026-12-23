@@ -25,7 +25,7 @@ from constructicon.substrate.executors.linux import LinuxLauncher, ProcessLimits
 from constructicon.substrate.gates.contained import ContainedGateRunner
 from constructicon.substrate.gates.runner import CheckSpec
 from constructicon.substrate.git.authority import GitAuthority
-from tests.gitworld import push_to_main, seed_authority
+from tests.gitworld import let_attributes_count, push_to_main, seed_authority
 from tests.maintenance_instructions import PLAN_PURPOSE, WRITE_INSTRUCTION, pinned
 from tests.substrate.test_codex_adapter import portable_binding as portable_binding
 from tests.substrate.test_contained_workspace import context, stale_row
@@ -663,6 +663,7 @@ async def test_lossy_archive_cannot_claim_the_original_tree(tmp_path, attribute)
     sha = candidate(runner, {
         ".gitattributes": f"extra {attribute}\n", "extra": "$Format:%H$\n",
     })
+    let_attributes_count(Path(runner.authority.repository_id))
     with pytest.raises(ContractViolation, match="differs from the exact Git tree"):
         await acquired.resource.verify(sha)
     assert not runner._journal.drafts
@@ -1240,13 +1241,14 @@ async def test_snapshot_uses_the_shared_exact_extraction_with_real_git(
     monkeypatch.setattr(GitProcess, "run", run)
     try:
         if attribute:
+            let_attributes_count(Path(runner.authority.repository_id))
             with pytest.raises(ContractViolation, match="differs from the exact Git tree"):
                 await runner._snapshot(handle, sha, read_fd)
             assert not (handle.paths.payload / "snapshot").exists()
-        else:
-            snapshot = await runner._snapshot(handle, sha, read_fd)
-            assert (snapshot / "extra").read_text() == "$Format:%H$\n"
-        assert len(archives) == 1
+            GitAuthority(runner.authority.repository_id, tmp_path / "legacy")  # exact again
+        snapshot = await runner._snapshot(handle, sha, read_fd)
+        assert (snapshot / "extra").read_text() == "$Format:%H$\n"
+        assert len(archives) == (2 if attribute else 1)
         assert not (handle.paths.payload / "snapshot.tar").exists()
     finally:
         os.close(read_fd)
