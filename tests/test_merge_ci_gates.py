@@ -12,7 +12,7 @@ from tests.ci_cache_policy import assert_only_archive_cache_is_advisory
 from tests.test_m8_operator_commands import _bash
 
 WORKFLOWS = Path(__file__).parents[1] / ".github/workflows"
-PORTABLE_JOBS = {"windows-discovery", "verify", "mutations"}
+PORTABLE_JOBS = {"windows-discovery", "macos", "verify", "mutations"}
 SCOPE_JOBS = {"classify", "docs"}
 SHARDS = ("1", "2", "3", "4")
 RECEIPT = "13770 tests in 4 shares, " + "a" * 64
@@ -40,7 +40,7 @@ def test_portable_aggregate_covers_every_other_job_and_always_runs() -> None:
     assert {item.strip() for item in needs[1].split(",")} == PORTABLE_JOBS | SCOPE_JOBS
     for job, variable in (
         ("classify", "CLASSIFICATION"), ("docs", "DOCS"),
-        ("windows-discovery", "WINDOWS_DISCOVERY"),
+        ("windows-discovery", "WINDOWS_DISCOVERY"), ("macos", "MACOS"),
         ("verify", "VERIFY"),
         ("mutations", "MUTATIONS"),
     ):
@@ -91,7 +91,7 @@ def test_a_shard_without_its_own_receipt_fails_its_own_job_by_name() -> None:
 
 def test_windows_job_keeps_discovery_and_exercises_minimum_python_disposal() -> None:
     workflow = (WORKFLOWS / "verify.yml").read_text(encoding="utf-8")
-    windows = workflow.split("\n  windows-discovery:\n", 1)[1].split("\n  verify:\n", 1)[0]
+    windows = workflow.split("\n  windows-discovery:\n", 1)[1].split("\n  macos:\n", 1)[0]
     assert 'python-version: "3.12"' in windows
     assert "tests/test_m8_discovery_procedure.py" in windows
     assert "UV_PROJECT_ENVIRONMENT: .venv311" in windows
@@ -103,6 +103,7 @@ def test_windows_job_keeps_discovery_and_exercises_minimum_python_disposal() -> 
         "test_materialized_task_reads_exact_workspace_and_closes_both_leases",
         "tests/api/test_pi_leases.py::"
         "test_scripted_read_counterfactual_simulates_effects_and_discards_both_leases",
+        "tests/e2e/test_land.py",
     ):
         assert target in windows
     assert "    if: needs.classify.outputs.scope == 'full'\n" in windows
@@ -123,7 +124,7 @@ def _successful_results(scope: str) -> dict[str, str]:
     return {
         "GITHUB_EVENT_NAME": "pull_request", "CLASSIFICATION": "success", "SCOPE": scope,
         "DOCS": "success" if scope == "docs" else "skipped",
-        **dict.fromkeys(("WINDOWS_DISCOVERY", "VERIFY", "MUTATIONS"),
+        **dict.fromkeys(("WINDOWS_DISCOVERY", "MACOS", "VERIFY", "MUTATIONS"),
                         "skipped" if scope == "docs" else "success"),
         **{f"SHARD_{n}": "" if scope == "docs" else RECEIPT for n in SHARDS},
     }

@@ -67,6 +67,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # The landing gate refuses an environment that is a shallow clone.
+          fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
@@ -91,6 +93,32 @@ jobs:
           tests/substrate/test_pi_provider.py::test_materialized_task_reads_exact_workspace_and_closes_both_leases
           tests/api/test_pi_leases.py::test_scripted_read_counterfactual_simulates_effects_and_discards_both_leases
           -v
+      - name: Prove the landing command on Windows
+        env:
+          PYTHONIOENCODING: utf-8
+        run: uv run pytest -q --durations=10 tests/e2e/test_land.py
+
+  macos:
+    # constructicon-land runs on each developer's own computer. The shards run Linux.
+    needs: classify
+    if: needs.classify.outputs.scope == 'full'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The landing gate refuses an environment that is a shallow clone.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          checksum: 81b811b57e4624df7ed3aac148e0359100d9962f3d9dce00aec533dc2e086731
+          python-version: "3.12"
+          activate-environment: true
+          prune-cache: true
+      - run: uv sync --dev
+      - run: uv run pytest -q --durations=10 tests/e2e/test_land.py
 
   verify:
     needs: classify
@@ -264,7 +292,7 @@ jobs:
     # Stable merge check: every selected job must succeed; only the unselected
     # set may be skipped. Missing classification or results fail closed.
     if: always()
-    needs: [classify, docs, windows-discovery, verify, mutations]
+    needs: [classify, docs, windows-discovery, macos, verify, mutations]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -275,6 +303,7 @@ jobs:
           SCOPE: ${{ needs.classify.outputs.scope }}
           DOCS: ${{ needs.docs.result }}
           WINDOWS_DISCOVERY: ${{ needs.windows-discovery.result }}
+          MACOS: ${{ needs.macos.result }}
           VERIFY: ${{ needs.verify.result }}
           SHARD_1: ${{ needs.verify.outputs.shard-1 }}
           SHARD_2: ${{ needs.verify.outputs.shard-2 }}
@@ -288,6 +317,7 @@ jobs:
             docs)
               test "$DOCS" = success
               test "$WINDOWS_DISCOVERY" = skipped
+              test "$MACOS" = skipped
               test "$VERIFY" = skipped
               test "$MUTATIONS" = skipped
               ;;
@@ -309,6 +339,7 @@ jobs:
               test "$agreed" = yes
               test "$DOCS" = skipped
               test "$WINDOWS_DISCOVERY" = success
+              test "$MACOS" = success
               test "$VERIFY" = success
               test "$MUTATIONS" = success
               ;;
