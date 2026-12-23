@@ -288,7 +288,25 @@ class GateRunner:
                 ),
             )
         subject = prepared.subject
-        snapshot = self._authority.read_snapshot(subject.merge_commit)
+        checks = self._check(subject.merge_commit, subject)
+        draft = AttestationDraft(
+            action="merge",
+            subject=subject,
+            checks=checks,
+            check_set_hash=self.check_set_hash,
+            manifest_hash=context.manifest_hash,  # the invoking sealed world
+            workspace_id=None,
+        )
+        attestation = self._journal.mint_attestation(context.run_lease, draft)
+        return MergeEvaluation(
+            subject=subject,
+            attestation_id=attestation.attestation_id,
+            checks=checks,
+        )
+
+    def _check(self, commit: GitSha, subject: MergeSubject | None) -> tuple[CheckResult, ...]:
+        """What the checks say about one commit, in a copy that they must leave as it is."""
+        snapshot = self._authority.read_snapshot(commit)
         checks: list[CheckResult] = []
         try:
             before = self._authority.content_entries(snapshot.path)
@@ -297,7 +315,7 @@ class GateRunner:
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
                 for spec in self._checks:
                     checks.append(self._run_check(spec, snapshot, tmp_dir, environments))
-            if self._changes_must_run:
+            if subject and self._changes_must_run:
                 checks.append(self._changed_files(subject, snapshot, environments))
             after = self._authority.content_entries(snapshot.path)
             if after != before:
@@ -313,20 +331,7 @@ class GateRunner:
                 )
         finally:
             self._authority.discard_snapshot(snapshot)
-        draft = AttestationDraft(
-            action="merge",
-            subject=subject,
-            checks=tuple(checks),
-            check_set_hash=self.check_set_hash,
-            manifest_hash=context.manifest_hash,  # the invoking sealed world
-            workspace_id=None,
-        )
-        attestation = self._journal.mint_attestation(context.run_lease, draft)
-        return MergeEvaluation(
-            subject=subject,
-            attestation_id=attestation.attestation_id,
-            checks=tuple(checks),
-        )
+        return tuple(checks)
 
 
 class BoundGateRunner:
@@ -342,6 +347,11 @@ class BoundGateRunner:
 
     def verify(self, candidate: GitSha) -> MergeEvaluation:
         return self._runner._verify(self._context, candidate)
+
+    def check_target(self) -> tuple[CheckResult, ...]:
+        """Run the checks on the target as it is. This merges nothing and attests nothing."""
+        target = self._runner._authority.resolve_ref(self.target_ref)
+        return self._runner._check(target, None)
 
 
 def with_suppress_kill(pid: int) -> None:
