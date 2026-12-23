@@ -21,6 +21,10 @@ from tests.substrate.test_claude_lane import configuration
 
 @pytest.fixture
 def case(tmp_path):
+    return startup_case(tmp_path)
+
+
+def startup_case(tmp_path):
     path = configuration(tmp_path)
     config = claude_lane.read_configuration(
         path, expected_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),

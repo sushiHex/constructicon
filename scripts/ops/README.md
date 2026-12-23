@@ -497,22 +497,70 @@ exclusively for source review. Use the record issued separately under ADR
 boot, generation and record digest). The record stays in the one permanent
 operator custody directory. Keep all paths absolute and captures fresh.
 
+Before boot, run the pre-start check through the same wrapper and interpreter
+that will start the entry:
+
 ```bash
-python -I -B scripts/ops/source_review_entry.py \
+"$PYTHON" -I -B "$OPERATOR_CHECKOUT/scripts/ops/source_review_entry.py" --check-only \
+  --repository "$PUBLISHED_REPO" --record-path "$RECORD" \
+  --record-sha256 "$RECORD_SHA" --captures "$PRIVATE_CAPTURES"
+```
+
+The check contacts no guest, claims nothing and writes no file. The wrapper still
+writes its three receipts in its own folder. It judges line endings, the private
+folders, empty captures, the repository path, the record, its standing and the
+subject derived from the repository. It also refuses an approval that ends before
+a permit could be made. That is a floor: the approval must outlast your whole
+window. Add `--work "$READ_WORK"` once that window exists. It refuses the guest
+root, installed digest and dispatch digest, because it cannot judge them. A pass
+reserves nothing.
+
+```bash
+"$PYTHON" -I -B "$OPERATOR_CHECKOUT/scripts/ops/source_review_entry.py" \
   --work "$READ_WORK" --repository "$PUBLISHED_REPO" \
   --record-path "$RECORD" --record-sha256 "$RECORD_SHA" \
   --captures "$PRIVATE_CAPTURES" --root "$GUEST_ROOT" \
   --installation "$INSTALLED_DIGEST" --dispatch-sha256 "$DISPATCH_SHA"
 ```
 
+The entry repeats the same check first. `source-review-refused-before-source-claim`
+with one reason means that this run claimed nothing. The activated store still
+needs its withdrawal. A wrapper built on `capture()` needs the absolute script
+path and its own folder, not `$PRIVATE_CAPTURES`. Both mistakes are refused
+before the claim.
+
 The source claim consumes the fixture position. No fixture turn follows.
-The 600-second transport timeout leaves room for cleanup around the same
-120-second executor limit. Keep delivery.json and all captures private.
-On any stop, verify permit removal and store withdrawal. Use the retained
-[cleanup inputs](../../docs/AGENT_HANDOFF.md#source-review-across-separate-hosts-589)
-and the precompiled withdrawal backstop if needed. Never race cleanup
-against an active operator. Preserve uncertain custody, park and verify idle.
-No retry or implied issuance.
+Keep delivery.json and all captures private. 600 seconds is the limit of the `run`
+command alone. The entry's 15 guest commands have limits that add up to 2,490
+seconds, 930 of them its own cleanup. Give an outer capture at least 3,000 seconds.
+An outer timeout kills the entry before its cleanup: treat it as operator loss
+with a permit possibly placed.
+
+After operator loss, first make sure that the entry process is dead. Then run the
+separate cleanup with fresh, empty captures (up to 930 seconds with a placed permit):
+
+```bash
+"$PYTHON" -I -B "$OPERATOR_CHECKOUT/scripts/ops/source_review_entry.py" --cleanup \
+  --work "$READ_WORK" --captures "$FRESH_CAPTURES"
+```
+
+It reads every other input from the source claim and the lost captures, so keep
+both, and use the checkout that made the claim. It removes the permit, closes the
+guest window and withdraws the store. It never dispatches. A guest turn that still
+runs keeps the window open: the store is withdrawn, but the command refuses. Run it
+again with new captures after that turn ends.
+
+Use the precompiled withdrawal backstop (up to 2,250 seconds) only if cleanup cannot
+withdraw the store, because cleanup refuses after it. The backstop alone does not
+remove a permit or close the guest window. These numbers are sums of command limits,
+not a guarantee.
+
+`{"cleaned_up":true,...}` proves the permit absent, the window closed and the store
+withdrawn. `"dispatch_unresolved":true` means that a permit was placed, so a turn may
+have run. Without that proof the stop is uncertain. When time runs out, park and
+verify idle anyway, but keep the custody, report it as uncertain and reuse nothing.
+The same is true while `active` remains in the custody folder. Never race cleanup
+against an active operator. No retry or implied issuance.
 
 ## Retained READ evidence
 

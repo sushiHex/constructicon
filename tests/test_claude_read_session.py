@@ -926,6 +926,96 @@ def test_actual_capture_preserves_nonzero_and_closed_stdin(tmp_path):
     assert out == b"finite\n" and err == b"" and not commands.completed_zero(result)
 
 
+RELATIVE = "scripts/ops/source_review_entry.py"
+
+
+@pytest.mark.parametrize("argv", [
+    [sys.executable, "-I", "-B", RELATIVE, "--help"],
+    ["python", RELATIVE],
+    ["python", "C:" + RELATIVE],  # A drive without a root still means the child's folder.
+    ["/usr/bin/python3.11", "-IB", RELATIVE],
+    [r"C:\Tools\PYTHONW.EXE", "-X", "utf8", RELATIVE],
+    ["python3", "-ISBEu", "-Wignore", RELATIVE],
+    ["python3", "-IBW", "ignore", RELATIVE],
+    ["py", "-3.11", RELATIVE],
+    ["python", "--check-hash-based-pycs", "never", "--", RELATIVE],
+    [Path("python"), Path(RELATIVE)],
+])
+def test_capture_refuses_a_relative_python_script_before_any_file(tmp_path, argv):
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("the child was started")
+
+    with pytest.raises(commands.Refused, match=r"^relative-entry-script: "):
+        session.capture("entry", tmp_path, argv, 30, run=unexpected)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("argv", [
+    "python " + RELATIVE, b"python " + RELATIVE.encode(), Path("python"),
+    iter(["python", RELATIVE]),
+], ids=["text", "bytes", "path", "iterator"])
+def test_capture_refuses_an_argv_that_is_not_a_list_or_tuple_before_any_file(tmp_path, argv):
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("the child was started")
+
+    with pytest.raises(commands.Refused, match=r"^argv-not-a-sequence: "):
+        session.capture("entry", tmp_path, argv, 30, run=unexpected)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("argv", [
+    # Later words belong to the script, which judges them itself.
+    [sys.executable, "-I", "-B", str(Path(__file__).resolve()), RELATIVE, "--work", "relative"],
+    # A value of an option is not the script.
+    ["python", "-W", "ignore", "--check-hash-based-pycs", "never", str(Path(__file__).resolve())],
+    # No script: a program text, a module or standard input.
+    ["python", "-c", "pass", RELATIVE],
+    ["python", "-Icpass", RELATIVE],
+    ["python", "-X", "utf8", "-m", "module", RELATIVE],
+    ["python", "-B", "-", RELATIVE],
+    ["python", "--", "-", RELATIVE],
+    ["python", "--version"],
+    # Another program, found on PATH or not, whatever its arguments say.
+    ["pytest", RELATIVE],
+    ["git", "-C", "relative", "status"],
+    [session.SSH, "-T", "fixture@192.0.2.1", "/usr/bin/python3 -I -S -B " + RELATIVE],
+])
+def test_capture_judges_only_a_python_entry_script(tmp_path, argv):
+    seen = []
+
+    def child(actual, **options):
+        seen.append((actual, options["cwd"]))
+        return subprocess.CompletedProcess(actual, 0)
+
+    session.capture("child", tmp_path, argv, 30, run=child)
+    assert seen == [(argv, tmp_path.parent)]
+
+
+def test_capture_accepts_one_phase_a_readback_and_the_host_query(tmp_path):
+    """Samples of the SSH, SCP and PowerShell shapes that its callers send, not every command."""
+    from scripts import m8_vm_usage
+
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    package, manifest, _, bindings = build(tmp_path, binding_record(), "d2-preserve", evidence)
+    target, alias = "fixture@192.0.2.1", "fixture"
+    fixed = [
+        *session.transport_commands(package, manifest, bindings, target, alias, "d2-preserve"),
+        session.readback_argv(bindings, "d2-verify", "record", manifest, target, alias),
+        m8_vm_usage.powershell_argv(),
+    ]
+    assert sum("python3 -I -S -B" in argv[-1] for argv in fixed) == 2
+    seen = []
+
+    def child(actual, **_options):
+        seen.append(actual)
+        return subprocess.CompletedProcess(actual, 0)
+
+    for index, argv in enumerate(fixed):
+        session.capture(f"fixed-{index}", evidence, argv, 30, run=child)
+    assert seen == fixed
+
+
 @pytest.mark.parametrize(("code", "diagnostic"), [(1, b""), (0, b"synthetic warning\n")])
 def test_failed_transport_preflight_never_requests_mkdir_or_copy(tmp_path, code, diagnostic):
     record = binding_record()
