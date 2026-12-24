@@ -18,10 +18,11 @@ or edits your files. Branches that you land one after another are tested on top 
 other, even before you take the first one.
 
 You need [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and Git 2.38 or newer.
-There is no install, account, API key or service. Your command runs as you, with no sandbox.
+There is no account, no API key, no service, and nothing to install first.
+Your command runs as you, with no sandbox.
 To pin a version, add `@` and a commit to the address. If you use it often,
 `uv tool install git+https://github.com/sushiHex/constructicon` makes `constructicon-land`
-alone enough, as this page writes it after the example.
+enough, which is how the rest of this page writes it.
 
 ## See it refuse a merge that Git accepts
 
@@ -98,8 +99,8 @@ For one branch, do that. This command helps when several branches are ready at o
 | Lands on another branch than `main` | `constructicon-land my-branch --onto develop -- pytest -q` |
 
 The tests run with the packages of your active Python environment. When none is active, that
-is the `.venv` in your project's folder, if there is one. Only your own project's files come
-from the merge. When a package is installed there that the merge's `uv.lock`, `poetry.lock` or
+is the `.venv` in your project's folder, or else the `python` on your `PATH`, which the
+command names. Only your own project's files come from the merge. When a package is installed there that the merge's `uv.lock`, `poetry.lock` or
 `pdm.lock` does not have in the same version, the command refuses, because the tests could
 pass only on your computer. Without one of these files it cannot know.
 

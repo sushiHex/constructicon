@@ -243,9 +243,8 @@ def _row(text: str) -> None:
 
 def _show(landing: Landing) -> None:
     """Say what the checks found."""
-    for name, status, detail in landing.checks:
-        if name == "changed-files" and landing.checks[0][1] != "passed":
-            continue  # A command that did not pass says nothing about files it did not reach.
+    # Until the command itself passes, what the checks after it say helps nobody.
+    for name, status, detail in landing.checks[:None if landing.checks[0][1] == "passed" else 1]:
         if status != "passed":
             print(f"\n{name}: {status}\n{detail.strip()}")
         elif name != "changed-files":
@@ -268,8 +267,8 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
         if name == "packages":  # Before the merge, uv would install the old ones.
             repair = "install exactly its locked packages (with uv: uv sync)"
         elif status == "failed":
-            print("The command ran in a copy that has only committed files, and it may not write "
-                  "files there.")
+            print("The command ran in a copy that has only committed files, and it must leave "
+                  "that copy as it is.")
         elif status == "passed" and landing.checks[-1][0] == "snapshot-integrity":
             repair = ("let the command write nothing into the project's folder (pytest's tmp_path "
                       "works), commit")
@@ -314,11 +313,11 @@ def _program(authority: Path, merged: tuple[str, ...], name: str) -> str:
     if name == "python" and not shutil.which(name):
         name = "python3"  # All that Linux and macOS have outside an environment.
     if not (found := shutil.which(name) or shutil.which(f"{name}.exe")):
-        raise Unready(f"there is no program {name!r} here. Install it, or activate the "
-                      "environment that has it, and type the same command again")
+        raise Unready(f"there is no program {name!r} here. Activate the environment that has "
+                      "it, or add it to your project's packages, and type the same command again")
     if Path(found).stem.lower() == "uv":  # It would install the project again in the merge.
-        raise Unready("leave out 'uv run' after the --. The check uses the active environment, "
-                      "or else your project's .venv")
+        raise Unready("after the --, start with the program itself, as in: -- pytest -q. "
+                      "It runs in the active environment, or else in your project's .venv")
     return found if os.path.dirname(name) else name
 
 
@@ -430,15 +429,19 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
             _prepare(state, common, target, base, base, drop=True)
             return 0
         candidate = _commit(repo, f"refs/heads/{branch}", branch)
-        # Uvx puts this command's own environment first on PATH. It is the developer's only when
-        # it is the active one, as with "uv run" and after an install into their environment.
-        if sys.prefix != sys.base_prefix and Path(sys.prefix).resolve() != Path(
-                os.environ.get("VIRTUAL_ENV", "")).resolve():
-            ours = Path(sys.executable).parent.resolve()
+        # Uvx puts this command's own environment first on PATH. Uv made it for a tool: it is
+        # in a cache, or has a receipt. Any other that has this command is the developer's.
+        ours = Path(sys.prefix).resolve()
+        if ours != Path(os.environ.get("VIRTUAL_ENV", "")).resolve() and (
+                (ours / "uv-receipt.toml").exists()
+                or any((folder / "CACHEDIR.TAG").exists() for folder in ours.parents)):
+            programs = Path(sys.executable).parent.resolve()
             os.environ["PATH"] = os.pathsep.join(
                 place for place in os.environ.get("PATH", os.defpath).split(os.pathsep)
-                if Path(place).resolve() != ours)
-        if not (os.environ.get("VIRTUAL_ENV") or os.environ.get("CONDA_PREFIX")):
+                if Path(place).resolve() != programs)
+        # Conda starts every terminal in "base", which says nothing about this project.
+        if not (os.environ.get("VIRTUAL_ENV") or (os.environ.get("CONDA_PREFIX")
+                and os.environ.get("CONDA_DEFAULT_ENV") != "base")):
             own = repo / ".venv"
             programs = own / ("Scripts" if os.name == "nt" else "bin")
             # One that WSL made has nothing that Windows can start, and the reverse.
@@ -449,8 +452,10 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
                     (str(programs), os.environ.get("PATH", os.defpath)))
                 print(f"No environment is active, so this uses {own}.")
             elif (repo / "uv.lock").exists():
-                raise Unready("this project uses uv, and has no .venv here. Run uv sync, or "
-                              "activate its environment, and type the same command again")
+                raise Unready("this project uses uv, and has no .venv that works here. Run uv "
+                              "sync, or activate its environment, and type the same command again")
+            elif found := shutil.which("python") or shutil.which("python3"):
+                print(f"No environment is active, so python is {found}.")
         # Without the option, a look at the state may rewrite the developer's index.
         if _git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"):
             print("Your uncommitted changes are not part of this check.")
@@ -477,8 +482,8 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
                     f"Nothing can land until {onto} and {tip[:12]} pass together. "
                     f"The owner of {onto} merges the two and repairs the result there:\n"
                     f"    git merge {tip}\n"
-                    f"or gives up every landing that {onto} does not have. For that, type this "
-                    "command with only --drop after its name:\n"
+                    f"or gives up every landing that {onto} does not have. Start this command "
+                    "as you did now, with:\n"
                     f"    constructicon-land --drop{'' if onto == 'main' else f' --onto {onto}'}\n"
                     f"Then land {branch} with the same command again.")
             tip = both.commit

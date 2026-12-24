@@ -411,7 +411,7 @@ def test_a_landing_that_was_dropped_is_not_offered_again(shop: Shop) -> None:
     shop.branch("words", {"note.txt": "words\n"})
     stopped = shop.land("words")
     assert stopped.returncode == 2, stopped.stdout + stopped.stderr
-    assert "with only --drop after its name:\n    constructicon-land --drop\n" in (
+    assert "Start this command as you did now, with:\n    constructicon-land --drop\n" in (
         stopped.stderr), stopped.stderr
     assert shop.git("rev-parse", "refs/constructicon/main") == dropped
     said = shop.drop().stdout  # It names the developer's own commit, not the merge.
@@ -498,17 +498,24 @@ def test_the_environment_of_the_project_is_used_when_none_is_active(shop: Shop, 
     (packages / "only_there.py").write_text("")
     shop.env = {name: value for name, value in shop.env.items()
                 if name not in ("VIRTUAL_ENV", "CONDA_PREFIX")}
+    if lock == "no.lock":  # Conda starts every terminal like this.
+        shop.env.update(CONDA_PREFIX=str(shop.root), CONDA_DEFAULT_ENV="base")
     done = shop.land("cents", "python", "-c", "import only_there, price")
     assert done.returncode == 0, done.stdout + done.stderr
     assert "No environment is active, so this uses " in done.stdout, done.stdout
 
 
-@pytest.mark.parametrize(("active", "lands"), [
-    (None, False), ("theirs", False), ("ours", True)])
-def test_the_environment_of_this_command_counts_only_when_it_is_active(
-    shop: Shop, active: str | None, lands: bool,
+@pytest.mark.parametrize(("made", "active", "lands"), [
+    ("cache/CACHEDIR.TAG", False, False), ("cache/one/uv-receipt.toml", False, False),
+    ("cache/CACHEDIR.TAG", True, True), ("cache/one/of-the-developer", False, True),
+], ids=["uvx", "uv-tool", "uv-run-with", "container"])
+def test_an_environment_that_uv_made_for_this_command_is_not_the_developers(
+    shop: Shop, made: str, active: bool, lands: bool,
 ) -> None:
     """Uvx puts it first on PATH. A broken merge landed, because it has pydantic."""
+    ours = shop.root / "cache/one"
+    ours.mkdir(parents=True)
+    (shop.root / made).write_text("")
     venv.create(shop.root / "theirs", with_pip=False)
     programs = shop.root / "theirs" / ("Scripts" if os.name == "nt" else "bin")
     shop.env = {name: value for name, value in shop.env.items()
@@ -516,10 +523,13 @@ def test_the_environment_of_this_command_counts_only_when_it_is_active(
     shop.env["PATH"] = os.pathsep.join(
         (os.path.dirname(sys.executable), str(programs), shop.env["PATH"]))
     if active:
-        shop.env["VIRTUAL_ENV"] = sys.prefix if active == "ours" else str(shop.root / active)
-    done = shop.land("cents", "python", "-c", "import price, pydantic")
+        shop.env["VIRTUAL_ENV"] = str(ours)
+    done = shop.land("cents", "python", "-c", "import price, pydantic", start=(
+        f"import sys; from constructicon.api.land import main; sys.prefix = {str(ours)!r}; main()"))
     assert done.returncode == (0 if lands else 1), done.stdout + done.stderr
-    assert lands or "No module named 'pydantic'" in done.stdout, done.stdout
+    if not lands:
+        assert "No module named 'pydantic'" in done.stdout, done.stdout
+        assert f"No environment is active, so python is {programs}" in done.stdout, done.stdout
 
 
 def test_the_command_is_not_tried_in_the_folder_of_the_developer(shop: Shop) -> None:
@@ -532,7 +542,7 @@ def test_the_command_is_not_tried_in_the_folder_of_the_developer(shop: Shop) -> 
 
 
 def test_a_refusal_says_what_the_copy_of_the_merge_does_not_have(shop: Shop) -> None:
-    copy = "a copy that has only committed files, and it may not write files there."
+    copy = "a copy that has only committed files, and it must leave that copy as it is."
     failed = shop.land("cents", sys.executable, "-c", "import price, _version")
     assert failed.returncode == 1 and copy in failed.stdout.splitlines()[-2], failed.stdout
     writes = shop.land("cents", sys.executable, "-c", "import os, price; os.chmod('.', 0o700); "
@@ -735,7 +745,7 @@ def test_a_command_that_names_the_working_folder_is_refused(shop: Shop) -> None:
 
 def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:
     for argv, reason in (
-        (("cents", "uv", "run", "pytest"), "leave out 'uv run' after the --"),
+        (("cents", "uv", "run", "pytest"), "start with the program itself, as in: -- pytest -q"),
         (("nowhere",), "no branch 'nowhere'"),
         (("cents", "no-such-program"), "no program 'no-such-program'"),
     ):
