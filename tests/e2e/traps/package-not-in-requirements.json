@@ -1,6 +1,7 @@
 {
   "note": "One side takes a package out of requirements.txt together with its last use, and the other starts to use it somewhere else. A new environment does not have the package, but the developer still has it, and there is no lock file.",
-  "says": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "lands"},
   "fails": "No module named 'humanize'",
   "files": {
     "requirements.txt": [
@@ -30,6 +31,12 @@
       "import humanize",
       "",
       "assert humanize.naturalsize(1000) == \"1.0 kB\""
+    ]
+  },
+  "repair": {
+    "requirements.txt": [
+      "pytest",
+      "humanize"
     ]
   },
   "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt"]],

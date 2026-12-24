@@ -1,6 +1,7 @@
 {
   "note": "One side makes a package optional together with its last use, and the other starts to use it somewhere else. A new environment does not have the package, although uv.lock still names it.",
-  "says": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "lands"},
   "fails": "No module named 'humanize'",
   "files": {
     "pyproject.toml": [
@@ -91,6 +92,9 @@
       "",
       "assert humanize.naturalsize(1000) == \"1.0 kB\""
     ]
+  },
+  "repair": {
+    "check_size.py": ["assert f\"{1000 / 1000} kB\" == \"1.0 kB\""]
   },
   "setup": [["uv", "sync", "-q", "--frozen"]],
   "command": ["python", "checks.py"]

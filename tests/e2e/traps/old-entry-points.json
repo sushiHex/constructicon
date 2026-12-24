@@ -1,6 +1,7 @@
 {
   "note": "One side registers a gift without a price as an entry point, and the other adds up all registered prices. A new install registers a gift without a price, and the sum fails.",
-  "says": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "lands"},
   "fails": "'int' and 'NoneType'",
   "files": {
     "pyproject.toml": [
@@ -41,6 +42,15 @@
       "",
       "def test_the_sum_of_all_prices():",
       "    assert sum(entry.load() for entry in entry_points(group=\"shop.prices\")) > 0"
+    ]
+  },
+  "repair": {
+    "tests/test_sum.py": [
+      "from importlib.metadata import entry_points",
+      "",
+      "",
+      "def test_the_sum_of_all_prices():",
+      "    assert sum(entry.load() or 0 for entry in entry_points(group=\"shop.prices\")) > 0"
     ]
   },
   "setup": [["uv", "pip", "install", "-q", "-e", "."]],

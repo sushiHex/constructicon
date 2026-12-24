@@ -1,6 +1,7 @@
 {
   "note": "One side adds a list of all modules and a test that asks Git for them, and the other adds a module. The new module is not in the list, but the test skips itself where there is no Git repository.",
-  "says": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "lands"},
   "fails": "'test_cake.py' != 'test_index.py'",
   "files": {
     "test_price.py": [
@@ -28,6 +29,17 @@
   },
   "second": {
     "test_cake.py": [
+      "def test_cake_has_a_price():",
+      "    assert {\"cake\": 5}[\"cake\"] > 0"
+    ]
+  },
+  "repair": {
+    "test_cake.py": null,
+    "test_price.py": [
+      "def test_tea_has_a_price():",
+      "    assert {\"tea\": 3}[\"tea\"] > 0",
+      "",
+      "",
       "def test_cake_has_a_price():",
       "    assert {\"cake\": 5}[\"cake\"] > 0"
     ]

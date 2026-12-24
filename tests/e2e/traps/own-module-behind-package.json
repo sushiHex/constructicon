@@ -1,6 +1,7 @@
 {
   "note": "One side starts to use the package python-slugify, and the other writes its own src/slugify.py. In an editable install Python finds the package first, and the test of the own module fails.",
-  "says": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "lands"},
   "fails": "prices-1-5",
   "files": {
     "pyproject.toml": [
@@ -39,6 +40,20 @@
     ],
     "tests/test_files.py": [
       "from slugify import slugify",
+      "",
+      "",
+      "def test_the_name_of_a_file():",
+      "    assert slugify(\"Prices 1.5\") == \"prices-1.5\""
+    ]
+  },
+  "repair": {
+    "src/slugify.py": null,
+    "src/file_names.py": [
+      "def slugify(text):",
+      "    return text.lower().replace(\" \", \"-\")"
+    ],
+    "tests/test_files.py": [
+      "from file_names import slugify",
       "",
       "",
       "def test_the_name_of_a_file():",

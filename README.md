@@ -182,9 +182,10 @@ each tested with the whole suite of about 1,500 tests, the second on top of the 
 - A landing is a merge commit without a signature. If your project wants a linear
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
-- It does not find every broken merge. Of those on [our scoreboard](tests/e2e/traps/README.md),
-  it lands 9 of 12 on Linux and 10 of 12 on Windows. Most are there because they are known
-  holes. A test keeps these numbers true.
+- It makes mistakes. On [our scoreboard](tests/e2e/traps/README.md),
+  it lands 9 of 14 broken merges on Linux and 10 of 14 on Windows, and refuses 4 of the 14
+  good ones on Linux and 5 on Windows. Most are there because they are known mistakes. A test
+  keeps these numbers true.
 - Submodules and shallow clones are not supported.
 - It keeps its state in `.constructicon/land` in your home folder, with your commands and
   their output, and the landed commits under `refs/constructicon/` in your repository.

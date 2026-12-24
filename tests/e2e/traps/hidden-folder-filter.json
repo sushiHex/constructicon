@@ -1,6 +1,7 @@
 {
   "note": "One side adds a test that no file prints, and the other adds a report that prints. The test finds a print in the report, but it leaves out every file below a hidden folder, and the copy of the command is in ~/.constructicon.",
-  "says": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "lands"},
   "fails": "['report.py'] == []",
   "files": {
     "test_price.py": [
@@ -35,6 +36,15 @@
       "def test_report(capsys):",
       "    report()",
       "    assert capsys.readouterr().out == \"tea 3\\n\""
+    ]
+  },
+  "repair": {
+    "report.py": [
+      "import sys",
+      "",
+      "",
+      "def report():",
+      "    sys.stdout.write(\"tea 3\\n\")"
     ]
   },
   "command": ["python", "-m", "pytest", "-q"]
