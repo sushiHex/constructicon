@@ -443,6 +443,16 @@ def test_a_check_without_python_runs_as_it_is(world: World) -> None:
     assert world.only({SOURCE: BETTER}, "git", "--version").status == "passed"
 
 
+def test_a_check_is_told_the_folder_of_the_merge(
+    world: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: a Makefile that uses $(PWD) tested the caller's folder, not the merge."""
+    monkeypatch.setenv("PWD", str(world.checkout))
+    told = "import os\nassert os.path.samefile(os.environ['PWD'], '.'), os.environ['PWD']\n"
+    result = world.only({"tests/check.py": told})
+    assert result.status == "passed", result.detail
+
+
 def test_what_hypothesis_stores_stays_out_of_the_merge(
     world: World, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

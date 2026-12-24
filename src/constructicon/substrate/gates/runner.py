@@ -197,6 +197,7 @@ class GateRunner:
                                detail=f"the merge has no program {argv[0]!r}",
                                elapsed_s=time.monotonic() - started)
         env.update(
+            PWD=os.path.abspath(snapshot.path),  # The caller's names the caller's folder.
             PYTHONDONTWRITEBYTECODE="1",
             TMPDIR=tmp_dir,
             # What the usual tools would write into the tree, which no check may change.
