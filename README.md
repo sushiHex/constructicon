@@ -142,7 +142,8 @@ main has not moved. Its owner takes exactly the tested commit with:
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
 `constructicon-land --drop`, and land the others again. A branch that has merged it brings
-it back.
+it back. Use `--drop` also after you took a landing and then removed it from `main`. The
+command cannot tell it from one that you have not taken yet.
 
 We tried this with three agents at once on a small shop. One changed prices from
 dollars to cents. The others added a discount and a receipt, in dollars, with tests that
@@ -155,13 +156,16 @@ them, and all 5 tests pass.
 - The exit code is 0 when it landed, 1 when the merge was refused, and 2 when
   nothing could be decided. The output says why. 0 always means that this command passed
   on the commit that is named, also when the branch had landed before.
-- If it is killed, type the same command again. It finishes the same run and lands once.
+- If it is killed, type the same command again. It runs your command again, because a
+  package may have changed since, and it lands once.
+- A command that takes longer than one hour is stopped, and nothing is decided. Then use one
+  that takes less time, for example with fewer tests.
 - If `main` gets other commits before you take a landing, the next run first tests the two
   together. Only when they break does it stop and ask the owner of `main`, who can also
   give up the landings with `constructicon-land --drop`.
 - Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
-- It names the changed Python files that your command never ran, and refuses when it
-  ran none of them. A file that ran is not proof that its new behaviour is tested.
+- It says whether every changed Python file ran, names those that did not, and refuses when
+  none of them ran. A file that ran is not proof that its new behaviour is tested.
 - It tests committed files only. A file that Git ignores, such as `.env` or a
   generated `_version.py`, is not in the merge. Your environment variables are there,
   so a test can get its settings, or the path of its data, from one.

@@ -22,6 +22,8 @@ from __future__ import annotations
 import contextlib
 import locale
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -105,8 +107,7 @@ class GateRunner:
             # Not in the caller's folder: a module there may be the whole test run.
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
                 probe = subprocess.run(
-                    [*spec.argv[:3], "--version"] if spec.argv[1:2] == ("-m",) else
-                    [spec.argv[0], "--version"],
+                    _command([*spec.argv[:3 if spec.argv[1:2] == ("-m",) else 1], "--version"]),
                     capture_output=True,
                     check=False,
                     timeout=30,
@@ -209,7 +210,7 @@ class GateRunner:
         )
         try:
             process = subprocess.Popen(
-                argv,
+                _command(argv, env.get("PATH")),
                 cwd=snapshot.path,
                 env=env,
                 # A check that outlives a killed gate keeps the snapshot it uses.
@@ -218,11 +219,11 @@ class GateRunner:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,  # the whole gate process tree is ours
             )
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, ContractViolation) as exc:
             return CheckResult(
                 name=spec.name,
                 status="infrastructure_error",
-                detail=f"executable unavailable: {exc}",
+                detail=_bounded(f"the command cannot start: {exc}"),
                 elapsed_s=time.monotonic() - started,
             )
         try:
@@ -259,11 +260,13 @@ class GateRunner:
         idle = sorted(name for name in changed if os.path.normcase(name) not in {
             os.path.normcase(Path(name)) for name in ran})
         none = bool(changed) and len(idle) == len(changed)
-        said = "the check ran none of the changed Python files:" if none else "not seen running:"
+        said = ("the check ran none of the changed Python files:" if none else
+                "these changed Python files were not seen running:" if idle else
+                "every changed Python file ran.")
         return CheckResult(
             name="changed-files",
             status="failed" if none else "passed",
-            detail=_bounded("\n".join((said, *idle)) if idle else ""),
+            detail=_bounded("\n".join((said, *idle)) if changed else ""),
             elapsed_s=0.0,
         )
 
@@ -363,6 +366,26 @@ class BoundGateRunner:
         """Run the checks on the target as it is. This merges nothing and attests nothing."""
         target = self._runner._authority.resolve_ref(self.target_ref)
         return self._runner._check(target, None)
+
+
+def _command(argv: list[str], path: str | None = None) -> list[str] | str:
+    """A command as the operating system starts it. Every program of a check starts so.
+
+    Windows starts a batch file, such as npm.cmd, with cmd.exe. That finds operators in an
+    argument without quotes: a check of ``add|sort`` would end with the exit code of ``sort``.
+    """
+    # Windows itself finds a bare name only when it is an .exe.
+    first = (shutil.which(argv[0], path=path) if os.name == "nt" else None) or argv[0]
+    if os.name != "nt" or Path(first).suffix.lower() not in (".cmd", ".bat"):
+        return argv
+    for part in (first, *argv[1:]):
+        if not {*'"%\r\n'}.isdisjoint(part):
+            raise ContractViolation(
+                f"{Path(first).name} is a batch file, and Windows cannot give it {part!r} "
+                "unchanged. Leave out the quotation marks, % and line breaks, or name the "
+                "program that the batch file starts")
+    # A backslash before the last quotation mark would hide it.
+    return " ".join('"' + re.sub(r"(\\+)$", r"\1\1", part) + '"' for part in (first, *argv[1:]))
 
 
 def with_suppress_kill(pid: int) -> None:

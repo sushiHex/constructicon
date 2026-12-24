@@ -26,13 +26,26 @@ DIE_AT = """
 import os
 from constructicon.api import land
 journal = land.SqliteJournal
-def dying(path):
+def dying(path, at='effect.before_receipt_txn'):
     made = journal(path)
-    made.fault_probe = lambda name: os._exit(9) if name == 'effect.before_receipt_txn' else None
+    made.fault_probe = lambda name: os._exit(9) if name == at else None
     return made
 {patch}
 land.main()
 """
+# The last moments of a landing, in their order, and whether Git has the merge by then.
+DEATHS = {
+    "in the check": ("", False),
+    "after the pass": (
+        "land.SqliteJournal = lambda path: dying(path, 'completion.after_commit')", False),
+    "before Git has the merge": (
+        "land.SqliteJournal = lambda path: dying(path, 'effect.after_prepared_commit')", False),
+    "before the receipt": ("land.SqliteJournal = dying", True),
+    "before the delivery": ("land._report = lambda *_: os._exit(9)", True),
+}
+# Passes with a good package, and notes each time that it runs.
+NEEDS = ("-c", "import conftest, os, price\nopen(os.environ['RUNS'], 'a').write('ran ')\n"
+               "import dep\nassert dep.GOOD, 'the package changed'")
 DIE_AFTER_ONE_REFERENCE = """
 import os
 from constructicon.api import land
@@ -73,6 +86,7 @@ class Shop:
         self.repo.mkdir()
         self.env = dict(
             os.environ, HOME=str(root), USERPROFILE=str(root), HELD=str(root / "held"),
+            RUNS=str(root / "runs"),
             PYTHONPATH=os.pathsep.join((str(REPO_ROOT), str(REPO_ROOT / "src"))),
             GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@test.invalid",
             GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@test.invalid")
@@ -124,12 +138,12 @@ class Shop:
         return done.stdout
 
     @contextlib.contextmanager
-    def held(self, *argv: str) -> Iterator[subprocess.Popen[bytes]]:
+    def held(self, *argv: str, start: str = START) -> Iterator[subprocess.Popen[bytes]]:
         """The command, from the start of its check until the block lets the check end."""
         held = Path(self.env["HELD"])
         held.write_text("")
         process = subprocess.Popen(
-            [sys.executable, "-B", "-c", START, *argv], cwd=self.repo, env=self.env,
+            [sys.executable, "-B", "-c", start, *argv], cwd=self.repo, env=self.env,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 120
@@ -158,6 +172,7 @@ def test_the_second_of_two_branches_that_break_together_is_refused(shop: Shop) -
     commit, = shop.merges()
     assert f"git merge --ff-only {commit}" in first.stdout
     assert "with no sandbox" in first.stdout and "does not prove" in first.stdout
+    assert "First this makes a copy of the merge" in first.stdout  # Nothing else says it waits.
     assert "landed earlier" not in first.stdout
 
     # The developer has not taken the first one yet, and it counts all the same.
@@ -187,6 +202,8 @@ def test_the_printed_command_takes_the_landing(shop: Shop, main_is: str) -> None
         shop.git("switch", "-q", "basket")
     landed = shop.land("cents", cwd=here)
     assert landed.returncode == 0, landed.stdout + landed.stderr
+    reason = "No folder has it checked out, so git merge cannot move it." in landed.stdout
+    assert reason == ("git fetch" in landed.stdout) == (main_is == "nowhere"), landed.stdout
     git, *take = shlex.split(landed.stdout.strip().splitlines()[-1])
     assert git == "git"
     shop.git(*take, cwd=here)
@@ -205,27 +222,129 @@ def test_a_repeated_landing_and_a_second_worktree_share_one_history(shop: Shop) 
     assert len(shop.merges()) == 1
 
 
-@pytest.mark.parametrize("ending", [
-    "kill", pytest.param("interrupt", marks=pytest.mark.skipif(
-        os.name == "nt", reason="Windows sends Ctrl+C to a whole console")),
-])
-def test_a_command_that_dies_in_its_check_finishes_the_same_run(shop: Shop, ending: str) -> None:
-    with shop.held("cents", "--", *CHECK) as process:
-        if ending == "kill":
+@pytest.fixture(scope="module")
+def dep(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """A Python, and the one package that it has."""
+    folder = tmp_path_factory.mktemp("dep") / "venv"
+    venv.create(folder, with_pip=False)
+    python, = folder.glob("*/python.exe" if os.name == "nt" else "*/python")
+    return python, next(folder.glob("**/site-packages")) / "dep.py"
+
+
+@pytest.mark.parametrize("now", ["as before", "with a package that breaks it"])
+@pytest.mark.parametrize("death", DEATHS)
+def test_the_command_after_a_death_checks_again(
+    shop: Shop, dep: tuple[Path, Path], death: str, now: str,
+) -> None:
+    """A recorded pass landed after a package had changed. Only a pass of now may land."""
+    python, package = dep
+    package.write_text("GOOD = True\n")
+    shop.env["VIRTUAL_ENV"] = str(python.parents[1])
+    check, runs = (str(python), *NEEDS), Path(shop.env["RUNS"])
+    patch, installed = DEATHS[death]
+    if patch:
+        died = shop.land("cents", *check, start=DIE_AT.format(patch=patch))
+        assert died.returncode == 9, died.stdout + died.stderr
+        assert runs.read_text() == "ran "
+    else:
+        with shop.held("cents", "--", *check) as process:
             process.kill()
             process.wait()
-        else:
-            process.send_signal(signal.SIGINT)
-            assert process.wait(30) == 130
-            check = int(Path(shop.env["HELD"]).with_suffix(".started").read_text())
-            deadline = time.monotonic() + 120
-            while Path("/proc", str(check)).exists():  # Its check goes with it.
-                assert time.monotonic() < deadline
-                time.sleep(0.05)
-    done = shop.land("cents")
+        while not runs.exists() or runs.read_text() != "ran ":  # It outlives its command.
+            time.sleep(0.05)
+    assert len(shop.merges()) == installed
+    assert "  interrupted  " in shop.listed()
+    if now != "as before":
+        package.write_text("GOOD = False\n")
+    done = shop.land("cents", *check)
+    assert runs.read_text() == "ran ran "
+    if now != "as before":
+        assert done.returncode == 1, done.stdout + done.stderr
+        assert "the package changed" in done.stdout, done.stdout
+        assert ("It had landed before" in done.stdout) == installed, done.stdout
+        assert len(shop.merges()) == installed
+        assert installed or shop.git("for-each-ref", "refs/constructicon") == ""
+        return
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "Finishing the run that was interrupted." in done.stdout
-    assert len(shop.merges()) == 1
+    commit, = shop.merges()
+    assert f"git merge --ff-only {commit}" in done.stdout
+    assert shop.git("rev-parse", "refs/constructicon/main") == commit
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows sends Ctrl+C to a whole console")
+def test_an_interrupted_command_takes_its_check_with_it(shop: Shop) -> None:
+    with shop.held("cents", "--", *CHECK) as process:
+        process.send_signal(signal.SIGINT)
+        assert process.wait(30) == 130
+        check = int(Path(shop.env["HELD"]).with_suffix(".started").read_text())
+        deadline = time.monotonic() + 120
+        while Path("/proc", str(check)).exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+
+
+@pytest.mark.parametrize("patch", ["", "land.SqliteJournal = dying"],
+                         ids=["with a receipt", "without a receipt"])
+def test_a_dropped_landing_lands_again_only_with_a_new_pass(shop: Shop, patch: str) -> None:
+    """The journal answers for the same merge. The command then checked again for ever."""
+    check = sys.executable, "-c", "import os, price; assert 'BAD' not in os.environ"
+    first = shop.land("cents", *check, start=DIE_AT.format(patch=patch))
+    assert first.returncode == (9 if patch else 0), first.stdout + first.stderr
+    commit, = shop.merges()
+    assert "Dropped." in shop.drop().stdout and shop.merges() == []
+    shop.env["BAD"] = "1"
+    refused = shop.land("cents", *check)
+    del shop.env["BAD"]
+    assert refused.returncode == 1 and "\nNot landed." in refused.stdout, refused.stdout
+    assert shop.merges() == [] and shop.git("for-each-ref", "refs/constructicon") == ""
+    again = shop.land("cents", *check)
+    assert again.returncode == 0 and "\nLanded on " in again.stdout, again.stdout + again.stderr
+    assert f"git merge --ff-only {commit}" in again.stdout and shop.merges() == [commit]
+    second = shop.land("basket")  # It waits like any other landing.
+    assert second.returncode == 1 and "assert 600 == 6" in second.stdout, second.stdout
+
+
+@pytest.mark.parametrize("undone", [
+    "a landing on another branch", "a merge by hand", "a pull with a rebase"])
+def test_what_the_developer_undid_does_not_wait(shop: Shop, undone: str) -> None:
+    """A check had seen it on main, so the private target had it, and it came back as landed."""
+    shop.branch("words", {"note.txt": "words\n"})
+    if undone == "a landing on another branch":
+        shop.git("branch", "develop")
+        landed = shop.typed("cents", "--onto", "develop", "--", *CHECK)
+        after = shop.git("rev-parse", "main")
+        shop.git("merge", "-q", "--ff-only", "refs/constructicon/develop")
+    else:
+        after = shop.git("rev-parse", "main")
+        landed = shop.land("words")
+        shop.git("merge", "-q", "--ff-only", "refs/constructicon/main")
+        if undone == "a merge by hand":
+            shop.git("merge", "-q", "--no-edit", "cents")
+        else:
+            shop.commit({"price.py": PRICE.format(300), "test_price.py": PRICE_TEST.format(300)})
+    assert landed.returncode == 0, landed.stdout + landed.stderr
+    refused = shop.land("basket")
+    assert refused.returncode == 1 and "assert 600 == 6" in refused.stdout, refused.stdout
+    if undone == "a pull with a rebase":
+        shop.git("switch", "-qc", "theirs", after)
+        shop.commit({"theirs.txt": "theirs\n"})
+        shop.git("switch", "-q", "main")
+        shop.git("rebase", "-q", "theirs")  # It writes new commits, without the merge.
+    else:
+        shop.git("reset", "-q", "--hard", after)
+    main = shop.git("rev-parse", "main")
+    done = shop.land("words" if undone == "a landing on another branch" else "basket")
+    assert "landed earlier" not in done.stdout + done.stderr, done.stdout + done.stderr
+    if undone == "a pull with a rebase":  # It keeps the prices in cents.
+        assert done.returncode == 1 and "assert 600 == 6" in done.stdout, done.stdout
+        assert shop.merges() == [] and shop.git("for-each-ref", "refs/constructicon") == ""
+        listed = shop.listed()
+        assert "landed, dropped" in listed and "waits" not in listed, listed
+    else:
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert len(shop.merges()) == 1
+        assert shop.git("rev-parse", "refs/constructicon/main^") == main
+        assert "Nothing waits for" not in shop.drop().stdout
 
 
 def test_the_list_says_what_became_of_every_landing(shop: Shop) -> None:
@@ -299,48 +418,36 @@ def test_the_list_does_not_wait_for_the_landing_that_it_shows(shop: Shop) -> Non
     shop.git("branch", "develop")
     argv = "cents", "--onto", "develop", "--", *CHECK
     with shop.held(*argv) as process:
-        time.sleep(land.LEASE_TTL_S)  # No heartbeat comes while a check runs.
         running = shop.listed()
         assert process.poll() is None and "  running  " in running, running
         process.kill()
         process.wait()
         died = shop.listed()
     assert "  interrupted  " in died, died
+    # The next command works already, and has no run of its own yet.
+    Path(shop.env["HELD"]).with_suffix(".started").unlink()
+    with shop.held(*argv, start=(
+            "from constructicon.api import land; from tests.e2e.test_land import HELD; "
+            "land._prepare = lambda *_, **__: exec(HELD); land.main()")) as process:
+        early = shop.listed()
+        assert process.poll() is None and "  interrupted  " in early, early
+        assert "running" not in early, early
+        process.kill()
+        process.wait()
     done = shop.typed(*argv)
     assert done.returncode == 0, done.stdout + done.stderr
     waits = shop.listed()
-    assert "  landed, waits for develop  " in waits, waits
+    assert "  landed, waits for develop  " in waits and "  interrupted  " in waits, waits
     assert waits.splitlines()[-1] == done.stdout.splitlines()[-1], waits
 
 
-@pytest.mark.parametrize("patch", [
-    # After the merge is in the private repository, before the journal knows.
-    "land.SqliteJournal = dying",
-    # After the run is finished, before the developer gets the commit.
-    "land._report = lambda *_: os._exit(9)",
-], ids=["before-the-receipt", "before-the-delivery"])
-def test_a_landing_that_the_developer_never_heard_of_is_delivered(shop: Shop, patch: str) -> None:
-    died = shop.land("cents", start=DIE_AT.format(patch=patch))
-    assert died.returncode == 9, died.stdout + died.stderr
-    commit, = shop.merges()
-    done = shop.land("cents")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert f"git merge --ff-only {commit}" in done.stdout
-    assert shop.merges() == [commit]
-
-
-def test_the_module_finishes_what_the_command_started(shop: Shop) -> None:
-    died = shop.land("cents", start=DIE_AT.format(
-        patch="import constructicon.runtime.walker as walker\n"
-              "walker.Walker._execute = lambda *_, **__: os._exit(9)"))
-    assert died.returncode == 9, died.stdout + died.stderr
+def test_the_module_is_the_command(shop: Shop) -> None:
     argv = shop.argv("cents")
     argv[2:4] = "-m", "constructicon.api.land"
     done = subprocess.run(argv, cwd=shop.repo, env=shop.env, text=True, stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=240)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "Finishing the run that was interrupted." in done.stdout
-    assert len(shop.merges()) == 1
+    assert done.returncode == 0 and len(shop.merges()) == 1, done.stdout + done.stderr
+    assert "Already landed" in shop.land("cents").stdout
 
 
 def test_a_landing_with_a_narrow_check_does_not_answer_for_a_wider_one(shop: Shop) -> None:
@@ -575,7 +682,7 @@ def test_a_run_that_dies_before_it_starts_does_not_block_the_next(shop: Shop) ->
     assert len(shop.merges()) == 1
 
 
-def test_a_newer_release_goes_on_where_an_older_one_died(shop: Shop) -> None:
+def test_a_newer_release_uses_the_journal_of_an_older_one(shop: Shop) -> None:
     died = shop.land("cents", start=DIE_AT.format(
         patch="import constructicon.runtime.walker as walker\n"
               "walker.Walker._execute = lambda *_, **__: os._exit(9)"))
@@ -618,6 +725,66 @@ def test_the_reason_of_a_refusal_is_readable_in_any_encoding(
     assert reason in done.stdout, done.stdout
 
 
+@pytest.mark.skipif(os.name != "nt", reason="only Windows starts a batch file with cmd.exe")
+def test_a_batch_program_gets_its_arguments_as_they_were_typed(shop: Shop) -> None:
+    """With ``add|sort``, the exit code was that of sort.exe, and a failing test landed."""
+    tools = shop.root / "my tools"
+    tools.mkdir()
+    # As npm.cmd passes them on. A bare name finds it, as people type it.
+    (tools / "npm.cmd").write_text(f'@"{sys.executable}" "%~dp0npm.py" %*\n')
+    (tools / "npm.py").write_text(
+        "import sys\nprint(sys.argv[1:])\nsys.exit('good' not in sys.argv)\n")
+    shop.env["PATH"] = os.pathsep.join((str(tools), shop.env["PATH"]))
+    shop.branch("words", {"note.txt": "words\n", "ci.cmd": "@echo given %*\n@exit /b 7\n"})
+    for name in ("npm", str(tools / "npm.cmd")):
+        given = ["test", "--", "add|sort", "a&ver", "a&exit /b 0", "^adds$", "a>out", "two words",
+                 "", "!x!", "last\\"]
+        failed = shop.land("words", name, *given)
+        assert failed.returncode == 1 and str(given) in failed.stdout, failed.stdout + failed.stderr
+    own = shop.land("words", "./ci.cmd", "add|sort")
+    assert own.returncode == 1 and 'given "add|sort"' in own.stdout, own.stdout + own.stderr
+    for bad in ('say "a|sort"', "100%", "one\ntwo"):
+        lost = shop.land("words", "npm", "good", bad)
+        assert lost.returncode == 2 and "npm.CMD is a batch file" in lost.stdout, lost.stdout
+    assert shop.merges() == []
+    good = shop.land("words", "npm", "good")
+    assert good.returncode == 0, good.stdout + good.stderr
+
+
+def test_a_check_that_takes_too_long_is_no_answer(shop: Shop) -> None:
+    start = DIE_AT.format(patch="land.CHECK_TIMEOUT_S = 6")
+    slow = sys.executable, "-c", "import price, time; print('begun', flush=True); time.sleep(99)"
+    late = shop.land("cents", *slow, start=start)
+    assert late.returncode == 2, late.stdout + late.stderr
+    assert ": timeout\n" in late.stdout and "\nbegun\n" in late.stdout, late.stdout
+    assert "took longer than 0.1 minutes" in late.stdout, late.stdout
+    assert late.stdout.splitlines()[-1] == (
+        "To go on, type a command that takes less time, for example with fewer tests.")
+    assert "Not landed" not in late.stdout and "\nNothing was decided." in late.stdout
+    listed = shop.listed()
+    assert "  nothing decided  " in listed and "refused" not in listed, listed
+    # The same for the check of a waiting landing with new work on main.
+    assert shop.land("cents").returncode == 0
+    shop.commit({"note.txt": "work on main\n"})
+    both = shop.land("basket", *slow, start=start)
+    assert both.returncode == 2 and "repairs" not in both.stderr, both.stdout + both.stderr
+    assert "with fewer tests" in both.stdout.splitlines()[-1], both.stdout
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert land.CHECK_TIMEOUT_S == 3600 and "longer than one hour" in readme
+
+
+def test_a_refusal_does_not_advise_a_merge_that_brings_nothing(shop: Shop) -> None:
+    shop.branch("euros", {"price.py": PRICE.format(4), "note.txt": "work on main\n"})
+    shop.commit({"note.txt": "work on main\n"})
+    alone = shop.land("euros")  # The merge has exactly the files of the branch.
+    assert alone.returncode == 1 and alone.stdout.splitlines()[-1] == (
+        "To go on, fix what is named above, commit, and type the same command again."), alone.stdout
+    shop.commit({"other.txt": "more work on main\n"})
+    other = shop.land("euros")
+    assert other.stdout.splitlines()[-1].startswith("To go on, merge main into euros, fix "), (
+        other.stdout)
+
+
 def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> None:
     shop.branch("unused", {"unused.py": "X = 1\n"})
     refused = shop.land("unused")
@@ -637,6 +804,11 @@ def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> No
     shop.branch("words", {"README.md": "Tea.\n"})
     words = shop.land("words")
     assert words.returncode == 0 and "changed-files" not in words.stdout
+    assert "changed Python file" not in words.stdout, words.stdout
+    shop.branch("whole", {"test_more.py": "def test_more(): pass\n"})
+    whole = shop.land("whole")
+    assert whole.returncode == 0, whole.stdout + whole.stderr
+    assert "\nNote: every changed Python file ran.\n" in whole.stdout, whole.stdout
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows exports a link as a text file")
