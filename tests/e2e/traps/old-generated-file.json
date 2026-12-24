@@ -1,6 +1,6 @@
 {
-  "note": "One side changes a rate but not the file that is generated from it, and the other adds a test with the old rate. After git switch to the merge, the rate is newer than the generated file, so check.py makes that file again, and the test fails.",
-  "broken": {"linux": "lands", "windows": "lands"},
+  "note": "One side changes a rate but not the file that is generated from it, and the other adds a test with the old rate. After git switch to the merge, the generated file is not newer than the rate, so check.py makes that file again, and the test fails.",
+  "broken": {"linux": "refused", "windows": "refused"},
   "good": {"linux": "lands", "windows": "lands"},
   "fails": "2 * 400",
   "files": {
@@ -11,8 +11,8 @@
       "import pytest",
       "",
       "made, source = Path(\"rate_made.py\"), Path(\"sources/rate.txt\")",
-      "if made.stat().st_mtime < source.stat().st_mtime:",
-      "    made.write_text(f\"RATE = {source.read_text()}\")",
+      "if made.stat().st_mtime <= source.stat().st_mtime:",
+      "    made.write_bytes(b\"RATE = \" + source.read_bytes())",
       "sys.exit(pytest.main([\"-q\", \"-p\", \"no:cacheprovider\"]))"
     ],
     "rate_made.py": ["RATE = 3"],

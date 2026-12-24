@@ -18,8 +18,7 @@ are bold, and each is a known mistake:
 A broken merge is "refused" only when the command showed the same failure as the clean clone.
 Else it is "refused for another reason": the answer is right, but only by luck.
 
-Why is a good merge refused? The copy that the command tests is no Git repository, and a test
-may not write there. And a program or an environment outside the copy can still run the
+Why is a good merge refused? A program or an environment outside the checkout can still run the
 developer's folder, which has only one of the two sides. Such a merge lands when its branch
 already has the other side.
 
@@ -27,18 +26,18 @@ already has the other side.
 | --- | --- | --- | --- | --- | --- |
 | [editable-install](editable-install.json) | The basket expects 6 and gets 600, but the developer's own folder still gives it 6. | refused | refused | lands | lands |
 | [environment-in-home](environment-in-home.json) | The total expects 6 and gets 600, but the environment at home still runs the code of the developer's folder. | **lands** | **lands** | **refused** | **refused** |
-| [hidden-folder-filter](hidden-folder-filter.json) | The test finds a print in the report, but it leaves out every file below a hidden folder, and the copy of the command is in ~/.constructicon. | **lands** | **lands** | lands | lands |
-| [line-endings-attribute](line-endings-attribute.json) | In a clone the new .csv file has the line ends of Windows, and its test does not expect them. | **lands** | **lands** | lands | lands |
+| [hidden-folder-filter](hidden-folder-filter.json) | The test finds a print in the report, but it leaves out every file below a hidden folder, so it finds nothing when the merge is in one. | refused | refused | lands | lands |
+| [line-endings-attribute](line-endings-attribute.json) | In a clone the new .csv file has the line ends of Windows, and its test does not expect them. | refused | refused | lands | lands |
 | [old-entry-points](old-entry-points.json) | A new install registers a gift without a price, and the sum fails. | **lands** | **lands** | lands | lands |
-| [old-generated-file](old-generated-file.json) | After git switch to the merge, the rate is newer than the generated file, so check.py makes that file again, and the test fails. | **lands** | **lands** | lands | lands |
+| [old-generated-file](old-generated-file.json) | After git switch to the merge, the generated file is not newer than the rate, so check.py makes that file again, and the test fails. | refused | refused | lands | lands |
 | [own-module-behind-package](own-module-behind-package.json) | In an editable install Python finds the package first, and the test of the own module fails. | **lands** | **lands** | lands | lands |
 | [own-program-on-path](own-program-on-path.json) | The program prints 600, but uv tool install gave the developer another one, which runs their own folder. | refused | **lands** | lands | **refused** |
 | [package-became-optional](package-became-optional.json) | A new environment does not have the package, although uv.lock still names it. | **lands** | **lands** | lands | lands |
 | [package-not-in-requirements](package-not-in-requirements.json) | A new environment does not have the package, but the developer still has it, and there is no lock file. | **lands** | **lands** | lands | lands |
 | [prices-in-cents](prices-in-cents.json) | The basket expects 6 and gets 600. | refused | refused | lands | lands |
-| [test-needs-git](test-needs-git.json) | The new module is not in the list, and the test needs a Git repository to see that. | refused for another reason | refused for another reason | **refused** | **refused** |
-| [test-skips-without-git](test-skips-without-git.json) | The new module is not in the list, but the test skips itself where there is no Git repository. | **lands** | **lands** | lands | lands |
-| [test-writes-a-file](test-writes-a-file.json) | The report that the test writes into the ignored folder has 300, and the test expects 3. | refused for another reason | refused | **refused** | **refused** |
+| [test-needs-git](test-needs-git.json) | The new module is not in the list, and the test needs a Git repository to see that. | refused | refused | lands | lands |
+| [test-skips-without-git](test-skips-without-git.json) | The new module is not in the list, but the test skips itself where there is no Git repository. | refused | refused | lands | lands |
+| [test-writes-a-file](test-writes-a-file.json) | The report that the test writes into the ignored folder has 300, and the test expects 3. | refused | refused | lands | lands |
 
 [test_traps.py](../test_traps.py) is one of this project's tests. It proves every line again on
 both systems, and fails when an answer changes. Nobody has measured macOS.

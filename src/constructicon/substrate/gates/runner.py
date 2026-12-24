@@ -11,10 +11,12 @@ commit** — the read-only snapshot's real consumer: a gate cannot go green by
 mutating what it tests (content-verified after the run, regardless of
 platform permission semantics), nor by testing something else: the checks' Python
 environment has the merge where the caller's has a link to a working folder
-(``environment.py``). Timeouts kill the whole process group;
-damaged, hung, or missing-executable outcomes map to their honest statuses,
-never clean success (I4). Output is bounded inline with a truncation marker
-(a content-addressed artifact store is future work).
+(``environment.py``). With ``checkout`` they run in a real, writable Git checkout
+instead, which is only verified when they have ended (``git/checkout.py``).
+Timeouts kill the whole process group; damaged, hung, or missing-executable
+outcomes map to their honest statuses, never clean success (I4). Output is
+bounded inline with a truncation marker (a content-addressed artifact store is
+future work).
 """
 
 from __future__ import annotations
@@ -55,6 +57,7 @@ from constructicon.substrate.git.authority import (
     MergeConflict,
     ReadSnapshot,
 )
+from constructicon.substrate.git.checkout import Checkout, check_out
 
 DETAIL_CAP = 8_000  # bytes of inline check output before truncation
 
@@ -86,13 +89,13 @@ class GateRunner:
         authority: GitAuthority,
         target_ref: str,
         checks: tuple[CheckSpec, ...] | None = None,
-        changes_must_run: bool = False,
+        checkout: bool = False,
     ) -> None:
         self._journal = journal
         self._authority = authority
         self.target_ref = target_ref
         self._checks = checks if checks is not None else default_check_specs()
-        self._changes_must_run = changes_must_run
+        self._checkout = checkout
         self.check_set_hash = self._compute_check_set_hash()
 
     def _compute_check_set_hash(self) -> Digest:
@@ -126,7 +129,8 @@ class GateRunner:
                 "env": {"PYTHONDONTWRITEBYTECODE": "1", "isolated_tmp": True,
                         "caches_in_tmp": True,
                         "merge_environment": environment.RULE},
-                "changes_must_run": self._changes_must_run,
+                "changes_must_run": False,  # Runs from before the checkout have this digest.
+                **({"checkout": True} if self._checkout else {}),
                 "versions": versions,
                 "git": self._authority.environment.model_dump(mode="json"),
             },
@@ -252,25 +256,27 @@ class GateRunner:
         self, subject: MergeSubject, snapshot: ReadSnapshot,
         environments: dict[Path, environment.GateEnvironment],
     ) -> CheckResult:
-        """Name the changed Python files that no check ran. A run is not a test of the change."""
+        """Name the changed Python files that were not seen running. It is a note: another
+        Python, such as one that tox made, says nothing here."""
         changed = {name for name in self._authority.changed_files(
             subject.expected_base, subject.merge_commit) if name.endswith(".py")}
         ran = {os.path.normcase(name) for made in environments.values()
                for name in made.ran(Path(snapshot.path))}
         idle = sorted(name for name in changed if os.path.normcase(name) not in {
             os.path.normcase(Path(name)) for name in ran})
-        none = bool(changed) and len(idle) == len(changed)
-        said = ("the check ran none of the changed Python files:" if none else
-                "these changed Python files were not seen running:" if idle else
-                "every new or changed Python file ran.")
+        said = ("every new or changed Python file ran." if not idle else
+                "these changed Python files were not seen running:" if len(idle) < len(changed) else
+                "the command ran none of the changed Python files. It may have tested another "
+                "folder:")
         return CheckResult(
             name="changed-files",
-            status="failed" if none else "passed",
+            status="passed",
             detail=_bounded("\n".join((said, *idle)) if changed else ""),
             elapsed_s=0.0,
         )
 
-    def _verify(self, context: LeaseContext, candidate: GitSha) -> MergeEvaluation:
+    def _verify(self, context: LeaseContext, candidate: GitSha,
+                tags: str = "") -> MergeEvaluation:
         prepared = self._authority.prepare_merge(candidate, self.target_ref)
         if isinstance(prepared, AlreadyIntegrated):
             return MergeEvaluation(
@@ -302,7 +308,7 @@ class GateRunner:
                 ),
             )
         subject = prepared.subject
-        checks = self._check(subject.merge_commit, subject)
+        checks = self._check(subject.merge_commit, subject, tags)
         draft = AttestationDraft(
             action="merge",
             subject=subject,
@@ -318,23 +324,30 @@ class GateRunner:
             checks=checks,
         )
 
-    def _check(self, commit: GitSha, subject: MergeSubject | None) -> tuple[CheckResult, ...]:
+    def _check(self, commit: GitSha, subject: MergeSubject | None,
+               tags: str) -> tuple[CheckResult, ...]:
         """What the checks say about one commit, in a copy that they must leave as it is."""
-        snapshot = self._authority.read_snapshot(commit)
+        snapshot = check_out(
+            self._authority, commit, self.target_ref.removeprefix("refs/heads/"),
+            subject.expected_base if subject else commit, tags,
+        ) if self._checkout else self._authority.read_snapshot(commit)
         checks: list[CheckResult] = []
+
+        def copy() -> set[tuple[str, str]]:
+            return {*self._authority.content_entries(snapshot.path)}
+
         try:
-            before = self._authority.content_entries(snapshot.path)
+            before = set() if isinstance(snapshot, Checkout) else copy()
             environments: dict[Path, environment.GateEnvironment] = {}
             # A process that a check left behind can still hold a file here.
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
                 for spec in self._checks:
                     checks.append(self._run_check(spec, snapshot, tmp_dir, environments))
-            if subject and self._changes_must_run:
+            if subject and self._checkout:
                 checks.append(self._changed_files(subject, snapshot, environments))
-            after = self._authority.content_entries(snapshot.path)
-            if after != before:
-                changed = sorted({Path(name).as_posix() for name, _ in {*before} ^ {*after}})
-                named = ", ".join(map(repr, changed[:5])) + (", ..." if changed[5:] else "")
+            if changed := (snapshot.changed() if isinstance(snapshot, Checkout) else
+                           {Path(name).as_posix() for name, _ in before ^ copy()}):
+                named = ", ".join(map(repr, sorted(changed)[:5])) + ", ..." * (len(changed) > 5)
                 checks.append(
                     CheckResult(
                         name="snapshot-integrity",
@@ -359,13 +372,14 @@ class BoundGateRunner:
     def target_ref(self) -> str:
         return self._runner.target_ref
 
-    def verify(self, candidate: GitSha) -> MergeEvaluation:
-        return self._runner._verify(self._context, candidate)
+    def verify(self, candidate: GitSha, tags: str = "") -> MergeEvaluation:
+        """Test the merge. Only a checkout can have ``tags`` (``git/checkout.py``)."""
+        return self._runner._verify(self._context, candidate, tags)
 
-    def check_target(self) -> tuple[CheckResult, ...]:
+    def check_target(self, tags: str = "") -> tuple[CheckResult, ...]:
         """Run the checks on the target as it is. This merges nothing and attests nothing."""
         target = self._runner._authority.resolve_ref(self.target_ref)
-        return self._runner._check(target, None)
+        return self._runner._check(target, None, tags)
 
 
 def _command(argv: list[str], path: str | None = None) -> list[str] | str:

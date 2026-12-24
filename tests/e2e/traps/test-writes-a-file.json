@@ -1,7 +1,7 @@
 {
   "note": "One side changes the prices to cents, and the other adds a test that writes a report into a folder that .gitignore names. The report that the test writes into the ignored folder has 300, and the test expects 3.",
-  "broken": {"linux": "refused for another reason", "windows": "refused"},
-  "good": {"linux": "refused", "windows": "refused"},
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
   "fails": "'tea 300' == 'tea 3'",
   "files": {
     ".gitignore": [

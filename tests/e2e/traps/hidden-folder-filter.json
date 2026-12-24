@@ -1,6 +1,6 @@
 {
-  "note": "One side adds a test that no file prints, and the other adds a report that prints. The test finds a print in the report, but it leaves out every file below a hidden folder, and the copy of the command is in ~/.constructicon.",
-  "broken": {"linux": "lands", "windows": "lands"},
+  "note": "One side adds a test that no file prints, and the other adds a report that prints. The test finds a print in the report, but it leaves out every file below a hidden folder, so it finds nothing when the merge is in one.",
+  "broken": {"linux": "refused", "windows": "refused"},
   "good": {"linux": "lands", "windows": "lands"},
   "fails": "['report.py'] == []",
   "files": {

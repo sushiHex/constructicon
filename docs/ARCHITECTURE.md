@@ -431,18 +431,31 @@ and the tree is compared again after the checks.
 
 `constructicon-land` (`api/land.py`) puts this in one command. It is a graph of two
 components, the gate and `merge_verified`, over a private bare repository in the
-developer's home folder. An operating-system lock gives each developer repository
-one lane. Every command starts a new run with its own check, and never resumes one
-whose process died, because the packages may have changed since. When the same merge
-was dropped before, the journal answers with the first receipt and Git does not move.
-The command then moves the private target itself, by compare-and-swap, and only to the
-commit that its own run has just checked. The private target follows the developer's
-branch, except while it is itself a landing on that branch, by its effect marker and
-its message, that the developer's branch does not have: then it waits, and new commits
-of the developer are tested together with it. The gate's option
-`changes_must_run` adds the check `changed-files`, which fails when no changed Python
-file ran. An audit hook in the gate's environment notes what ran. It is evidence for
-the reader, not a guard.
+developer's home folder. An operating-system lock gives each developer repository one
+lane. The gate's option `checkout` makes its checks run in a real, writable Git
+checkout (`git/checkout.py`) instead of the read-only copy. Git writes the files as
+in any clone, by the attributes of the merge and by no setting of the computer. A file
+in Git LFS stays a pointer. As in CI for a pull request, the merge is checked out
+detached and the branch is at its commit from before the merge. The history and the
+developer's tags are there, and no remote or link leads out. The checkout is in
+`constructicon-land` in the home folder, because some tests leave out hidden or
+temporary folders, and it goes away with the command. What a killed one left, the next
+one removes. The list of tags is an input of the run, so the journal has the names that
+the check could see. After the checks every file of the merge must have its bytes, type
+and executable bit, and a new file may stay only when a `.gitignore` of the merge names
+it. A change that was put back is not seen: the owner accepted this for
+`constructicon-land` alone (#670). Every command starts a new run with its own check,
+and never resumes one whose process died, because the packages may have changed
+since. When the same merge was dropped before, the journal answers with the first
+receipt and Git does not move. The command then moves the private target itself, by
+compare-and-swap, and only to the commit that its own run has just checked. The
+private target follows the developer's branch, except while it is itself a landing on
+that branch, by its effect marker and its message, that the developer's branch does
+not have: then it waits, and new commits of the developer are tested together with
+it. In a checkout the note `changed-files` names the changed Python files that were
+not seen running, and says when none was: the command may have tested another folder.
+An audit hook in the gate's environment notes what ran. It is evidence for the reader,
+not a guard.
 
 ## Registry and release
 

@@ -1,6 +1,6 @@
 {
   "note": "One side asks Git to write .csv files with the line ends of Windows, and the other adds such a file. In a clone the new .csv file has the line ends of Windows, and its test does not expect them.",
-  "broken": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "refused", "windows": "refused"},
   "good": {"linux": "lands", "windows": "lands"},
   "fails": "'tea,green\\r'",
   "files": {

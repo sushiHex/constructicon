@@ -174,7 +174,7 @@ def test_the_second_of_two_branches_that_break_together_is_refused(shop: Shop) -
     commit, = shop.merges()
     assert f"git merge --ff-only {commit}" in first.stdout
     assert "with no sandbox" in first.stdout and "does not prove" in first.stdout
-    assert "First this makes a copy of the merge" in first.stdout  # Nothing else says it waits.
+    assert "First this checks out the merge" in first.stdout  # Nothing else says it waits.
     assert "landed earlier" not in first.stdout
 
     # The developer has not taken the first one yet, and it counts all the same.
@@ -663,16 +663,15 @@ def test_the_command_is_not_tried_in_the_folder_of_the_developer(shop: Shop) -> 
     assert not (shop.repo / "ran.txt").exists()
 
 
-def test_a_refusal_says_what_the_copy_of_the_merge_does_not_have(shop: Shop) -> None:
-    copy = "a copy that has only committed files, and it must leave that copy as it is."
+def test_a_refusal_says_what_the_checkout_does_not_have(shop: Shop) -> None:
+    copy = "a new checkout of the merge, which has only committed files."
     failed = shop.land("cents", sys.executable, "-c", "import price, _version")
     assert failed.returncode == 1 and copy in failed.stdout.splitlines()[-2], failed.stdout
-    writes = shop.land("cents", sys.executable, "-c", "import os, price; os.chmod('.', 0o700); "
-                       "open('new.txt', 'w').close()")
+    writes = shop.land("cents", sys.executable, "-c", "import price; open('new.txt', 'w').close()")
     assert writes.returncode == 1 and "'new.txt'" in writes.stdout, writes.stdout
     assert copy not in writes.stdout and writes.stdout.splitlines()[-1] == (
-        "To go on, let the command write nothing into the project's folder (pytest's tmp_path "
-        "works), commit, and type the same command again.")
+        "To go on, let the command change no committed file, and name in .gitignore what it makes "
+        "in the project's folder, commit, and type the same command again.")
 
 
 def test_a_conflict_names_the_file_and_the_way_out(shop: Shop) -> None:
@@ -804,20 +803,21 @@ def test_a_refusal_does_not_advise_a_merge_that_brings_nothing(shop: Shop) -> No
         other.stdout)
 
 
-def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> None:
+def test_changed_files_that_no_check_runs_are_named(shop: Shop) -> None:
     shop.branch("unused", {"unused.py": "X = 1\n"})
-    refused = shop.land("unused")
-    assert refused.returncode == 1 and "changed-files: failed" in refused.stdout
-    assert "unused.py" in refused.stdout
     # The command failed, so that it did not reach the changed files is no news.
     broken = shop.land("unused", sys.executable, "-c", "raise SystemExit('broken')")
     assert broken.returncode == 1 and ": failed\nbroken\n" in broken.stdout, broken.stdout
     assert "changed-files" not in broken.stdout and "unused.py" not in broken.stdout
+    unseen = shop.land("unused")  # Another Python can have run it, such as one that tox made.
+    assert unseen.returncode == 0 and (
+        "Note: the command ran none of the changed Python files. It may have tested another folder:"
+        "\nunused.py\n") in unseen.stdout.replace("\r", ""), unseen.stdout + unseen.stderr
 
-    shop.branch("partly", {"unused.py": "X = 1\n", "price.py": PRICE.format(3) + "\nX = 1\n"})
+    shop.branch("partly", {"idle.py": "X = 1\n", "price.py": PRICE.format(3) + "\nX = 1\n"})
     named = shop.land("partly")
     assert named.returncode == 0, named.stdout + named.stderr
-    assert "Note: these changed Python files were not seen running:\nunused.py" in (
+    assert "Note: these changed Python files were not seen running:\nidle.py\n" in (
         named.stdout.replace("\r", ""))
 
     shop.branch("words", {"README.md": "Tea.\n"})
@@ -828,6 +828,190 @@ def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> No
     whole = shop.land("whole")
     assert whole.returncode == 0, whole.stdout + whole.stderr
     assert "\nNote: every new or changed Python file ran.\n" in whole.stdout, whole.stdout
+
+
+# A check that does something in the folder of the merge before the tests.
+BEFORE = """import os, pathlib, pytest, subprocess, sys
+P, TEST = pathlib.Path, pathlib.Path("tests/test_extra.py")
+def new(name, text):
+    P(name).parent.mkdir(parents=True, exist_ok=True)
+    P(name).write_text(text)
+def config(name, value):
+    private = next(P.home().glob(".constructicon/land/*/authority.git"))
+    subprocess.run(["git", "config", name, value], cwd=private, check=True)
+{}
+sys.exit(pytest.main(["-q", "-p", "no:cacheprovider"]))
+"""
+MADE = "new('extra.py', 'X = 1'); "  # What a build would generate.
+WRONG = "snapshot-integrity: failed\nthe gate run mutated the tree it tested: "
+
+
+ORDINARY = pytest.mark.skipif(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
+                              reason="needs file modes, and a user that they count for")
+
+
+@pytest.mark.parametrize("before, reason", [
+    pytest.param("", "No module named 'extra'", id="module-that-nobody-committed"),
+    pytest.param("new('hid/extra.py', 'X = 1'); new('hid/.gitignore', '*'); sys.path.append('hid')",
+                 WRONG + "'hid/.gitignore', 'hid/extra.py'\n", id="package-that-ignores-itself"),
+    pytest.param("new('.gitignore', 'extra.py'); new('tests/extra.py', 'X = 1')",
+                 WRONG + "'.gitignore'\n", id="edited-gitignore"),
+    pytest.param("new('tests/extra.py', 'X = 1'); next(P.home().glob("
+                 "'.constructicon/land/*/authority.git/info/exclude')).write_text('extra.py')",
+                 WRONG + "'tests/extra.py'\n", id="rule-outside-the-merge"),
+    pytest.param("new('tests/extra.py', 'X = 1'); config('core.excludesFile', 'docs/.gitignore')",
+                 WRONG + "'tests/extra.py'\n", id="rule-of-another-folder"),
+    pytest.param(MADE + "new('Keep.db', ''); config('core.ignoreCase', 'true')",
+                 WRONG + "'Keep.db'\n", id="rule-in-another-case", marks=pytest.mark.skipif(
+                     sys.platform in ("win32", "darwin"), reason="here the case never counts")),
+    # Root and Windows still list the folder, and then the file is named.
+    pytest.param("new('.hid/extra.py', 'X = 1'); sys.path.append('.hid'); import extra; "
+                 "os.chmod('.hid', 0)", WRONG + "'.hid", id="folder-that-cannot-be-listed"),
+    pytest.param(MADE + "new('made.py', '# Another.')", WRONG + "'made.py'\n",
+                 id="ignored-but-of-the-merge"),
+    pytest.param("os.remove(TEST)", WRONG + "'tests/test_extra.py'\n", id="deleted-test"),
+    pytest.param("new('tests/conftest.py', 'import sys; sys.modules[\"extra\"] = sys; sys.X = 1')",
+                 WRONG + "'tests/conftest.py'\n", id="new-conftest"),
+    pytest.param(MADE + "new('keep.gen', '')", WRONG + "'keep.gen'\n", id="negated-pattern"),
+    pytest.param(MADE + "new('keep.db', ''); new('build/a/b', ''); new('build/.gitignore', '*')",
+                 "", id="lands-ignored"),
+    # Many tools write this file. Git would ask it first, and it is no rule of the merge.
+    pytest.param(MADE + "new('cache/.gitignore', '*'); new('cache/a', '')", "",
+                 id="lands-with-a-rule-of-its-own"),
+    pytest.param(MADE + "new('build/a', ''); os.chmod('build', 0o444)", "",
+                 id="lands-with-files-that-cannot-be-examined", marks=ORDINARY),
+    pytest.param("import shutil; shutil.rmtree(os.getcwd()); sys.exit()",
+                 WRONG + "'.', '.gitignore', 'conftest.py', 'docs/.gitignore', 'made.py', ...\n",
+                 id="deleted-folder", marks=pytest.mark.skipif(
+                     os.name == "nt", reason="Windows keeps a folder that a program works in")),
+    pytest.param(MADE + "os.rename('.git', '../gone')", "", id="lands-without-git-data"),
+    pytest.param(MADE + "TEST.touch()", "", id="lands-touched"),
+    pytest.param(MADE + "TEST.write_bytes(TEST.read_bytes())", "", id="lands-same-bytes"),
+    pytest.param(MADE + "TEST.chmod(0o755)", WRONG + "'tests/test_extra.py'\n",
+                 id="executable-bit", marks=ORDINARY),
+    pytest.param(MADE + "import extra, made; sys.argv.append(pytest.main(['-q'])); "
+                 "sys.exit(sys.argv[-1] or os.chmod(TEST, 0))",
+                 WRONG + "'tests/test_extra.py'\n", id="unreadable-file", marks=ORDINARY),
+])
+def test_a_check_leaves_only_new_files_that_the_merge_itself_ignores(
+    shop: Shop, before: str, reason: str,
+) -> None:
+    shop.commit({"made.py": ""})
+    shop.commit({".gitignore": "/extra.py\n/made.py\nkeep.db\nbuild/\ncache/*\n*.gen\n!keep.gen\n",
+                 "docs/.gitignore": "extra.py\n"})
+    shop.branch("work", {"price.py": PRICE.format(3) + "# more\n", "tests/test_extra.py":
+                         "import made\nimport extra\n\n\ndef test_extra(): assert extra.X == 1\n"})
+    (shop.repo / "extra.py").write_text("X = 1\n")
+    done = shop.land("work", sys.executable, "-c", BEFORE.format(before))
+    said = done.stdout.replace("\r", "")
+    assert done.returncode == (1 if reason else 0) and reason in said, said + done.stderr
+    assert said.count(": failed\n") == bool(reason), said  # Nothing else would have stopped it.
+
+
+def test_a_check_works_in_a_clone_with_the_tags_of_now(shop: Shop) -> None:
+    """A build makes an ignored file from Git, with a fallback for a folder without Git data."""
+    shop.commit({".gitignore": "_version.py\n", "build.py": (
+        "import subprocess\n"
+        "said = subprocess.run(['git', 'describe', '--tags'], capture_output=True, text=True)\n"
+        "open('_version.py', 'w').write(f'V = {said.stdout.strip() or \"1.0\"!r}')\n")})
+    shop.git("tag", "1.0")
+    test = "from _version import V\n\n\ndef test_v():\n    assert {}, V\n".format
+    shop.branch("broken", {"test_v.py": test("V == '1.0'")})
+    shop.branch("good", {"test_v.py": test("V.startswith('1.0-2-g')")})
+    check = (sys.executable, "-c", "import runpy, pytest, sys; runpy.run_path('build.py'); "
+                                   "sys.exit(pytest.main(['-q', '-p', 'no:cacheprovider']))")
+    broken = shop.land("broken", *check)
+    assert broken.returncode == 1 and "AssertionError: 1.0-2-g" in broken.stdout, broken.stdout
+    good = shop.land("good", *check)
+    assert good.returncode == 0, good.stdout + good.stderr
+    shop.git("tag", "-d", "1.0")  # What a clone would see now, and not what the last one saw.
+    shop.git("branch", "-f", "good", "refs/constructicon/main")
+    again = shop.land("good", *check)
+    assert again.returncode == 1 and "AssertionError: 1.0\n" in again.stdout, again.stdout
+
+
+def test_a_check_of_what_changed_since_main_sees_the_change(shop: Shop) -> None:
+    """As in CI for a pull request: main is there as it was before the merge."""
+    shop.commit({"affected.py": (
+        "import subprocess, sys\n"
+        "names = subprocess.check_output(['git', 'diff', '--name-only', 'main...HEAD'])\n"
+        "tests = [name for name in names.decode().split() if name.startswith('test_')]\n"
+        "sys.exit(subprocess.call([sys.executable, '-m', 'pytest', '-q', '-p', "
+        "'no:cacheprovider', *tests]) if tests else 0)\n")})
+    good = shop.land("cents", sys.executable, "affected.py")
+    broken = shop.land("basket", sys.executable, "affected.py")
+    assert broken.returncode == 1 and "assert 600 == 6" in broken.stdout, broken.stdout
+    assert good.returncode == 0 and "passed: 1 passed" in good.stdout, good.stdout + good.stderr
+
+
+def test_the_checkout_is_what_git_makes_from_the_merge_alone(shop: Shop) -> None:
+    """All the tags and the rules of the merge count, and no setting of the computer does."""
+    shop.commit({".gitattributes": "*.crlf text eol=crlf\n", "a.crlf": "1\n", "a.csv": "1\n"})
+    of_the_computer = shop.root / ".config/git"
+    of_the_computer.mkdir(parents=True)
+    (of_the_computer / "attributes").write_text("*.csv text eol=crlf\n")
+    shop.git("tag", "-am", "one", "one")
+    shop.git("tag", "tree", "main^{tree}")
+    old, tree, at = (shop.git("rev-parse", name) for name in ("one", "tree", "main"))
+    # As a clone keeps them: no file system has to hold two names that differ in case.
+    names = {f"refs/tags/{name}": at for name in ("V1", "v1", "a\u2028b", *map(str, range(2000)))}
+    names |= {"refs/tags/one": old, "refs/tags/tree": tree}
+    for name in ("one", "tree"):
+        (shop.repo / ".git/refs/tags" / name).unlink()
+    listed = "".join(f"{names[name]} {name}\n" for name in sorted(names))
+    (shop.repo / ".git/packed-refs").write_bytes(listed.encode())
+    shop.git("branch", "-f", "cents", "main")
+    shop.git("switch", "-q", "cents")
+    shop.commit({"more.txt": "x"})
+    shop.git("switch", "-q", "main")
+    seen = shop.root / "seen"
+    done = shop.land("cents", sys.executable, "-c", (
+        "import pathlib, subprocess, sys\n"
+        "git = lambda *argv: subprocess.check_output(['git', *argv])\n"
+        "here = pathlib.Path.cwd()\n"
+        "assert not [part for part in here.parts if part.startswith('.')], here\n"
+        "assert here.is_relative_to(pathlib.Path.home() / 'constructicon-land'), here\n"
+        "assert here.joinpath('a.crlf').read_bytes() == b'1\\r\\n'\n"
+        "assert here.joinpath('a.csv').read_bytes() == b'1\\n'\n"
+        "assert git('branch', '--show-current') == b'' and git('remote') == b''\n"
+        "assert git('rev-parse', 'main') == git('rev-parse', 'HEAD^1')\n"
+        "assert here.joinpath('.git/hooks').is_dir()\n"
+        "assert here.joinpath('.git/info/exclude').read_bytes() == b''\n"
+        "assert git('status', '--porcelain') == b''\n"
+        "assert not here.joinpath('.git/objects/info/alternates').exists()\n"
+        "assert all(f.stat().st_nlink == 1 for f in here.rglob('.git/**/*') if f.is_file())\n"
+        f"pathlib.Path({str(seen)!r}).write_bytes(git('for-each-ref', 'refs/tags', "
+        "'--format=%(objectname) %(refname)'))\n"
+        "git('gc', '-q', '--prune=now'); git('update-ref', '-d', 'refs/tags/v1')\n"
+    ), start=DIE_AT.format(patch=(  # Git 3 makes this format by itself.
+        "from constructicon.substrate.git import authority\n"
+        "authority._PINNED_ENV['GIT_DEFAULT_REF_FORMAT'] = 'reftable'")))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert seen.read_bytes() == listed.encode()
+    state, = shop.root.glob(".constructicon/land/*")
+    journal = land.SqliteJournal(state / "journal.db")
+    run, = journal.run_records(limit=9)
+    assert (journal.run_inputs(run.run_id) or {})["tags"] == listed  # The record has the names.
+
+
+def test_no_checkout_stays_behind(shop: Shop) -> None:
+    shop.commit({".gitignore": "build/\n"})
+    died = shop.land("cents", start=DIE_AT.format(patch=DEATHS["after the pass"][0]))
+    assert died.returncode == 9, died.stdout + died.stderr
+    left, = shop.root.glob("constructicon-land/*")
+    (left / "snapshots/1/dead").mkdir(parents=True)
+    (left / "snapshots/1/dead/object").write_text("")
+    (left / "snapshots/1/dead/object").chmod(0o444)  # As the files in .git are.
+    done = shop.land("cents", sys.executable, "-c", (
+        "import os, price\n"
+        "assert 'dead' not in os.listdir('..')\n"
+        "here = '\\\\\\\\?\\\\' * (os.name == 'nt') + os.getcwd()\n"  # Else Windows stops at 260.
+        "deep = os.path.join(here, 'build', *['n' * 40] * 6)\n"
+        "os.makedirs(deep)\n"
+        "open(os.path.join(deep, 'file'), 'w').close()\n"
+        "os.chmod(os.path.dirname(deep), 0)\n"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (shop.root / "constructicon-land").exists()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows exports a link as a text file")
@@ -884,8 +1068,10 @@ def test_the_first_screen_of_the_readme_does_what_it_says(tmp_path: Path) -> Non
 def test_a_git_alias_does_not_redirect_the_private_repository(shop: Shop) -> None:
     before = shop.git("for-each-ref", "refs/heads")
     shop.env["GIT_DIR"] = str(shop.repo / ".git")
-    landed = shop.land("cents")
-    del shop.env["GIT_DIR"]
+    shop.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(shop.repo / ".git/objects")
+    landed = shop.land("cents", sys.executable, "-c", (
+        "import os; assert not [n for n in os.environ if n[:4] == 'GIT_' and 'DIR' in n]"))
+    del shop.env["GIT_DIR"], shop.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"]
     assert landed.returncode == 0, landed.stdout + landed.stderr
     assert shop.git("for-each-ref", "refs/heads") == before and len(shop.merges()) == 1
 
@@ -962,4 +1148,7 @@ def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:
     shop.git("reset", "-q")
     shop.git("branch", "modules", shop.git("commit-tree", tree, "-p", "main", "-m", "sub"))
     modules = shop.land("modules")
+    assert modules.returncode == 2 and "submodules are not supported" in modules.stderr
+    shop.git("update-ref", "refs/heads/main", "modules")  # The branch itself has none.
+    modules = shop.land("cents")
     assert modules.returncode == 2 and "submodules are not supported" in modules.stderr

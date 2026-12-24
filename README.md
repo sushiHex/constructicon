@@ -12,10 +12,10 @@ cd your-project
 uvx --from git+https://github.com/sushiHex/constructicon constructicon-land my-branch -- python -m pytest -q
 ```
 
-It makes the merge in a private copy, runs your command on exactly that merge, and
-prints the fast-forward to the tested commit. The tool itself never moves your branches
-or edits your files. Branches that you land one after another are tested on top of each
-other, even before you take the first one.
+It makes the merge in a private repository, runs your command in a new checkout of exactly
+that merge, and prints the fast-forward to the tested commit. The tool itself never moves
+your branches or edits your files. Branches that you land one after another are tested on
+top of each other, even before you take the first one.
 
 You need [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and Git 2.38 or newer.
 There is no account, no API key, no service, and nothing to install first.
@@ -85,7 +85,7 @@ For one branch, do that. This command helps when several branches are ready at o
 - When the tests fail, your `main` and your folder are as before. There is nothing to undo.
 - Two agents that each rebase on the same `main` and pass have not tested each other's work.
   Here the second one waits, and is tested on top of the first.
-- The tests run on a clean copy of the merge, also when your project is installed in
+- The tests run in a new checkout of the merge, also when your project is installed in
   editable mode. In your own folder, a file that you never committed can make them pass.
 - A merge queue on your Git host does this for pull requests. For a team on several
   computers it is the better choice. This command needs no pull request and no server.
@@ -167,28 +167,38 @@ each tested with the whole suite of about 1,500 tests, the second on top of the 
   together. Only when they break does it stop and ask the owner of `main`, who can also
   give up the landings with `constructicon-land --drop`.
 - Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
-- It says whether every new or changed Python file ran, names those that did not, and
-  refuses when none of them ran. A file that ran is not proof that its new behaviour is tested.
+- It names the new or changed Python files that it did not see running. A file that ran is
+  not proof that its new behaviour is tested.
 - It tests committed files only. A file that Git ignores, such as `.env` or a
   generated `_version.py`, is not in the merge. Your environment variables are there,
   so a test can get its settings, or the path of its data, from one.
-- Your tests cannot write into the project's folder, where a new file could change what is
-  tested. A test that makes a `test.db` there is refused. Pytest's `tmp_path` works.
-- The check runs in a folder that is not a Git repository. A test that calls Git on your
-  project fails there, or skips itself and proves nothing. A landing shows the last line of
-  your command, where pytest and unittest say how many tests they skipped.
+- The checkout is as CI makes it for a pull request: the merge is checked out detached, and
+  `main` is at its commit from before the merge. So `git diff main...HEAD` shows the change.
+  The history and your tags of now are there, and no remote. What your command does with Git
+  there changes nothing in your repository.
+- Your command may leave a new file in the project's folder, such as a `test.db`, only when a
+  committed `.gitignore` names it. Any other new file is refused, and so is a changed or
+  deleted file of the merge. The command looks at the end, so it does not see a file that was
+  changed and put back.
+- An ignored file that your command makes can come from outside the merge, such as from a
+  cache on your computer. Then the tests can pass here and fail elsewhere.
+- Your command may test another folder than the checkout, such as one that a container has
+  mounted. This tool cannot know. It only says when it saw none of the changed Python files run.
+- A test that skips itself proves nothing. A landing shows the last line of your command,
+  where pytest and unittest say how many tests they skipped.
 - On Windows, a test that starts your project's own program by its name does not find it, and
   a good branch is refused. Start it with `sys.executable -m` instead.
 - A landing is a merge commit without a signature. If your project wants a linear
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - It makes mistakes. On [our scoreboard](tests/e2e/traps/README.md),
-  it lands 9 of 14 broken merges on Linux and 10 of 14 on Windows, and refuses 3 of the 14
-  good ones on Linux and 4 on Windows. Most rows are there because of a known mistake. A test
+  it lands 5 of 14 broken merges on Linux and 6 of 14 on Windows, and refuses 1 of the 14
+  good ones on Linux and 2 on Windows. Most rows are there because of a known mistake. A test
   keeps these numbers true.
-- Submodules and shallow clones are not supported.
+- Submodules and shallow clones are not supported. Git LFS files stay pointers.
 - It keeps its state in `.constructicon/land` in your home folder, with your commands and
-  their output, and the landed commits under `refs/constructicon/` in your repository.
+  their output, and the landed commits under `refs/constructicon/` in your repository. The
+  checkout is in the folder `constructicon-land` in your home folder while your command runs.
 
 This is a developer preview. If it refuses a good branch, please
 [open an issue](https://github.com/sushiHex/constructicon/issues/new/choose).

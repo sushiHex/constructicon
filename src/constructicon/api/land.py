@@ -1,10 +1,10 @@
 """``constructicon-land``: land a branch only if the exact merge passes your tests.
 
-Two branches can each pass alone, merge without a conflict, and break together.
-This command prepares the merge in a private bare repository, runs one check
-command on exactly that merge commit, and records it only when the check passes.
-It does not move the developer's branch or edit their folder. They get the tested
-commit under ``refs/constructicon/`` and the fast-forward to type.
+Two branches can each pass alone, merge without a conflict, and break together. This
+command prepares the merge in a private bare repository, runs one check command in a
+real checkout of exactly that merge commit, and records it only when the check passes.
+It does not move the developer's branch or edit their folder. They get the tested commit
+under ``refs/constructicon/`` and the fast-forward to type.
 
 A landing is an ordinary journaled run, and a repository has one lane of them. Every
 command starts a new run and checks for itself. It never resumes one that died, because
@@ -32,6 +32,7 @@ import subprocess
 import sys
 import time
 import traceback
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -50,7 +51,8 @@ from constructicon.core.run import RunStatus
 from constructicon.runtime.context import NodeContext
 from constructicon.sdk import flow, port_type, task
 from constructicon.substrate.gates.runner import BoundGateRunner, CheckSpec
-from constructicon.substrate.git.authority import lock_file
+from constructicon.substrate.git.authority import _remove_tree, lock_file
+from constructicon.substrate.git.checkout import TAGS
 from constructicon.substrate.journal.sqlite import SqliteJournal
 
 CHECK_TIMEOUT_S = 3600.0  # The README names it.
@@ -78,14 +80,15 @@ class Unready(Exception):
 @task("land/gate", output="evaluation",
       capabilities=(CapabilityRequirement(alias="gates", kind="gates"),))
 async def gate(
-    candidate: Annotated[str, port_type("land/Candidate")], ctx: NodeContext,
+    candidate: Annotated[str, port_type("land/Candidate")],
+    tags: Annotated[str, port_type("land/Tags")], ctx: NodeContext,
 ) -> Annotated[MergeEvaluation, port_type("land/Evaluation")]:
     gates = ctx.capability("gates")
     assert isinstance(gates, BoundGateRunner)
-    evaluation = gates.verify(GitSha(candidate))
+    evaluation = gates.verify(GitSha(candidate), tags)
     if evaluation.subject is None and all(check.ok for check in evaluation.checks):
         # Nothing to merge: it landed before, perhaps with another check than this one.
-        return evaluation.model_copy(update={"checks": gates.check_target()})
+        return evaluation.model_copy(update={"checks": gates.check_target(tags)})
     return evaluation
 
 
@@ -108,13 +111,14 @@ async def merge(
 
 def _git(folder: Path, *argv: str, no: str | None = None, given: str = "") -> str:
     """What Git printed. ``no`` is the answer for the exit code 1."""
-    done = subprocess.run(["git", *argv], cwd=folder, input=given,
-                          capture_output=True, encoding="utf-8", errors="replace", check=False)
+    # As bytes, because Windows would write each new line as two characters.
+    done = subprocess.run(["git", *argv], cwd=folder, input=given.encode(), capture_output=True,
+                          check=False)
     if done.returncode == 1 and no is not None:
         return no
     if done.returncode:
-        raise Unready(f"git {argv[0]}: {done.stderr.strip()[-500:]}")
-    return done.stdout.strip()
+        raise Unready(f"git {argv[0]}: {done.stderr.decode('utf-8', 'replace').strip()[-500:]}")
+    return done.stdout.decode("utf-8", "replace").strip("\n")
 
 
 def _commit(repo: Path, branch: str) -> str:
@@ -136,9 +140,10 @@ def _deliver(repo: Path, authority: Path, target: str, newest: str) -> None:
 
 
 def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
-             drop: bool = False) -> str:
-    """Bring both commits and the target branch to the private repository. Returns the
-    commit to merge into: the developer's own, or the landing that waits for them."""
+             tags: str = "", drop: bool = False) -> str:
+    """Bring both commits, what the tags name, and the target branch to the private
+    repository. Returns the commit to merge into: the developer's own, or the landing that
+    waits for them."""
     if _git(common, "rev-parse", "--is-shallow-repository") == "true":
         raise Unready("this is a shallow clone. Use: git fetch --unshallow")
     if " commit " in _git(common, "ls-tree", "-r", candidate):
@@ -151,8 +156,9 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
     for lock in authority.rglob("*.lock"):
         lock.unlink()  # A dead Git left it: this process holds the lane.
     _git(authority, "config", "core.longpaths", "true")  # Windows stops at 260 otherwise.
-    _git(authority, "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(common),
-         base, candidate)
+    _git(authority, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--stdin", str(common),
+         given="\n".join((base, candidate, *(
+             line.partition(" ")[0] for line in tags.split("\n") if line))))
     ours = _git(authority, "rev-parse", "--verify", "--quiet", target, no="")
     # The landings on this very branch that the developer's own does not have. They wait only when
     # the newest is our target. Else it followed a branch that had them and was changed since.
@@ -176,12 +182,34 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
     return base
 
 
-async def _land(state: Path, authority: Path, target: str, candidate: str,
-                check: CheckSpec) -> Landing:
+@contextlib.contextmanager
+def _place(state: Path) -> Iterator[Path]:
+    """The folder for the checkouts. It is neither hidden nor temporary, because some tests
+    leave such folders out. The authority empties what a killed run left there."""
+    _remove_tree(state / "ws", best_effort=True)  # An older release had its copies there.
+    place = (Path.home() / "constructicon-land" / state.name).resolve()
+    try:
+        yield place
+    finally:
+        if os.name == "nt":  # It finds a path of more than 260 characters only when it begins so.
+            place = Path(f"\\\\?\\{place}")
+        else:  # The command may have closed a folder, even to itself.
+            for folder, inner, _ in os.walk(place):
+                for path in (Path(folder, name) for name in inner):
+                    with contextlib.suppress(OSError):
+                        if not path.is_symlink():
+                            path.chmod(0o700)
+        _remove_tree(place, best_effort=True)
+        with contextlib.suppress(OSError):  # Another repository has a checkout there.
+            place.parent.rmdir()
+
+
+async def _land(state: Path, authority: Path, target: str, candidate: str, tags: str,
+                check: CheckSpec, place: Path) -> Landing:
     journal = SqliteJournal(state / "journal.db")
     world = git_world(
-        journal=journal, repo_path=authority, workspaces_root=state / "ws", target_ref=target,
-        checks=(check,), changes_must_run=True)
+        journal=journal, repo_path=authority, workspaces_root=place, target_ref=target,
+        checks=(check,), checkout=True)
     system = Constructicon(
         journal=journal, capabilities=world.capabilities, catalog=world.catalog,
         effects=world.effects,
@@ -194,7 +222,8 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
         inputs=gate.definition.inputs, outputs=merge.definition.outputs).definition.body
     assert isinstance(graph, Graph)
     tested = str(world.authority.resolve_ref(target))  # When the target has it all already.
-    result = await system._start_direct(graph, {"candidate": candidate})
+    # The tags are an input, so the journal keeps the names that the check could see.
+    result = await system._start_direct(graph, {"candidate": candidate, "tags": tags})
     if result.status is not RunStatus.SUCCEEDED:
         raise Unready(f"{result.run_id} {result.status}: {'; '.join(result.failures.values())}")
     landing = Landing.model_validate(result.outputs["landing"])
@@ -258,11 +287,11 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
         if name == "packages":  # Before the merge, uv would install the old ones.
             repair = "install exactly its locked packages (with uv: uv sync)"
         elif status == "failed":
-            print("The command ran in a copy that has only committed files, and it must leave "
-                  "that copy as it is.")
+            print("The command ran in a new checkout of the merge, which has only committed "
+                  "files.")
         elif status == "passed" and landing.checks[-1][0] == "snapshot-integrity":
-            repair = ("let the command write nothing into the project's folder (pytest's tmp_path "
-                      "works), commit")
+            repair = ("let the command change no committed file, and name in .gitignore what it "
+                      "makes in the project's folder, commit")
         # An agent does what this line says.
         print(f"To go on, {merge}{repair}, and type the same command again.")
         return 1
@@ -415,7 +444,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         print("Waiting for another landing in this repository.", flush=True)
         while (lane := lock_file(state / "lane.lock")) is None:
             time.sleep(0.5)
-    with lane:
+    with lane, _place(state) as place:
         os.utime(state / "lane.lock")  # So that --list knows which run is not dead.
         target = f"refs/heads/{onto}"
         # Exactly this name. Windows and macOS find main as Main too, where no landing waits.
@@ -458,11 +487,14 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         # Without the option, a look at the state may rewrite the developer's index.
         if _git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"):
             print("Your uncommitted changes are not part of this check.")
-        print(f"Checking the merge of {branch} ({candidate[:12]}) into {onto}. First this makes a "
-              "copy of the merge, which can take a minute. Then your command runs there, as you, "
-              "with no sandbox. Its output comes at the end.", flush=True)
+        print(f"Checking the merge of {branch} ({candidate[:12]}) into {onto}. First this "
+              "checks out the merge, which can take a minute. Then your command runs there, as "
+              "you, with no sandbox. Its output comes at the end.", flush=True)
         authority = state / "authority.git"
-        tip = _prepare(state, common, target, base, candidate)
+        # _git takes the last new line away.
+        tags = "".join(f"{line}\n" for line in _git(
+            common, "for-each-ref", f"--format={TAGS}", "refs/tags").split("\n") if line)
+        tip = _prepare(state, common, target, base, candidate, tags)
         command = CheckSpec(  # Its name is what was typed. People read it in every answer.
             subprocess.list2cmdline(check) if os.name == "nt" else shlex.join(check),
             (_program(authority, (candidate, tip, base), check[0]), *check[1:]), CHECK_TIMEOUT_S)
@@ -470,7 +502,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         if not _contains(authority, tip, base):
             print(f"{onto} has new commits, and {tip[:12]}, which landed earlier, does not have "
                   "them. Checking the two together first.", flush=True)
-            both = asyncio.run(_land(state, authority, target, base, command))
+            both = asyncio.run(_land(state, authority, target, base, tags, command, place))
             if both.undecided:
                 return _report(repo, authority, target, both, "")
             if both.commit is None:
@@ -493,7 +525,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         merge = "" if _git(authority, "merge-tree", "--write-tree", tip, candidate, no="") == _git(
             authority, "rev-parse", f"{candidate}^{{tree}}") else (
             f"merge {onto if tip == base else tip} into {branch}, ")
-        landing = asyncio.run(_land(state, authority, target, candidate, command))
+        landing = asyncio.run(_land(state, authority, target, candidate, tags, command, place))
         return _report(repo, authority, target, landing, merge)
 
 
@@ -505,7 +537,8 @@ def _interrupt(*_: object) -> None:
 def main() -> None:
     # A Git alias or hook sets these, and each would name the developer's repository.
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
-                 "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_PREFIX"):
+                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+                 "GIT_PREFIX"):
         os.environ.pop(name, None)
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError):
