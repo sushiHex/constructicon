@@ -276,7 +276,8 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
 
 
 def _take(repo: Path, target: str, commit: str) -> None:
-    """Print the command that brings a landing to the developer's branch, if it waits."""
+    """If a landing waits, print the commands that show it and bring it to the branch.
+    Both name the commit, because the reference can move while a person looks."""
     branch = target.removeprefix("refs/heads/")
     if _contains(repo, target, commit):
         return
@@ -286,10 +287,11 @@ def _take(repo: Path, target: str, commit: str) -> None:
         return
     # Git moves a branch only from the folder that has it, if there is one.
     folder = _git(repo, "for-each-ref", "--format=%(worktreepath)", target)
-    print(f"\n{branch} has not moved. Its owner takes exactly the tested commit with:\n" if folder
-          else f"\n{branch} has not moved. No folder has it checked out, so git merge cannot move "
-          "it. Its owner takes exactly the tested commit with:\n")
+    why = "" if folder else " No folder has it checked out, so git merge cannot move it."
+    print(f"\n{branch} has not moved.{why} Its owner looks at what is new, and takes exactly that "
+          "tested commit:\n")
     there = f'-C "{folder}" ' if folder and Path(folder) != repo else ""
+    print(f"    git diff {branch}..{commit}")
     print(f"    git {there}merge --ff-only {commit}" if folder else
           f"    git fetch . {commit}:{branch}")
 

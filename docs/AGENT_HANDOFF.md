@@ -16,6 +16,15 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## A person takes exactly what they looked at (#662)
+
+- After a landing, and at the end of `--list`, the command prints two lines: `git diff` from
+  the branch to the landed commit, and the fast-forward to the same commit. The README told
+  people to merge `refs/constructicon/main`, which can move while they look. Then they would
+  have taken a landing that they had not seen.
+- A test lands a second branch between the look and the take. The person gets the first one
+  only, and the next `--list` offers the second.
+
 ## A public scoreboard of broken merges (#662, #670)
 
 - [tests/e2e/traps](../tests/e2e/traps/README.md) has 12 merges that Git accepts and that are
