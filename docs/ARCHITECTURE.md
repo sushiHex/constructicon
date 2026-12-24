@@ -434,7 +434,7 @@ components, the gate and `merge_verified`, over a private bare repository in the
 developer's home folder. An operating-system lock gives each developer repository
 one lane. A command line names its run, so the same line finishes a run whose
 process died. The private target follows the developer's branch, except when that
-would drop a landed commit: then the command refuses. The gate's option
+would drop a landed commit: then it tests the two together. The gate's option
 `changes_must_run` adds the check `changed-files`, which fails when no changed Python
 file ran. An audit hook in the gate's environment notes what ran. It is evidence for
 the reader, not a guard.

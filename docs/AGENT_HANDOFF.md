@@ -16,6 +16,22 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Every landing is visible, and what real use showed (#662, #670)
+
+- `constructicon-land --list` shows each landing with its time, verdict, branch and command,
+  and what became of it: in `main`, waiting, dropped, refused, running or interrupted. It
+  stores nothing new and changes nothing. The name of a check is now the typed command.
+- A pass shows the last line of the check. A check has no Git data, and a test that skips
+  itself for that reason proves nothing, so the reader must see "1 skipped".
+- Two agents each made a real repair in another project of ours. Both landed at the first
+  try, the second on top of the first, in 87 and 88 seconds with its whole test suite.
+- In that project's history, 40 pairs of pull requests were open together. 27 pairs merged
+  without a conflict, and the tests passed for all 27. The other 13 had text conflicts. So
+  the README no longer suggests that such breaks are common. It is one project only.
+- The first version of a looser rule for files that Git ignores (#670) was built and
+  attacked, and is not merged. Three kinds of stale build output landed a broken merge with
+  it, and it helped none of the projects that it was made for. #670 has the current state.
+
 ## The first minute, and two ways a broken merge landed (#662)
 
 Strangers lost their first minute to the install and to the first command. An attack on
