@@ -1,7 +1,8 @@
 {
   "note": "One side changes the prices to cents, and the other adds a test that starts the project's own program and expects dollars. The program prints 600, but uv tool install gave the developer another one, which runs their own folder.",
-  "says": {"linux": "refused", "windows": "lands"},
-  "fails": "'600\\n'",
+  "broken": {"linux": "refused", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "refused"},
+  "fails": "'600\\n' == '6\\n'",
   "files": {
     "pyproject.toml": [
       "[project]",
@@ -40,6 +41,15 @@
       "",
       "def test_two_teas():",
       "    assert subprocess.check_output(\"shop\", text=True) == \"6\\n\""
+    ]
+  },
+  "repair": {
+    "tests/test_program.py": [
+      "import subprocess",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert subprocess.check_output(\"shop\", text=True) == \"600\\n\""
     ]
   },
   "setup": [

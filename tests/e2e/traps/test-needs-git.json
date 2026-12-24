@@ -1,0 +1,41 @@
+{
+  "note": "One side adds a test that asks Git for all modules and compares them with a list, and the other adds a module. The new module is not in the list, and the test needs a Git repository to see that.",
+  "broken": {"linux": "refused for another reason", "windows": "refused for another reason"},
+  "good": {"linux": "refused", "windows": "refused"},
+  "fails": "'test_cake.py' != 'test_price.py'",
+  "files": {
+    "INDEX.txt": ["test_price.py"],
+    "test_price.py": [
+      "def test_tea_has_a_price():",
+      "    assert {\"tea\": 3}[\"tea\"] > 0"
+    ]
+  },
+  "first": {
+    "INDEX.txt": [
+      "test_price.py",
+      "test_the_list.py"
+    ],
+    "test_the_list.py": [
+      "import subprocess",
+      "from pathlib import Path",
+      "",
+      "",
+      "def test_every_module_is_in_the_list():",
+      "    modules = subprocess.check_output([\"git\", \"ls-files\", \"*.py\"], text=True)",
+      "    assert modules.split() == Path(\"INDEX.txt\").read_text().split()"
+    ]
+  },
+  "second": {
+    "test_cake.py": [
+      "def test_cake_has_a_price():",
+      "    assert {\"cake\": 5}[\"cake\"] > 0"
+    ]
+  },
+  "repair": {
+    "INDEX.txt": [
+      "test_cake.py",
+      "test_price.py"
+    ]
+  },
+  "command": ["python", "-m", "pytest", "-q"]
+}

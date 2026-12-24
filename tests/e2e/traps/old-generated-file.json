@@ -1,6 +1,7 @@
 {
-  "note": "One side changes a rate but not the file that is generated from it, and the other adds a test with the old rate. After git switch to the merge, the rate is newer than the generated file, so the command makes that file again, and the test fails.",
-  "says": {"linux": "lands", "windows": "lands"},
+  "note": "One side changes a rate but not the file that is generated from it, and the other adds a test with the old rate. After git switch to the merge, the rate is newer than the generated file, so check.py makes that file again, and the test fails.",
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "lands"},
   "fails": "2 * 400",
   "files": {
     "check.py": [
@@ -34,6 +35,17 @@
       "",
       "def test_the_double_rate():",
       "    assert 2 * RATE == 6"
+    ]
+  },
+  "repair": {
+    "rate_made.py": ["RATE = 400"],
+    "sources/rate.txt": ["400"],
+    "test_double.py": [
+      "from rate_made import RATE",
+      "",
+      "",
+      "def test_the_double_rate():",
+      "    assert 2 * RATE == 800"
     ]
   },
   "command": ["python", "check.py"]

@@ -1,7 +1,8 @@
 {
   "note": "In a project that keeps its environment in ~/.virtualenvs, one side changes the prices to cents, and the other adds a total in dollars. The total expects 6 and gets 600, but the environment at home still runs the code of the developer's folder.",
-  "says": {"linux": "lands", "windows": "lands"},
-  "fails": "{'2': 600}",
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "refused", "windows": "refused"},
+  "fails": "{'2': 600} != {'2': 6}",
   "files": {
     "pyproject.toml": [
       "[project]",
@@ -36,6 +37,9 @@
   },
   "second": {
     "tests/totals.json": ["{\"0\": 0, \"2\": 6}"]
+  },
+  "repair": {
+    "tests/totals.json": ["{\"0\": 0, \"2\": 600}"]
   },
   "setup": [
     ["uv", "venv", "-q", "--allow-existing", "{home}/.virtualenvs/shop"],
