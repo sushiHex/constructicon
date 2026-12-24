@@ -100,9 +100,10 @@ For one branch, do that. This command helps when several branches are ready at o
 
 The tests run with the packages of your active Python environment. When none is active, that
 is the `.venv` in your project's folder, or else the `python` on your `PATH`, which the
-command names. Only your own project's files come from the merge. When a package is installed there that the merge's `uv.lock`, `poetry.lock` or
-`pdm.lock` does not have in the same version, the command refuses, because the tests could
-pass only on your computer. Without one of these files it cannot know.
+command names. Only your own project's files come from the merge. When a package is installed
+there that the merge's `uv.lock`, `poetry.lock` or `pdm.lock` does not have in the same
+version, the command refuses, because the tests could pass only on your computer. Without one
+of these files it cannot know.
 
 ## Let your agents use it
 
@@ -151,6 +152,10 @@ passed. Git merges the three without a conflict, and then 3 of the 5 tests fail.
 lines above, the two late agents were refused, repaired their own branches and landed
 them, and all 5 tests pass.
 
+An agent in another project of ours followed this README for
+[two repairs of its own](https://github.com/sushiHex/hardline-mcp/pull/152). Both landed,
+each tested with the whole suite of about 1,500 tests, the second on top of the first.
+
 ## What it does and does not do
 
 - The exit code is 0 when it landed, 1 when the merge was refused, and 2 when
@@ -174,9 +179,14 @@ them, and all 5 tests pass.
 - The check runs in a folder that is not a Git repository. A test that calls Git on your
   project fails there, or skips itself and proves nothing. A landing shows the last line of
   your command, where pytest and unittest say how many tests they skipped.
+- On Windows, a test that starts your project's own program by its name does not find it, and
+  a good branch is refused. Start it with `sys.executable -m` instead.
 - A landing is a merge commit without a signature. If your project wants a linear
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
+- It does not find every broken merge. Of those on [our scoreboard](tests/e2e/traps/README.md),
+  it lands 9 of 12 on Linux and 10 of 12 on Windows. Most are there because they are known
+  holes. A test keeps these numbers true.
 - Submodules and shallow clones are not supported.
 - It keeps its state in `.constructicon/land` in your home folder, with your commands and
   their output, and the landed commits under `refs/constructicon/` in your repository.

@@ -16,6 +16,23 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## A public scoreboard of broken merges (#662, #670)
+
+- [tests/e2e/traps](../tests/e2e/traps/README.md) has 12 merges that Git accepts and that are
+  broken, one file each. `constructicon-land` lands 9 of them on Linux and 10 on Windows. The
+  README says so, and `test_traps.py` fails when an answer, the table or a number changes.
+- The test first shows in clean clones that each side passes and that the merge fails. Each
+  file names the words of that failure, and a refusal counts only with the same words. Without
+  this rule, a merge that was refused for another reason looked like a hole that is closed. A
+  landing counts only when Git finds no difference between what landed and the broken merge.
+- A row was taken out because a good merge was refused there too: when the packages and the
+  lock file differ, the command stops before any test. `test_land.py` covers that rule.
+- On Windows, a test that starts the project's own program by its name does not find it, and a
+  good merge is refused. With a program of `uv tool install` it runs the developer's own folder.
+  `sys.executable -m` gives the right answer for a good and for a broken merge.
+- Most holes come from the copied environment and from the copy that is no Git repository.
+  Whether the check may run in a fresh checkout instead is the owner's question in #670.
+
 ## Every landing runs its own check, and only a landing can wait (#662)
 
 Reviews by Codex and a contest between agents found these defects in the released command.

@@ -1,0 +1,50 @@
+{
+  "note": "One side starts to use the package python-slugify, and the other writes its own src/slugify.py. In an editable install Python finds the package first, and the test of the own module fails.",
+  "says": {"linux": "lands", "windows": "lands"},
+  "fails": "prices-1-5",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\""
+    ],
+    "src/price.py": ["TEA = 3"],
+    "tests/test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "first": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "dependencies = [\"python-slugify\"]"
+    ],
+    "tests/test_pages.py": [
+      "from slugify import slugify",
+      "",
+      "",
+      "def test_the_address_of_a_page():",
+      "    assert slugify(\"Green Tea\") == \"green-tea\""
+    ]
+  },
+  "second": {
+    "src/slugify.py": [
+      "def slugify(text):",
+      "    return text.lower().replace(\" \", \"-\")"
+    ],
+    "tests/test_files.py": [
+      "from slugify import slugify",
+      "",
+      "",
+      "def test_the_name_of_a_file():",
+      "    assert slugify(\"Prices 1.5\") == \"prices-1.5\""
+    ]
+  },
+  "setup": [["uv", "pip", "install", "-q", "-e", "."]],
+  "command": ["python", "-m", "pytest", "-q"]
+}

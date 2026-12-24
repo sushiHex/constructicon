@@ -1,0 +1,48 @@
+{
+  "note": "One side registers a gift without a price as an entry point, and the other adds up all registered prices. A new install registers a gift without a price, and the sum fails.",
+  "says": {"linux": "lands", "windows": "lands"},
+  "fails": "'int' and 'NoneType'",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "",
+      "[project.entry-points.\"shop.prices\"]",
+      "tea = \"price:TEA\""
+    ],
+    "src/price.py": [
+      "TEA = 3",
+      "GIFT = None"
+    ],
+    "tests/test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "first": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "",
+      "[project.entry-points.\"shop.prices\"]",
+      "tea = \"price:TEA\"",
+      "gift = \"price:GIFT\""
+    ]
+  },
+  "second": {
+    "tests/test_sum.py": [
+      "from importlib.metadata import entry_points",
+      "",
+      "",
+      "def test_the_sum_of_all_prices():",
+      "    assert sum(entry.load() for entry in entry_points(group=\"shop.prices\")) > 0"
+    ]
+  },
+  "setup": [["uv", "pip", "install", "-q", "-e", "."]],
+  "command": ["python", "-m", "pytest", "-q"]
+}

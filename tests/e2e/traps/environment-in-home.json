@@ -1,0 +1,45 @@
+{
+  "note": "In a project that keeps its environment in ~/.virtualenvs, one side changes the prices to cents, and the other adds a total in dollars. The total expects 6 and gets 600, but the environment at home still runs the code of the developer's folder.",
+  "says": {"linux": "lands", "windows": "lands"},
+  "fails": "{'2': 600}",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\""
+    ],
+    "check.py": [
+      "import subprocess",
+      "import sys",
+      "from pathlib import Path",
+      "",
+      "python = Path.home() / \".virtualenvs/shop\" / (",
+      "    \"Scripts/python.exe\" if sys.platform == \"win32\" else \"bin/python\")",
+      "sys.exit(subprocess.call([python, \"-m\", \"pytest\", \"-q\", \"-p\", \"no:cacheprovider\"]))"
+    ],
+    "src/price.py": ["TEA = 3"],
+    "tests/totals.json": ["{\"0\": 0}"],
+    "tests/test_totals.py": [
+      "import json",
+      "from pathlib import Path",
+      "",
+      "from price import TEA",
+      "",
+      "",
+      "def test_totals():",
+      "    totals = json.loads(Path(__file__).with_name(\"totals.json\").read_text())",
+      "    assert {teas: int(teas) * TEA for teas in totals} == totals"
+    ]
+  },
+  "first": {
+    "src/price.py": ["TEA = 300  # cents"]
+  },
+  "second": {
+    "tests/totals.json": ["{\"0\": 0, \"2\": 6}"]
+  },
+  "setup": [
+    ["uv", "venv", "-q", "--allow-existing", "{home}/.virtualenvs/shop"],
+    ["uv", "pip", "install", "-q", "--python", "{home}/.virtualenvs/shop", "pytest", "-e", "."]
+  ],
+  "command": ["python", "check.py"]
+}

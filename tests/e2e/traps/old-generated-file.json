@@ -1,0 +1,40 @@
+{
+  "note": "One side changes a rate but not the file that is generated from it, and the other adds a test with the old rate. After git switch to the merge, the rate is newer than the generated file, so the command makes that file again, and the test fails.",
+  "says": {"linux": "lands", "windows": "lands"},
+  "fails": "2 * 400",
+  "files": {
+    "check.py": [
+      "import sys",
+      "from pathlib import Path",
+      "",
+      "import pytest",
+      "",
+      "made, source = Path(\"rate_made.py\"), Path(\"sources/rate.txt\")",
+      "if made.stat().st_mtime < source.stat().st_mtime:",
+      "    made.write_text(f\"RATE = {source.read_text()}\")",
+      "sys.exit(pytest.main([\"-q\", \"-p\", \"no:cacheprovider\"]))"
+    ],
+    "rate_made.py": ["RATE = 3"],
+    "sources/rate.txt": ["3"],
+    "test_rate.py": [
+      "from rate_made import RATE",
+      "",
+      "",
+      "def test_there_is_a_rate():",
+      "    assert RATE > 0"
+    ]
+  },
+  "first": {
+    "sources/rate.txt": ["400"]
+  },
+  "second": {
+    "test_double.py": [
+      "from rate_made import RATE",
+      "",
+      "",
+      "def test_the_double_rate():",
+      "    assert 2 * RATE == 6"
+    ]
+  },
+  "command": ["python", "check.py"]
+}
