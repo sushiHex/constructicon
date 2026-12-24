@@ -16,6 +16,20 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## One line without an install, and whose Python the check uses (#662)
+
+- The README starts with one `uvx` line. Uvx puts the environment of this command first on
+  `PATH`, so the check ran with Constructicon's own packages. A branch that needs pydantic
+  landed although the project does not have it, and good work was refused without pytest.
+- An environment that uv made for a tool is now never the developer's. Such a one is in a
+  cache (`CACHEDIR.TAG` above it) or has a `uv-receipt.toml`. A first version removed every
+  environment that was not active. In a container whose environment is only on `PATH`, that
+  landed a broken branch with the system's Python, so the rule needs these positive signs.
+- With no active environment and no `.venv`, the command names the `python` that it uses. The
+  "base" environment of conda no longer hides a project's `.venv`.
+- A refusal shows only the command's own failure, and says that the copy has only committed
+  files and must stay as it is. No message needs an installed command any more.
+
 ## Every landing is visible, and what real use showed (#662, #670)
 
 - `constructicon-land --list` shows each landing with its time, verdict, branch and command,

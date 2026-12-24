@@ -411,7 +411,8 @@ def test_a_landing_that_was_dropped_is_not_offered_again(shop: Shop) -> None:
     shop.branch("words", {"note.txt": "words\n"})
     stopped = shop.land("words")
     assert stopped.returncode == 2, stopped.stdout + stopped.stderr
-    assert "\n    constructicon-land --drop\n" in stopped.stderr, stopped.stderr
+    assert "Start this command as you did now, with:\n    constructicon-land --drop\n" in (
+        stopped.stderr), stopped.stderr
     assert shop.git("rev-parse", "refs/constructicon/main") == dropped
     said = shop.drop().stdout  # It names the developer's own commit, not the merge.
     assert "Dropped." in said and shop.git("log", "-1", "--format=    %h %s", "cents") in said
@@ -470,6 +471,7 @@ def test_a_program_of_an_earlier_landing_is_part_of_the_merge(shop: Shop) -> Non
     shop.commit({})
     shop.git("switch", "-q", "main")
     shop.env["PATH"] = os.pathsep.join((os.path.dirname(sys.executable), shop.env["PATH"]))
+    shop.env["VIRTUAL_ENV"] = sys.prefix
     first = shop.land("script", "./ci.sh")
     assert first.returncode == 0, first.stdout + first.stderr
     done = shop.land("cents", "./ci.sh")
@@ -484,7 +486,8 @@ def test_a_uv_project_is_not_tested_without_its_environment(shop: Shop) -> None:
     shop.env = {name: value for name, value in shop.env.items()
                 if name not in ("VIRTUAL_ENV", "CONDA_PREFIX")}
     done = shop.land("cents")
-    assert done.returncode == 2 and "Start with: uv run constructicon-land" in done.stderr
+    assert done.returncode == 2 and "Run uv sync" in done.stderr, done.stderr
+    assert "uv run" not in done.stderr  # That needs an install, and uvx makes none.
 
 
 @pytest.mark.parametrize("lock", ["uv.lock", "no.lock"])
@@ -495,9 +498,38 @@ def test_the_environment_of_the_project_is_used_when_none_is_active(shop: Shop, 
     (packages / "only_there.py").write_text("")
     shop.env = {name: value for name, value in shop.env.items()
                 if name not in ("VIRTUAL_ENV", "CONDA_PREFIX")}
+    if lock == "no.lock":  # Conda starts every terminal like this.
+        shop.env.update(CONDA_PREFIX=str(shop.root), CONDA_DEFAULT_ENV="base")
     done = shop.land("cents", "python", "-c", "import only_there, price")
     assert done.returncode == 0, done.stdout + done.stderr
     assert "No environment is active, so this uses " in done.stdout, done.stdout
+
+
+@pytest.mark.parametrize(("made", "active", "lands"), [
+    ("cache/CACHEDIR.TAG", False, False), ("cache/one/uv-receipt.toml", False, False),
+    ("cache/CACHEDIR.TAG", True, True), ("cache/one/of-the-developer", False, True),
+], ids=["uvx", "uv-tool", "uv-run-with", "container"])
+def test_an_environment_that_uv_made_for_this_command_is_not_the_developers(
+    shop: Shop, made: str, active: bool, lands: bool,
+) -> None:
+    """Uvx puts it first on PATH. A broken merge landed, because it has pydantic."""
+    ours = shop.root / "cache/one"
+    ours.mkdir(parents=True)
+    (shop.root / made).write_text("")
+    venv.create(shop.root / "theirs", with_pip=False)
+    programs = shop.root / "theirs" / ("Scripts" if os.name == "nt" else "bin")
+    shop.env = {name: value for name, value in shop.env.items()
+                if name not in ("VIRTUAL_ENV", "CONDA_PREFIX")}
+    shop.env["PATH"] = os.pathsep.join(
+        (os.path.dirname(sys.executable), str(programs), shop.env["PATH"]))
+    if active:
+        shop.env["VIRTUAL_ENV"] = str(ours)
+    done = shop.land("cents", "python", "-c", "import price, pydantic", start=(
+        f"import sys; from constructicon.api.land import main; sys.prefix = {str(ours)!r}; main()"))
+    assert done.returncode == (0 if lands else 1), done.stdout + done.stderr
+    if not lands:
+        assert "No module named 'pydantic'" in done.stdout, done.stdout
+        assert f"No environment is active, so python is {programs}" in done.stdout, done.stdout
 
 
 def test_the_command_is_not_tried_in_the_folder_of_the_developer(shop: Shop) -> None:
@@ -507,6 +539,18 @@ def test_the_command_is_not_tried_in_the_folder_of_the_developer(shop: Shop) -> 
     done = shop.land("words", sys.executable, "-m", "own")
     assert done.returncode == 1, done.stdout  # It writes into the merge that it tests.
     assert not (shop.repo / "ran.txt").exists()
+
+
+def test_a_refusal_says_what_the_copy_of_the_merge_does_not_have(shop: Shop) -> None:
+    copy = "a copy that has only committed files, and it must leave that copy as it is."
+    failed = shop.land("cents", sys.executable, "-c", "import price, _version")
+    assert failed.returncode == 1 and copy in failed.stdout.splitlines()[-2], failed.stdout
+    writes = shop.land("cents", sys.executable, "-c", "import os, price; os.chmod('.', 0o700); "
+                       "open('new.txt', 'w').close()")
+    assert writes.returncode == 1 and "'new.txt'" in writes.stdout, writes.stdout
+    assert copy not in writes.stdout and writes.stdout.splitlines()[-1] == (
+        "To go on, let the command write nothing into the project's folder (pytest's tmp_path "
+        "works), commit, and type the same command again.")
 
 
 def test_a_conflict_names_the_file_and_the_way_out(shop: Shop) -> None:
@@ -579,6 +623,10 @@ def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> No
     refused = shop.land("unused")
     assert refused.returncode == 1 and "changed-files: failed" in refused.stdout
     assert "unused.py" in refused.stdout
+    # The command failed, so that it did not reach the changed files is no news.
+    broken = shop.land("unused", sys.executable, "-c", "raise SystemExit('broken')")
+    assert broken.returncode == 1 and ": failed\nbroken\n" in broken.stdout, broken.stdout
+    assert "changed-files" not in broken.stdout and "unused.py" not in broken.stdout
 
     shop.branch("partly", {"unused.py": "X = 1\n", "price.py": PRICE.format(3) + "\nX = 1\n"})
     named = shop.land("partly")
@@ -623,7 +671,8 @@ def test_the_first_screen_of_the_readme_does_what_it_says(tmp_path: Path) -> Non
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     story = readme.split("## See it refuse", 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
     python = Path(sys.executable).as_posix()
-    start = f'constructicon-land() {{ "{python}" -B -c "{START}" "$@"; }}\n'
+    # Not the release on GitHub, but this one: the three words are --from, address and name.
+    start = f'uvx() {{ shift 3; "{python}" -B -c "{START}" "$@"; }}\n'
     script = tmp_path / "story.sh"
     script.write_text(start + story + "echo exit $?\ngit merge -q --no-edit cents\n"
                       "git merge -q --no-edit basket && echo Git accepts it\n",
@@ -696,12 +745,13 @@ def test_a_command_that_names_the_working_folder_is_refused(shop: Shop) -> None:
 
 def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:
     for argv, reason in (
-        (("cents", "uv", "run", "pytest"), "leave out 'uv run' after the --"),
+        (("cents", "uv", "run", "pytest"), "start with the program itself, as in: -- pytest -q"),
         (("nowhere",), "no branch 'nowhere'"),
         (("cents", "no-such-program"), "no program 'no-such-program'"),
     ):
         done = shop.land(*argv)
         assert done.returncode == 2 and reason in done.stderr, done.stderr
+        assert "uv run constructicon-land" not in done.stderr, done.stderr
     for typed, reason in (
         ("cents other -- pytest -q", "unknown: other"),
         ("cents --onto mian -- pytest", "no branch 'mian' to land on"),
