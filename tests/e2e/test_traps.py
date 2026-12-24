@@ -53,7 +53,7 @@ class Computer:
             "UV_TOOL_DIR": str(home / ".local/tools"), "UV_TOOL_BIN_DIR": str(home / ".local/bin"),
             "UV_CACHE_DIR": cache, "UV_PYTHON_DOWNLOADS": "never",
             # So a new release of a package changes nothing. A date alone is in local time, and
-            # uv.lock has this moment.
+            # a uv.lock that uv writes with this setting has the moment.
             "UV_EXCLUDE_NEWER": "2026-12-01T00:00:00Z"}
 
     def run(self, *argv: str) -> Done:
@@ -152,6 +152,9 @@ def test_the_command_does_what_the_scoreboard_says(name: str, measured: dict[str
         assert clean[side].returncode == 0, f"{name}: {what} fails\n{clean[side].stdout}"
     assert clean["broken"].returncode and trap["fails"] in clean["broken"].stdout, (
         f"{name}: the merge does not fail with {trap['fails']!r}\n{clean['broken'].stdout}")
+    assert trap["fails"] not in landed["good"][0].stdout, (
+        f"{name}: the good merge prints {trap['fails']!r} too. Choose words that only the "
+        f"broken one prints\n{landed['good'][0].stdout}")
     wrong = []
     for merge, (landing, same) in landed.items():
         # Git compares what landed with this merge. 128 means that nothing landed.

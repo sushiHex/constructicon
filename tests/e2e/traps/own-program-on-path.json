@@ -2,7 +2,7 @@
   "note": "One side changes the prices to cents, and the other adds a test that starts the project's own program and expects dollars. The program prints 600, but uv tool install gave the developer another one, which runs their own folder.",
   "broken": {"linux": "refused", "windows": "lands"},
   "good": {"linux": "lands", "windows": "refused"},
-  "fails": "'600\\n'",
+  "fails": "'600\\n' == '6\\n'",
   "files": {
     "pyproject.toml": [
       "[project]",

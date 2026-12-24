@@ -21,11 +21,14 @@ contains the original freeze cited in the revision-unit decision.
 - A gate that refuses everything looked perfect. Now each broken merge has a good twin: the same
   start, the same first side and the same cause that hides the break, but the second side is
   right. The field `repair` has what it changes.
-- Two new rows show good work that the read-only copy refuses: a test that writes into an
-  ignored folder, and a test that needs a Git repository. Of 14 rows the command lands 9
-  broken merges on Linux and 10 on Windows, and refuses 4 good ones on Linux and 5 on Windows.
+- Two new rows show common good work that is refused: a test that writes into an ignored
+  folder, and a test that needs a Git repository. Of 14 rows the command lands 9 broken merges
+  on Linux and 10 on Windows, and refuses 3 good ones on Linux and 4 on Windows.
 - A broken merge that is refused without its own words is "refused for another reason". The
   answer is right there only by luck.
+- An attack found a twin that was not good: it passed only when Git wrote two files in one
+  order. It also found words so loose that a refusal for another reason counted as the right
+  one. The words of a broken merge may not appear for its good twin now.
 - A spoiled twin, a wrong value and a twin that conflicts each make the test fail. This was
   tried by hand on Linux and Windows.
 - The date that keeps new packages out is a moment in UTC now. With a date alone, uv takes the

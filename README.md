@@ -183,8 +183,8 @@ each tested with the whole suite of about 1,500 tests, the second on top of the 
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - It makes mistakes. On [our scoreboard](tests/e2e/traps/README.md),
-  it lands 9 of 14 broken merges on Linux and 10 of 14 on Windows, and refuses 4 of the 14
-  good ones on Linux and 5 on Windows. Most are there because they are known mistakes. A test
+  it lands 9 of 14 broken merges on Linux and 10 of 14 on Windows, and refuses 3 of the 14
+  good ones on Linux and 4 on Windows. Most rows are there because of a known mistake. A test
   keeps these numbers true.
 - Submodules and shallow clones are not supported.
 - It keeps its state in `.constructicon/land` in your home folder, with your commands and

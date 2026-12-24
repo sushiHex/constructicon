@@ -18,6 +18,11 @@ are bold, and each is a known mistake:
 A broken merge is "refused" only when the command showed the same failure as the clean clone.
 Else it is "refused for another reason": the answer is right, but only by luck.
 
+Why is a good merge refused? The copy that the command tests is no Git repository, and a test
+may not write there. And a program or an environment outside the copy can still run the
+developer's folder, which has only one of the two sides. Such a merge lands when its branch
+already has the other side.
+
 | Merge | What breaks it | Broken, Linux | Broken, Windows | Good, Linux | Good, Windows |
 | --- | --- | --- | --- | --- | --- |
 | [editable-install](editable-install.json) | The basket expects 6 and gets 600, but the developer's own folder still gives it 6. | refused | refused | lands | lands |
@@ -25,7 +30,7 @@ Else it is "refused for another reason": the answer is right, but only by luck.
 | [hidden-folder-filter](hidden-folder-filter.json) | The test finds a print in the report, but it leaves out every file below a hidden folder, and the copy of the command is in ~/.constructicon. | **lands** | **lands** | lands | lands |
 | [line-endings-attribute](line-endings-attribute.json) | In a clone the new .csv file has the line ends of Windows, and its test does not expect them. | **lands** | **lands** | lands | lands |
 | [old-entry-points](old-entry-points.json) | A new install registers a gift without a price, and the sum fails. | **lands** | **lands** | lands | lands |
-| [old-generated-file](old-generated-file.json) | After git switch to the merge, the rate is newer than the generated file, so the command makes that file again, and the test fails. | **lands** | **lands** | **refused** | **refused** |
+| [old-generated-file](old-generated-file.json) | After git switch to the merge, the rate is newer than the generated file, so check.py makes that file again, and the test fails. | **lands** | **lands** | lands | lands |
 | [own-module-behind-package](own-module-behind-package.json) | In an editable install Python finds the package first, and the test of the own module fails. | **lands** | **lands** | lands | lands |
 | [own-program-on-path](own-program-on-path.json) | The program prints 600, but uv tool install gave the developer another one, which runs their own folder. | refused | **lands** | lands | **refused** |
 | [package-became-optional](package-became-optional.json) | A new environment does not have the package, although uv.lock still names it. | **lands** | **lands** | lands | lands |
@@ -59,7 +64,7 @@ folder, named after the cause. [prices-in-cents.json](prices-in-cents.json) is t
 | `good` | What it does with the good twin: `lands` or `refused`. |
 | `fails` | A few words that the tests print when they fail in the merge, and not otherwise. |
 | `files` | The files that both sides start from. Each file is a list of its lines. |
-| `first` | What the side changes that is on `main` already. `null` deletes a file. |
+| `first` | What the side changes that was merged before. `null` deletes a file. |
 | `second` | What the side changes that is landed after it. |
 | `repair` | What the second side changes in the good twin, in addition to `second`. A file that is in both is taken from here. Make the smallest repair that is right after the merge. It must merge without a conflict, and it may fail without the first side. |
 | `setup` | Commands that prepare the environment, for example an install. You can leave it out. `{home}` is the home folder. |
