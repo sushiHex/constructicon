@@ -16,6 +16,32 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The check of a landing runs in a real checkout (#670)
+
+- The owner decided it for `constructicon-land` alone. Every other gate keeps the read-only
+  copy, `git/authority.py` is not changed, and the check set of those gates has the same digest.
+- The command runs in a new Git checkout of the exact merge (`git/checkout.py`), as CI makes it
+  for a pull request: detached, with the branch at its commit from before the merge, the
+  history, the tags of that moment and no remote. It is in `constructicon-land` in the home
+  folder, because some tests leave out hidden or temporary folders.
+- At the end every file of the merge must have its bytes, type and executable bit. A new file
+  may stay only when a `.gitignore` of the merge names it. A file that the command changes and
+  puts back is not seen, and an ignored file can come from something else on the computer. The
+  README says both.
+- On the scoreboard the command now lands 5 of 14 broken merges on Linux and 6 on Windows, not
+  9 and 10. It refuses 1 good one on Linux and 2 on Windows, not 3 and 4. Every mistake that is
+  left has one cause: the command still uses the developer's packages and programs, not those
+  of the merge.
+- Nine public projects on Linux: a good change lands in all nine, where the read-only copy had
+  refused six. A broken merge is refused in all nine, for the planted reason.
+- The first version left the branch at the merge, so a command that tests only what changed since
+  `main` tested nothing, and a broken merge landed. An attack with real commands found that, and
+  not the tests or the review. The review found that a template of the computer's Git counted,
+  and that a `.gitignore` which a tool writes into its own cache folder refused a good merge.
+- Still refused although it is good: a project whose own `.pth` file starts coverage before
+  ours is read, seen with the CI script of loky, a command that needs a remote, and one that needs
+  files from Git LFS.
+
 ## The scoreboard shows both mistakes (#662, #670)
 
 - A gate that refuses everything looked perfect. Now each broken merge has a good twin: the same

@@ -1,6 +1,6 @@
 {
   "note": "One side adds a list of all modules and a test that asks Git for them, and the other adds a module. The new module is not in the list, but the test skips itself where there is no Git repository.",
-  "broken": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "refused", "windows": "refused"},
   "good": {"linux": "lands", "windows": "lands"},
   "fails": "'test_cake.py' != 'test_index.py'",
   "files": {

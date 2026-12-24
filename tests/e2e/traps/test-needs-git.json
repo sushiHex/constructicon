@@ -1,7 +1,7 @@
 {
   "note": "One side adds a test that asks Git for all modules and compares them with a list, and the other adds a module. The new module is not in the list, and the test needs a Git repository to see that.",
-  "broken": {"linux": "refused for another reason", "windows": "refused for another reason"},
-  "good": {"linux": "refused", "windows": "refused"},
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
   "fails": "'test_cake.py' != 'test_price.py'",
   "files": {
     "INDEX.txt": ["test_price.py"],
