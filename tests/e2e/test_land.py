@@ -206,9 +206,10 @@ def test_the_printed_command_takes_the_landing(shop: Shop, main_is: str) -> None
     assert landed.returncode == 0, landed.stdout + landed.stderr
     reason = "No folder has it checked out, so git merge cannot move it." in landed.stdout
     assert reason == ("git fetch" in landed.stdout) == (main_is == "nowhere"), landed.stdout
-    git, *take = shlex.split(landed.stdout.strip().splitlines()[-1])
-    assert git == "git"
+    look, take = (shlex.split(line)[1:] for line in landed.stdout.strip().splitlines()[-2:])
+    assert "+    return {'tea': 300}[item]" in shop.git(*look, cwd=here)
     shop.git(*take, cwd=here)
+    assert shop.git(*look, cwd=here) == ""
     assert [shop.git("rev-parse", "main")] == shop.merges()
     assert shop.git("status", "--porcelain") == shop.git("status", "--porcelain", cwd=here) == ""
 
@@ -386,12 +387,24 @@ def test_the_list_says_what_became_of_every_landing(shop: Shop) -> None:
     assert rows[6].startswith(f"nothing decided         {at['basket']} (basket)")
     assert "...: infrastructure_error: refused: these checks would not" in rows[7], said
     git, *take = shlex.split(said.splitlines()[-1])
-    assert git == "git" and len(rows) == 12, said
+    assert git == "git" and len(rows) == 13, said
     shop.git(*take)
     shop.git("branch", "-qD", "euros")
     taken = shop.listed()
     assert "  landed, in main  " in taken and "git merge" not in taken, taken
     assert f"  refused          {at['euros']} change\n" in taken, taken
+
+
+def test_a_person_takes_what_they_looked_at(shop: Shop) -> None:
+    assert shop.land("cents").returncode == 0
+    seen, = shop.merges()
+    look, take = (shlex.split(line)[1:] for line in shop.listed().strip().splitlines()[-2:])
+    shop.branch("note", {"note.txt": "x"})
+    assert shop.land("note", sys.executable, "-c", "").returncode == 0  # While they look.
+    assert "note.txt" not in shop.git(*look)
+    shop.git(*take)
+    assert shop.git("rev-parse", "main") == seen and not (shop.repo / "note.txt").exists()
+    assert f"git merge --ff-only {shop.merges()[0]}" in shop.listed()
 
 
 def test_the_list_never_offers_what_cannot_be_taken(shop: Shop) -> None:
@@ -459,7 +472,7 @@ def test_a_landing_with_a_narrow_check_does_not_answer_for_a_wider_one(shop: Sho
     full = shop.land("work")  # Its price test still wants 3.
     assert full.returncode == 1 and "assert 4 == 3" in full.stdout, full.stdout + full.stderr
     assert "It had landed before, and what is there now does not pass this check." in full.stdout
-    assert "takes exactly the tested commit" not in full.stdout
+    assert "git merge" not in full.stdout
     again = shop.land("work", sys.executable, "narrow.py")
     assert again.returncode == 0 and f"git merge --ff-only {commit}" in again.stdout
     assert shop.merges() == [commit]

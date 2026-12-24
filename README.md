@@ -59,8 +59,9 @@ The first branch lands. You get the tested merge, and the command to take it:
 python checks.py: passed
 
 Landed on refs/constructicon/main: 5f0c…
-main has not moved. Its owner takes exactly the tested commit with:
+main has not moved. Its owner looks at what is new, and takes exactly that tested commit:
 
+    git diff main..5f0c…
     git merge --ff-only 5f0c…
 ```
 
@@ -119,15 +120,8 @@ Exit code 2: nothing was decided. If your command was right, stop and report the
 
 Several agents can run it at the same time, each in its own worktree. They wait for
 each other, and each branch is tested on top of the ones that landed before it. When
-you want them, look at them and take them all at once, in the folder that has `main`:
-
-```bash
-constructicon-land --list
-git merge --ff-only refs/constructicon/main
-```
-
-The list has every landing of this repository, the newest last, and what its check said. You
-can look while others run. After the two branches of the shop above, it says:
+you want them, `constructicon-land --list` shows every landing of this repository, the newest
+last, and what its check said. After the two branches of the shop above, it says:
 
 ```text
 23 Dec 21:48  landed, waits for main  d4efe3f6b314 (cents) Prices in cents
@@ -135,10 +129,14 @@ can look while others run. After the two branches of the shop above, it says:
 23 Dec 21:48  refused                 2299d8d93ba2 (basket) Baskets
               python checks.py: failed: AssertionError: two should cost 6 dollars
 
-main has not moved. Its owner takes exactly the tested commit with:
+main has not moved. Its owner looks at what is new, and takes exactly that tested commit:
 
+    git diff main..15b40b1ad2a7cde32023250a11f67f006a83a07e
     git merge --ff-only 15b40b1ad2a7cde32023250a11f67f006a83a07e
 ```
+
+The two commands take all of them at once. They name the commit, so what lands while you look
+stays out, and is in the next list.
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
