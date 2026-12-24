@@ -52,7 +52,9 @@ class Computer:
             "VIRTUAL_ENV": str(programs.parent), "GIT_CONFIG_NOSYSTEM": "1",
             "UV_TOOL_DIR": str(home / ".local/tools"), "UV_TOOL_BIN_DIR": str(home / ".local/bin"),
             "UV_CACHE_DIR": cache, "UV_PYTHON_DOWNLOADS": "never",
-            "UV_EXCLUDE_NEWER": "2026-12-01"}  # So a new release of a package changes nothing.
+            # So a new release of a package changes nothing. A date alone is in local time, and
+            # uv.lock has this moment.
+            "UV_EXCLUDE_NEWER": "2026-12-01T00:00:00Z"}
 
     def run(self, *argv: str) -> Done:
         with ROOM:
