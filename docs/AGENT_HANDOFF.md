@@ -16,6 +16,26 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The first minute, and two ways a broken merge landed (#662)
+
+Strangers lost their first minute to the install and to the first command. An attack on
+the gate also landed two broken merges with the shipped command. All are fixed here.
+
+- The install brought a command named `verify`. When another tool has one, `uv tool install`
+  stops. Contributors now run `uv run python -m constructicon._verify`.
+- The first command of the README was refused in a uv project. With no active environment,
+  the command now uses the project's own `.venv`, and says so.
+- On Windows, one letter that the code page does not have lost the whole reason of a
+  refusal. The gate reads UTF-8 now, or else the local encoding.
+- `python -m constructicon.api.land` did nothing and ended with exit code 0, which means
+  landed. It now runs the command.
+- A check inherited `PWD`. A Makefile that uses `$(PWD)` tested the developer's folder.
+- Every exported file had the fixed date of the merge commit, so `make` kept a build that
+  was older than its sources, if the build folder is outside the merge. The files now have
+  the date of the export, as in a clone.
+- Known and not fixed: a check has no Git data, so a test that needs Git fails there, or
+  skips itself and proves nothing.
+
 ## A third stranger would probably use it (#662)
 
 A fresh agent with only the README tried to land broken work in its own uv project: a
