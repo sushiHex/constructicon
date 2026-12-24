@@ -6,11 +6,10 @@ command on exactly that merge commit, and records it only when the check passes.
 It does not move the developer's branch or edit their folder. They get the tested
 commit under ``refs/constructicon/`` and the fast-forward to type.
 
-A landing is an ordinary journaled run, and a repository has one lane of them. The
-same command line finds its unfinished run by name and finishes it, so a command
-that was killed lands once. The name has the commit to land on, so an old run never
-answers for a newer state. Exit code 0 always means that this check passed on the
-named commit, also when the branch had landed before.
+A landing is an ordinary journaled run, and a repository has one lane of them. Every
+command starts a new run and checks for itself. It never resumes one that died, because
+a package or a variable may have changed since. Exit code 0 always means that this check
+passed now, on the named commit, also when the branch had landed before.
 
 A landed commit stays the base of the next check until the developer's branch
 contains it. When that branch gets other commits first, they are checked together
@@ -40,23 +39,21 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from constructicon.api.system import DEFAULT_ROOT_GRANTS, Constructicon, git_world
-from constructicon.core.address import GitSha, RunId
+from constructicon.core.address import GitSha
 from constructicon.core.component import CapabilityRequirement
 from constructicon.core.control import RunRecord
 from constructicon.core.errors import AdmissionError, ContractViolation
 from constructicon.core.gates import MergeEvaluation
 from constructicon.core.grants import Posture
 from constructicon.core.graph import Graph
-from constructicon.core.identity import digest
-from constructicon.core.run import OwnershipLost, RunStatus
+from constructicon.core.run import RunStatus
 from constructicon.runtime.context import NodeContext
 from constructicon.sdk import flow, port_type, task
 from constructicon.substrate.gates.runner import BoundGateRunner, CheckSpec
 from constructicon.substrate.git.authority import lock_file
 from constructicon.substrate.journal.sqlite import SqliteJournal
 
-LEASE_TTL_S = 5.0  # The longest wait after a command that was killed.
-CHECK_TIMEOUT_S = 3600.0
+CHECK_TIMEOUT_S = 3600.0  # The README names it.
 
 
 class Landing(BaseModel):
@@ -64,9 +61,14 @@ class Landing(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    outcome: Literal["landed", "already landed", "refused", "moved"]
+    outcome: Literal["landed", "already landed", "refused"]
     commit: str | None = None
     checks: tuple[tuple[str, str, str], ...] = ()  # name, status, detail
+
+    @property
+    def undecided(self) -> bool:
+        """Whether a check gave no answer, which says nothing about the merge."""
+        return any(status in ("infrastructure_error", "timeout") for _, status, _ in self.checks)
 
 
 class Unready(Exception):
@@ -99,9 +101,9 @@ async def merge(
         return Landing(outcome="refused", checks=checks)
     receipt = await ctx.effect("merge_verified", evaluation.subject.model_dump(mode="json"),
                                attestation_id=evaluation.attestation_id)
-    if receipt.status != "committed":
-        return Landing(outcome="moved")
-    return Landing(outcome="landed", commit=receipt.external_reference, checks=checks)
+    if receipt.status != "committed":  # Only this command moves the target, one at a time.
+        raise ContractViolation(f"the private repository was changed: {receipt.observed_state}")
+    return Landing(outcome="landed", commit=str(evaluation.subject.merge_commit), checks=checks)
 
 
 def _git(folder: Path, *argv: str, no: str | None = None, given: str = "") -> str:
@@ -115,12 +117,11 @@ def _git(folder: Path, *argv: str, no: str | None = None, given: str = "") -> st
     return done.stdout.strip()
 
 
-def _commit(repo: Path, *names: str) -> str:
-    for name in names:
+def _commit(repo: Path, branch: str) -> str:
+    for name in (f"refs/heads/{branch}", branch):
         if commit := _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", no=""):
             return commit
-    raise Unready(f"there is no branch {names[-1].removeprefix('refs/heads/')!r}" + (
-        "" if names[1:] else " to land on. Name it with --onto"))
+    raise Unready(f"there is no branch {branch!r}")
 
 
 def _contains(repo: Path, new: str, old: str) -> bool:
@@ -153,21 +154,26 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
     _git(authority, "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(common),
          base, candidate)
     ours = _git(authority, "rev-parse", "--verify", "--quiet", target, no="")
-    waiting = ours and _git(  # Landed here, and not yet in the developer's branch.
-        authority, "for-each-ref", "--format=%(objectname)", f"--merged={ours}",
-        f"--no-merged={base}", "refs/constructicon/effects")
+    # The landings on this very branch that the developer's own does not have. They wait only when
+    # the newest is our target. Else it followed a branch that had them and was changed since.
+    landed = [line.split()[0] for line in _git(
+        authority, "for-each-ref", "--format=%(objectname) %(contents:subject)",
+        f"--merged={ours}", f"--no-merged={base}", "refs/constructicon/effects",
+    ).splitlines() if line.endswith(f" into {target}")] if ours else []
+    if ours in landed and not drop:
+        _deliver(common, authority, target, ours)
+        return ours
     branch = target.removeprefix("refs/heads/")
-    if drop and waiting:
+    if ours in landed:
         print(f"Dropped. These are no longer on their way to {branch}. To have one, land it again:")
         print(_git(authority, "log", "--no-walk", "--format=    %h %s",
-                   *(f"{landed}^2" for landed in waiting.split())))
+                   *(f"{commit}^2" for commit in landed)))
     elif drop:
         print(f"Nothing waits for {branch}.")
-    if drop or not waiting:
-        _git(authority, "update-ref", target, base, ours or "0" * len(base))
-        return base
-    _deliver(common, authority, target, ours)
-    return ours
+    # In this order: after a kill between the two, the next run delivers it again.
+    _git(common, "update-ref", "--no-deref", "-d", f"refs/constructicon/{branch}")
+    _git(authority, "update-ref", target, base, ours or "0" * len(base))
+    return base
 
 
 async def _land(state: Path, authority: Path, target: str, candidate: str,
@@ -178,7 +184,7 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
         checks=(check,), changes_must_run=True)
     system = Constructicon(
         journal=journal, capabilities=world.capabilities, catalog=world.catalog,
-        effects=world.effects, lease_ttl_s=LEASE_TTL_S, heartbeat_interval_s=1.0,
+        effects=world.effects,
         root_grants=DEFAULT_ROOT_GRANTS.model_copy(update={"posture": Posture.WRITE}))
     # Exact versions: a newer release of this command uses the same journal.
     graph = flow(
@@ -187,38 +193,18 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
         merge.ref(version=str(system._register(merge))),
         inputs=gate.definition.inputs, outputs=merge.definition.outputs).definition.body
     assert isinstance(graph, Graph)
-    onto = _git(authority, "rev-parse", target)
-    request = str(digest("land", 1, {
-        "target": target, "onto": onto, "candidate": candidate,
-        "graph": graph.model_dump(mode="json"),
-        "gates": str(world.gates.check_set_hash)}))
-    number = 1
-    while (found := system.run_state(run := RunId(f"land-{request[-16:]}-{number}"))) and (
-            found.status not in (RunStatus.PENDING, RunStatus.RUNNING)):
-        number += 1
-    if found is None:
-        result = await system._start_direct(graph, {"candidate": candidate}, run_id=run)
-    else:
-        print("Finishing the run that was interrupted.", flush=True)
-        # Its owner is dead, because this process holds the lane. Its lease lapses soon.
-        deadline = time.monotonic() + 4 * LEASE_TTL_S
-        while True:
-            try:
-                result = await system._resume_direct(run)
-                break
-            except OwnershipLost as exc:
-                if time.monotonic() > deadline:
-                    raise Unready(f"run {run} still has an owner: {exc}") from exc
-                time.sleep(0.2)
+    tested = str(world.authority.resolve_ref(target))  # When the target has it all already.
+    result = await system._start_direct(graph, {"candidate": candidate})
     if result.status is not RunStatus.SUCCEEDED:
-        raise Unready(f"run {run} {result.status}: {'; '.join(result.failures.values())}")
+        raise Unready(f"{result.run_id} {result.status}: {'; '.join(result.failures.values())}")
     landing = Landing.model_validate(result.outputs["landing"])
-    now = str(world.authority.resolve_ref(target))
-    if landing.outcome != "refused" and now != (landing.commit or onto):
-        return Landing(outcome="moved")  # The developer dropped it after the run died.
+    if landing.commit and landing.commit != str(world.authority.resolve_ref(target)):
+        # The same merge landed before and was dropped, so the journal answered and Git stayed as
+        # it was. The check of this run passed on it too. It goes only where its own base stands.
+        _git(authority, "update-ref", target, landing.commit, f"{landing.commit}^")
     if landing.outcome == "already landed" and all(
             status == "passed" for _, status, _ in landing.checks):
-        return landing.model_copy(update={"commit": now})
+        return landing.model_copy(update={"commit": tested})
     return landing
 
 
@@ -251,18 +237,23 @@ def _show(landing: Landing) -> None:
             print()
             _row(_short(name, status, detail))
         elif detail:
-            print(f"\nNote: these changed Python files were {detail.strip()}")
+            print(f"\nNote: {detail.strip()}")
 
 
 def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: str) -> int:
     _show(landing)
     if landing.commit is None:
-        print("\nNot landed." if landing.outcome == "refused" else
+        name, status, _ = landing.checks[0]  # The command, or what kept it from running.
+        print("\nNothing was decided." if landing.undecided else
+              "\nNot landed." if landing.outcome == "refused" else
               "\nIt had landed before, and what is there now does not pass this check.",
               "This command changed none of your branches or files.")
-        if any(status == "infrastructure_error" for _, status, _ in landing.checks):
+        if status == "timeout":
+            print(f"The command was stopped, because it took longer than {CHECK_TIMEOUT_S / 60:g} "
+                  "minutes. That says nothing about the merge.\nTo go on, type a command that "
+                  "takes less time, for example with fewer tests.")
+        if landing.undecided:
             return 2
-        name, status, _ = landing.checks[0]  # The command, or what kept it from running.
         repair = "fix what is named above, commit"
         if name == "packages":  # Before the merge, uv would install the old ones.
             repair = "install exactly its locked packages (with uv: uv sync)"
@@ -293,9 +284,11 @@ def _take(repo: Path, target: str, commit: str) -> None:
         print(f"\n{branch} got other commits. The next landing checks them together with "
               f"{commit[:12]}.")
         return
-    print(f"\n{branch} has not moved. Its owner takes exactly the tested commit with:\n")
     # Git moves a branch only from the folder that has it, if there is one.
     folder = _git(repo, "for-each-ref", "--format=%(worktreepath)", target)
+    print(f"\n{branch} has not moved. Its owner takes exactly the tested commit with:\n" if folder
+          else f"\n{branch} has not moved. No folder has it checked out, so git merge cannot move "
+          "it. Its owner takes exactly the tested commit with:\n")
     there = f'-C "{folder}" ' if folder and Path(folder) != repo else ""
     print(f"    git {there}merge --ff-only {commit}" if folder else
           f"    git fetch . {commit}:{branch}")
@@ -343,10 +336,10 @@ def _list() -> int:
     if not runs:
         print("Nothing has landed here.")
         return 0
-    # A check holds up the heartbeat of its run, so only the lane says that somebody works.
+    # Only the lane says that somebody works, and since when. What began before that is dead.
     begun = [run for run in runs if run.status in (RunStatus.PENDING, RunStatus.RUNNING)]
-    current = None if lane or not begun else max(
-        begun, key=lambda run: run.lease_expires_at or run.created_at)
+    current = None if lane or not begun or begun[-1].created_at.timestamp() < (
+        state / "lane.lock").stat().st_mtime else begun[-1]
     refs = dict(line.split() for line in _git(
         repo, "for-each-ref", "--format=%(refname) %(objectname)",
         "refs/heads", "refs/constructicon").splitlines())
@@ -389,7 +382,7 @@ def _list() -> int:
                 if landing.commit:
                     landed.add(landing.commit)
                     verdict = where(made["evaluation"]["subject"]["target_ref"], landing.commit)
-                elif bad and all(status != "infrastructure_error" for _, status, _ in bad):
+                elif bad and not landing.undecided:
                     verdict = "refused"
                 elif not bad and landing.outcome == "already landed":
                     verdict = landing.outcome
@@ -421,14 +414,18 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         while (lane := lock_file(state / "lane.lock")) is None:
             time.sleep(0.5)
     with lane:
+        os.utime(state / "lane.lock")  # So that --list knows which run is not dead.
         target = f"refs/heads/{onto}"
-        base = _commit(repo, target)
+        # Exactly this name. Windows and macOS find main as Main too, where no landing waits.
+        base = dict(line.split() for line in _git(
+            repo, "for-each-ref", "--format=%(refname) %(objectname)", target,
+        ).splitlines()).get(target)
+        if base is None:
+            raise Unready(f"there is no branch {onto!r} to land on. Name it with --onto")
         if branch is None:
-            # In this order: after a kill between the two, the next run delivers it again.
-            _git(repo, "update-ref", "--no-deref", "-d", f"refs/constructicon/{onto}")
             _prepare(state, common, target, base, base, drop=True)
             return 0
-        candidate = _commit(repo, f"refs/heads/{branch}", branch)
+        candidate = _commit(repo, branch)
         # Uvx puts this command's own environment first on PATH. Uv made it for a tool: it is
         # in a cache, or has a receipt. Any other that has this command is the developer's.
         ours = Path(sys.prefix).resolve()
@@ -459,24 +456,22 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         # Without the option, a look at the state may rewrite the developer's index.
         if _git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"):
             print("Your uncommitted changes are not part of this check.")
-        print(f"Checking the merge of {branch} ({candidate[:12]}) into {onto}. "
-              "The command runs as you, with no sandbox. Its output comes at the end.", flush=True)
+        print(f"Checking the merge of {branch} ({candidate[:12]}) into {onto}. First this makes a "
+              "copy of the merge, which can take a minute. Then your command runs there, as you, "
+              "with no sandbox. Its output comes at the end.", flush=True)
         authority = state / "authority.git"
         tip = _prepare(state, common, target, base, candidate)
         command = CheckSpec(  # Its name is what was typed. People read it in every answer.
             subprocess.list2cmdline(check) if os.name == "nt" else shlex.join(check),
             (_program(authority, (candidate, tip, base), check[0]), *check[1:]), CHECK_TIMEOUT_S)
 
-        def land(commit: str) -> Landing:
-            while (landing := asyncio.run(
-                    _land(state, authority, target, commit, command))).outcome == "moved":
-                print("The base moved after the interrupted check. Checking again.", flush=True)
-            return landing
-
         if not _contains(authority, tip, base):
             print(f"{onto} has new commits, and {tip[:12]}, which landed earlier, does not have "
                   "them. Checking the two together first.", flush=True)
-            if (both := land(base)).commit is None:
+            both = asyncio.run(_land(state, authority, target, base, command))
+            if both.undecided:
+                return _report(repo, authority, target, both, "")
+            if both.commit is None:
                 _show(both)
                 raise Unready(
                     f"Nothing can land until {onto} and {tip[:12]} pass together. "
@@ -492,10 +487,12 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
         elif tip != base:
             print(f"{tip[:12]} landed earlier and is not in {onto} yet, so the merge contains it "
                   "too.", flush=True)
-        # A branch that has it all needs no merge, only the repair.
-        merge = "" if _contains(authority, candidate, tip) else (
+        # A branch whose own files are the whole merge needs only the repair.
+        merge = "" if _git(authority, "merge-tree", "--write-tree", tip, candidate, no="") == _git(
+            authority, "rev-parse", f"{candidate}^{{tree}}") else (
             f"merge {onto if tip == base else tip} into {branch}, ")
-        return _report(repo, authority, target, land(candidate), merge)
+        landing = asyncio.run(_land(state, authority, target, candidate, command))
+        return _report(repo, authority, target, landing, merge)
 
 
 def _interrupt(*_: object) -> None:
@@ -551,7 +548,7 @@ def main() -> None:
         traceback.print_exc()
         sys.exit(2)
     except KeyboardInterrupt:
-        print("\nInterrupted. The same command finishes this run.", file=sys.stderr)
+        print("\nInterrupted. Type the same command again, and it checks again.", file=sys.stderr)
         sys.exit(130)
 
 

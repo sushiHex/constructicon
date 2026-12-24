@@ -432,9 +432,14 @@ and the tree is compared again after the checks.
 `constructicon-land` (`api/land.py`) puts this in one command. It is a graph of two
 components, the gate and `merge_verified`, over a private bare repository in the
 developer's home folder. An operating-system lock gives each developer repository
-one lane. A command line names its run, so the same line finishes a run whose
-process died. The private target follows the developer's branch, except when that
-would drop a landed commit: then it tests the two together. The gate's option
+one lane. Every command starts a new run with its own check, and never resumes one
+whose process died, because the packages may have changed since. When the same merge
+was dropped before, the journal answers with the first receipt and Git does not move.
+The command then moves the private target itself, by compare-and-swap, and only to the
+commit that its own run has just checked. The private target follows the developer's
+branch, except while it is itself a landing on that branch, by its effect marker and
+its message, that the developer's branch does not have: then it waits, and new commits
+of the developer are tested together with it. The gate's option
 `changes_must_run` adds the check `changed-files`, which fails when no changed Python
 file ran. An audit hook in the gate's environment notes what ran. It is evidence for
 the reader, not a guard.
