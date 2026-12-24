@@ -300,9 +300,17 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
             _prepare(state, common, target, base, base, drop=True)
             return 0
         candidate = _commit(repo, f"refs/heads/{branch}", branch)
-        if (repo / "uv.lock").exists() and not (
-                os.environ.get("VIRTUAL_ENV") or os.environ.get("CONDA_PREFIX")):
-            raise Unready("this project uses uv. Start with: uv run constructicon-land")
+        if not (os.environ.get("VIRTUAL_ENV") or os.environ.get("CONDA_PREFIX")):
+            own = repo / ".venv"
+            programs = own / ("Scripts" if os.name == "nt" else "bin")
+            # One that WSL made has nothing that Windows can start, and the reverse.
+            if (own / "pyvenv.cfg").is_file() and shutil.which("python", path=str(programs)):
+                os.environ["VIRTUAL_ENV"] = str(own)
+                os.environ["PATH"] = os.pathsep.join(
+                    (str(programs), os.environ.get("PATH", os.defpath)))
+                print(f"No environment is active, so this uses {own}.")
+            elif (repo / "uv.lock").exists():
+                raise Unready("this project uses uv. Start with: uv run constructicon-land")
         # Without the option, a look at the state may rewrite the developer's index.
         if _git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"):
             print("Your uncommitted changes are not part of this check.")

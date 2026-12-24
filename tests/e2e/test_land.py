@@ -367,6 +367,19 @@ def test_a_uv_project_is_not_tested_without_its_environment(shop: Shop) -> None:
     assert done.returncode == 2 and "Start with: uv run constructicon-land" in done.stderr
 
 
+@pytest.mark.parametrize("lock", ["uv.lock", "no.lock"])
+def test_the_environment_of_the_project_is_used_when_none_is_active(shop: Shop, lock: str) -> None:
+    shop.commit({lock: "version = 1\n"})
+    venv.create(shop.repo / ".venv", with_pip=False)
+    packages = next((shop.repo / ".venv").glob("**/site-packages"))
+    (packages / "only_there.py").write_text("")
+    shop.env = {name: value for name, value in shop.env.items()
+                if name not in ("VIRTUAL_ENV", "CONDA_PREFIX")}
+    done = shop.land("cents", "python", "-c", "import only_there, price")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "No environment is active, so this uses " in done.stdout, done.stdout
+
+
 def test_the_command_is_not_tried_in_the_folder_of_the_developer(shop: Shop) -> None:
     shop.branch("own", {"own.py": "import price\nopen('ran.txt', 'w').close()\n"})
     shop.git("merge", "-q", "own")
