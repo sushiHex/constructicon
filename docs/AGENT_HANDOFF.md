@@ -16,6 +16,17 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## A graph's author learns how its inputs and outputs bind (#662)
+
+- An agent that wrote its first graph named an input of the graph as an endpoint of a
+  connection. It got the fault `unknown_connection_node`, whose repair did not say what an
+  endpoint is. Now it does: a declared node without a port, and an input or output of the graph
+  binds by its name and type, or a map takes `$input.port` as a source.
+- Two agents, one on Haiku and one on Sonnet, built the same crew of seven nodes from the parts
+  that the system describes. Both graphs were right after four and two validations.
+- `system_describe` lists only components with a stable version. A part that was only registered
+  is not there, and nothing says so.
+
 ## The check of a landing runs in a real checkout (#670)
 
 - The owner decided it for `constructicon-land` alone. Every other gate keeps the read-only
