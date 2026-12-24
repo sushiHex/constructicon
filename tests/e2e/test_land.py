@@ -440,6 +440,20 @@ def test_the_command_takes_the_branch_and_writes_no_other_reference(shop: Shop) 
     assert shop.git("rev-parse", "refs/constructicon/main") == shop.merges()[0]
 
 
+@pytest.mark.parametrize(("written", "reason"), [
+    ("\u276f two\r\nshould cost 6".encode(), "\u276f two\nshould cost 6"),
+    (b"\x90 two should cost 6", " two should cost 6"),  # Not in the code page of Windows either.
+], ids=["utf-8", "not-utf-8"])
+def test_the_reason_of_a_refusal_is_readable_in_any_encoding(
+    shop: Shop, written: bytes, reason: str,
+) -> None:
+    shop.env["PYTHONIOENCODING"] = "utf-8"
+    done = shop.land("cents", sys.executable, "-c",
+                     f"import os, price; os.write(1, {written!r}); raise SystemExit(3)")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert reason in done.stdout, done.stdout
+
+
 def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> None:
     shop.branch("unused", {"unused.py": "X = 1\n"})
     refused = shop.land("unused")
