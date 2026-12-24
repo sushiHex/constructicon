@@ -16,6 +16,15 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## A landing merges with the attributes of the project (#662)
+
+- Git merges two entries at the same place of one file by itself when `.gitattributes` says
+  `merge=union`. `constructicon-land` called it a conflict, because it merges in a bare
+  repository, where Git reads no attributes. It now names the target branch as their source,
+  with `attr.tree`. That needs Git 2.43. An older Git still reports the conflict.
+- This handoff has `merge=union` now, so that branches which each add an entry land without a
+  merge by hand.
+
 ## Our agents land their branches with our own command (#662)
 
 - `AGENTS.md` has the lines from the README that a project gives to its agents, with a command
