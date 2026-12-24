@@ -26,6 +26,40 @@ An issue, assignment or ready label grants no authority. A status or review
 request alone permits no external mutation. Respect owner restrictions and
 required checks. Report the outcome, evidence, remaining uncertainty and blockers.
 
+### Several branches at once
+
+Agents that work side by side in worktrees of one clone land their branches with this
+project's own command. One pull request then brings all of them to GitHub. Whoever opens it
+prepares the clone once: the command comes from GitHub and not from a branch that it checks,
+and the clone's own `main` must be the current one, because the branches land on that.
+
+```bash
+uv tool install --force git+https://github.com/sushiHex/constructicon
+git fetch origin main:main
+```
+
+Each agent gets these lines:
+
+```text
+When your branch is committed and ready, run:
+  constructicon-land <your branch> -- uv run --locked python -m constructicon._verify --at-once 8
+Exit code 0: it landed, and you are done. Do not merge into main or move it.
+Exit code 1: it did not land. Do what the last line of the output says.
+Exit code 2: nothing was decided. If your command was right, stop and report the output.
+```
+
+One check may take an hour. In one process the suite needs almost that long, so
+`--at-once 8` runs it in eight. Many tests have a limit of a few seconds, which they miss on a
+busy computer. So what fails beside others runs again alone, and that answer counts. The newest
+landing then becomes the branch of the pull request:
+
+```bash
+git push origin refs/constructicon/main:refs/heads/<name>
+```
+
+Merge it with a merge commit, so that `main` gets exactly the commits that were tested. The
+required checks still decide.
+
 ## Engineering rules
 
 - **Inspect before inventing.** Use `system.describe()` for stable components,
