@@ -262,7 +262,7 @@ class GateRunner:
         none = bool(changed) and len(idle) == len(changed)
         said = ("the check ran none of the changed Python files:" if none else
                 "these changed Python files were not seen running:" if idle else
-                "every changed Python file ran.")
+                "every new or changed Python file ran.")
         return CheckResult(
             name="changed-files",
             status="failed" if none else "passed",

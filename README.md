@@ -142,8 +142,8 @@ main has not moved. Its owner takes exactly the tested commit with:
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
 `constructicon-land --drop`, and land the others again. A branch that has merged it brings
-it back. Use `--drop` also after you took a landing and then removed it from `main`. The
-command cannot tell it from one that you have not taken yet.
+it back. Use `--drop` also after you removed work from `main`. A landing that has this work,
+or is itself what you removed, counts as one that you have not taken yet, and brings it back.
 
 We tried this with three agents at once on a small shop. One changed prices from
 dollars to cents. The others added a discount and a receipt, in dollars, with tests that
@@ -164,8 +164,8 @@ them, and all 5 tests pass.
   together. Only when they break does it stop and ask the owner of `main`, who can also
   give up the landings with `constructicon-land --drop`.
 - Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
-- It says whether every changed Python file ran, names those that did not, and refuses when
-  none of them ran. A file that ran is not proof that its new behaviour is tested.
+- It says whether every new or changed Python file ran, names those that did not, and
+  refuses when none of them ran. A file that ran is not proof that its new behaviour is tested.
 - It tests committed files only. A file that Git ignores, such as `.env` or a
   generated `_version.py`, is not in the merge. Your environment variables are there,
   so a test can get its settings, or the path of its data, from one.

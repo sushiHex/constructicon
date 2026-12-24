@@ -16,6 +16,23 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Every landing runs its own check, and only a landing can wait (#662)
+
+Reviews by Codex and a contest between agents found these defects in the released command.
+
+- `constructicon-land` never resumes a run. A run that was killed after its check had passed
+  landed later on that old pass, although a package had changed since. The resume loop, the
+  wait for a lease and the outcome "moved" are gone.
+- Landing a branch again after `--drop` never ended, because the journal answered with the
+  first receipt and Git did not move. The command now moves the private target itself, by
+  compare-and-swap, only to the commit that its own run has just checked.
+- Something waits only when the private target is itself a landing on that branch. Work that
+  the developer had undone or rebased came back as "landed earlier". One case remains, and
+  the README names it: a landing that was taken and then removed needs `--drop`.
+- On Windows a batch program such as `npm.cmd` read `add|sort` as a pipe, and a failing test
+  landed with the exit code of `sort`. Its arguments are quoted now, or refused.
+- A check that takes longer than one hour decides nothing: exit code 2, not a refusal.
+
 ## One line without an install, and whose Python the check uses (#662)
 
 - The README starts with one `uvx` line. Uvx puts the environment of this command first on

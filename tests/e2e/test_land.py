@@ -18,6 +18,8 @@ import pytest
 
 from constructicon.api import land
 from constructicon.api.land import Unready, _program
+from constructicon.core.errors import ContractViolation
+from constructicon.substrate.gates.runner import _command
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 START = "from constructicon.api.land import main; main()"
@@ -735,18 +737,20 @@ def test_a_batch_program_gets_its_arguments_as_they_were_typed(shop: Shop) -> No
     (tools / "npm.py").write_text(
         "import sys\nprint(sys.argv[1:])\nsys.exit('good' not in sys.argv)\n")
     shop.env["PATH"] = os.pathsep.join((str(tools), shop.env["PATH"]))
-    shop.branch("words", {"note.txt": "words\n", "ci.cmd": "@echo given %*\n@exit /b 7\n"})
+    given = ["test", "--", "add|sort", "a&ver", "a&exit /b 0", "^adds$", "a>out", "two words", "",
+             "!x!", "last\\"]
     for name in ("npm", str(tools / "npm.cmd")):
-        given = ["test", "--", "add|sort", "a&ver", "a&exit /b 0", "^adds$", "a>out", "two words",
-                 "", "!x!", "last\\"]
-        failed = shop.land("words", name, *given)
-        assert failed.returncode == 1 and str(given) in failed.stdout, failed.stdout + failed.stderr
+        done = subprocess.run(_command([name, *given], shop.env["PATH"]), cwd=shop.repo,
+                              text=True, capture_output=True, timeout=60)
+        assert (done.returncode, done.stdout) == (1, f"{given}\n"), done.stdout + done.stderr
+    for bad in ('say "a|sort"', "100%", "one\ntwo"):
+        with pytest.raises(ContractViolation, match=r"npm\.CMD is a batch file"):
+            _command(["npm", bad], shop.env["PATH"])
+    shop.branch("words", {"note.txt": "words\n", "ci.cmd": "@echo given %*\n@exit /b 7\n"})
     own = shop.land("words", "./ci.cmd", "add|sort")
     assert own.returncode == 1 and 'given "add|sort"' in own.stdout, own.stdout + own.stderr
-    for bad in ('say "a|sort"', "100%", "one\ntwo"):
-        lost = shop.land("words", "npm", "good", bad)
-        assert lost.returncode == 2 and "npm.CMD is a batch file" in lost.stdout, lost.stdout
-    assert shop.merges() == []
+    lost = shop.land("words", "npm", "good", "100%")
+    assert lost.returncode == 2 and "npm.CMD is a batch file" in lost.stdout, lost.stdout
     good = shop.land("words", "npm", "good")
     assert good.returncode == 0, good.stdout + good.stderr
 
@@ -808,7 +812,7 @@ def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> No
     shop.branch("whole", {"test_more.py": "def test_more(): pass\n"})
     whole = shop.land("whole")
     assert whole.returncode == 0, whole.stdout + whole.stderr
-    assert "\nNote: every changed Python file ran.\n" in whole.stdout, whole.stdout
+    assert "\nNote: every new or changed Python file ran.\n" in whole.stdout, whole.stdout
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows exports a link as a text file")

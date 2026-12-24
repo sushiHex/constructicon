@@ -194,18 +194,18 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
         merge.ref(version=str(system._register(merge))),
         inputs=gate.definition.inputs, outputs=merge.definition.outputs).definition.body
     assert isinstance(graph, Graph)
+    tested = str(world.authority.resolve_ref(target))  # When the target has it all already.
     result = await system._start_direct(graph, {"candidate": candidate})
     if result.status is not RunStatus.SUCCEEDED:
         raise Unready(f"{result.run_id} {result.status}: {'; '.join(result.failures.values())}")
     landing = Landing.model_validate(result.outputs["landing"])
-    now = str(world.authority.resolve_ref(target))
-    if landing.commit and landing.commit != now:
+    if landing.commit and landing.commit != str(world.authority.resolve_ref(target)):
         # The same merge landed before and was dropped, so the journal answered and Git stayed as
         # it was. The check of this run passed on it too. It goes only where its own base stands.
         _git(authority, "update-ref", target, landing.commit, f"{landing.commit}^")
     if landing.outcome == "already landed" and all(
             status == "passed" for _, status, _ in landing.checks):
-        return landing.model_copy(update={"commit": now})
+        return landing.model_copy(update={"commit": tested})
     return landing
 
 
