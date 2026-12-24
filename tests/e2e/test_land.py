@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -125,11 +126,12 @@ class Shop:
             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
             timeout=240)
 
-    def typed(self, *argv: str, start: str = START) -> subprocess.CompletedProcess[str]:
+    def typed(self, *argv: str, start: str = START,
+              timeout: float = 240) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, "-B", "-c", start, *argv], cwd=self.repo, env=self.env, text=True,
             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
-            timeout=240)
+            timeout=timeout)
 
     def drop(self, start: str = START) -> subprocess.CompletedProcess[str]:
         return self.typed("--drop", start=start)
@@ -797,6 +799,7 @@ def test_a_refusal_does_not_advise_a_merge_that_brings_nothing(shop: Shop) -> No
     alone = shop.land("euros")  # The merge has exactly the files of the branch.
     assert alone.returncode == 1 and alone.stdout.splitlines()[-1] == (
         "To go on, fix what is named above, commit, and type the same command again."), alone.stdout
+    assert "--why" not in alone.stdout, alone.stdout
     shop.commit({"other.txt": "more work on main\n"})
     other = shop.land("euros")
     assert other.stdout.splitlines()[-1].startswith("To go on, merge main into euros, fix "), (
@@ -1035,6 +1038,137 @@ def test_a_link_counts_as_run_by_both_of_its_names(shop: Shop) -> None:
     shop.branch("across", {"a/x.py": "print('across')\n"})
     folder = shop.land("across", sys.executable, "deep/../x.py")
     assert folder.returncode == 0, folder.stdout + folder.stderr
+
+
+# Git has a shell everywhere. This one fails when the rule is true of the changes in the checkout.
+WHEN = ("alias.when=!on() {{ for name; do test -f $name.on || return 1; done; }}; "
+        "echo $(ls | grep on$) >> \"$RUNS\"; if {}; then echo why: they clash; exit 1; fi")
+
+
+def _when(rule: str) -> tuple[str, ...]:
+    return "git", "-c", WHEN.format(rule), "when"
+
+
+def _change(shop: Shop, name: str, *more: str, at: str = "main") -> None:
+    """A branch with one commit for each name."""
+    shop.git("switch", "-qc", name, at)
+    for each in (name, *more):
+        shop.commit({f"{each}.on": ""})
+        shop.git("commit", "-q", "--amend", "-m", f"Add {each}")
+    shop.git("switch", "-q", "main")
+
+
+def _why(shop: Shop, rule: str, branch: str = "mine",
+         runs: int = land.RUNS) -> tuple[int, str, int]:
+    """The exit code, what it said, and how often the command ran."""
+    noted, index = Path(shop.env["RUNS"]), shop.repo / ".git/index"
+    noted.write_text("")
+    before = shop.git("for-each-ref"), index.read_bytes()
+    done = shop.typed(branch, "--why", "--", *_when(rule),
+                      start=DIE_AT.format(patch=f"land.RUNS = {runs}"),
+                      timeout=1200)  # It runs the command many times.
+    assert (shop.git("for-each-ref"), index.read_bytes()) == before
+    return done.returncode, done.stdout + done.stderr, len(noted.read_text().splitlines())
+
+
+def test_a_refused_branch_learns_which_changes_it_fails_with(shop: Shop) -> None:
+    shop.env["COLUMNS"] = "200"
+    shop.git("config", "log.showSignature", "true")
+    _change(shop, "mine")
+    shop.commit({"squash.on": ""})  # Somebody picked a landing, so it has one parent.
+    shop.git("commit", "-q", "--amend", "-m", "constructicon: verified merge of squash")
+    _change(shop, "merged")
+    shop.git("merge", "-q", "--no-ff", "-m", "Merge merged", "merged")
+    _change(shop, "older")
+    assert shop.land("older", *_when("false")).returncode == 0
+    _change(shop, "newest", "second", "third", at="refs/constructicon/main")  # Built on the older.
+    assert shop.land("newest", *_when("false")).returncode == 0
+    refused = shop.land("mine", *_when("on mine older"))
+    assert refused.returncode == 1 and "type the same command with --why" in refused.stdout
+    listed, private = shop.listed(), shop.merges()
+
+    squash, older, newest = (
+        (1, "is in main      constructicon: verified merge of squash"),
+        (3, "waits for main  Add older"), (4, "waits for main  Add third"))
+    needs = "on newest && ! on older && echo why: no older && exit 1 || on mine "
+    for rule, found, runs, shown in (
+        # The other half of the pair is the oldest change.
+        ("on mine squash", [squash], 7, "failed mine with only change 1"),
+        # It is the newest, which does not work without an earlier one.
+        (needs + "newest", [newest], 7, "failed mine with only change 4"),
+        # Three that fail only together.
+        ("on mine newest squash", [squash, newest], 10, "failed mine with only changes 1, 4"),
+        # An early break that a later change repairs is not the reason.
+        ("on mine squash && ! on merged || on mine older", [older], 8,
+         "passed mine with only changes 1-2"),
+        # A later change needs the guilty one, so the merge fails without it too. That proves
+        # nothing, and then no change is named.
+        (needs + "older", [], 6, "failed the whole merge without change 3"),
+    ):
+        code, said, ran = _why(shop, rule)
+        listed_runs = re.sub(r"(?m)^  (\w+) +\d+ s  ", r"\1 ", said).splitlines()
+        assert shown in listed_runs and ran == runs, (ran, said)
+        rows = re.findall(r"^    change (\d)  (\w{12})  (.*)$", said, re.M)
+        assert [(int(k), row) for k, _, row in rows] == found and code == (1 if found else 2), said
+        assert ("No single change is proven to be the reason." in said) == (not found), said
+        assert ("To go on, " in said) == bool(found), said
+        for k, commit, row in rows:
+            assert row.endswith("  " + shop.git("log", "-1", "--no-show-signature", "--format=%s",
+                                                commit)), said
+            assert f"passed the whole merge without change {k}" in listed_runs or (
+                f"passed mine with only changes 1-{int(k) - 1}" in listed_runs), said
+        for size, *ends in re.findall(
+                r"the last of (\d) commits: git log (\w+)\.\.(\w+)$", said, re.M):
+            assert shop.git("rev-list", "--count", "..".join(ends)) == size, said
+        assert ("the last of 3 commits" in said) == (newest in found), said
+        assert ("\n    why: they clash\n" in said) == bool(found), said
+    assert (shop.listed(), shop.merges()) == (listed, private)
+
+    code, said, ran = _why(shop, "on mine merged", runs=6)
+    assert code == 2 and "proven to be the reason in 6 runs." in said and ran == 4, said
+    assert "at most 6 times in all" in said, said
+    assert f"at most {land.RUNS} times" in (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_a_search_says_what_it_cannot_know(shop: Shop) -> None:
+    _change(shop, "mine")
+    shop.git("switch", "-q", "mine")
+    shop.commit({"price.py": PRICE.format(300)})
+    shop.git("switch", "-q", "main")
+    shop.commit({"first.on": ""})
+    # A result that comes and goes: only the first run fails.
+    code, said, ran = _why(shop, "test $(wc -l < $RUNS) -eq 1")
+    assert code == 2 and "No single change is proven to be the reason." in said and ran == 4, said
+    assert "s  the whole merge again\n" in said and "    change " not in said, said
+    shop.commit({"price.py": PRICE.format(4), "second.on": ""})
+    shop.commit({"price.py": PRICE.format(3), "third.on": ""})
+    # With the second change the branch conflicts, unless the third is there too. And the command
+    # sees the history of the branch, as in a landing.
+    code, said, ran = _why(shop, "git log main..HEAD | grep -q 'Add mine' && on third")
+    assert code == 2 and "s  mine with only changes 1-2: these changes conflict\n" in said, said
+    assert "No single change is proven to be the reason." in said and ran == 4, said
+    code, said, ran = _why(shop, "on first")
+    assert code == 2 and "does not pass the command without mine either:" in said and ran == 2, said
+
+    _change(shop, "lands")
+    _change(shop, "inside", at="lands")
+    code, said, ran = _why(shop, "false", "lands")
+    assert code == 0 and "\nTo land it, type the same command" in said and ran == 1, said
+    assert "Nothing has landed here." in shop.listed()
+    assert shop.land("lands", *_when("false")).returncode == 0
+    code, said, ran = _why(shop, "false", "lands")
+    assert code == 0 and said.endswith("The whole merge passes now. This landed nothing.\n"), said
+    code, said, ran = _why(shop, "on inside lands && echo why: both", "inside")  # It has the other.
+    assert code == 1 and "inside alone, without the other changes, fails too:\n\n    why: " in said
+    assert "inside and 1 other change." in said and "To go on" not in said and ran == 3, said
+    shop.commit({"price.py": PRICE.format(5)})
+    code, said, ran = _why(shop, "true")
+    assert code == 2 and "same command without --why first" in said and ran == 0, said
+    assert "Dropped." in shop.drop().stdout
+    code, said, ran = _why(shop, "true")
+    assert code == 2 and "gave no answer on the whole merge" in said and ran == 0, said
+    for typed in ("--list", "--drop"):
+        assert shop.typed(typed, "--why").returncode == 2
 
 
 def test_the_first_screen_of_the_readme_does_what_it_says(tmp_path: Path) -> None:

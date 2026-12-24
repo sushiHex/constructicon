@@ -457,6 +457,11 @@ not seen running, and says when none was: the command may have tested another fo
 An audit hook in the gate's environment notes what ran. It is evidence for the reader,
 not a guard.
 
+With `--why` the command lands nothing and records nothing. It gives other merges to the same
+gate: of the branch and a part of the first-parent line of the target. It names a step of that
+line only when the refused merge fails twice, and passes without this step. No reference of the
+developer moves.
+
 ## Registry and release
 
 Registration appends an immutable exact-hash version and moves no pointer.

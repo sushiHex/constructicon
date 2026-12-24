@@ -138,6 +138,14 @@ main has not moved. Its owner looks at what is new, and takes exactly that teste
 The two commands take all of them at once. They name the commit, so what lands while you look
 stays out, and is in the next list.
 
+When a branch is refused, `constructicon-land my-branch --why -- pytest -q` looks for the change
+that it fails with. It tests the branch with some of the others at a time. It names a change only
+when the whole merge fails twice, and passes without that change. It lands nothing. It runs your
+command at most 30 times, and no other landing in the repository can work meanwhile. The exit
+code is 1 when it names a change or the branch fails alone, 0 when the whole merge passes now,
+and 2 when nothing is proven. The answer is right only if your command always gives the same
+result.
+
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
 `constructicon-land --drop`, and land the others again. A branch that has merged it brings
