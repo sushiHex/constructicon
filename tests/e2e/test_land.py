@@ -282,6 +282,10 @@ def test_the_list_never_offers_what_cannot_be_taken(shop: Shop) -> None:
     waits = shop.listed()
     assert "  landed, waits for main  " in waits and "  already landed  " in waits, waits
     assert "git merge --ff-only" in waits
+    at = shop.git("rev-parse", "refs/constructicon/main")
+    shop.git("update-ref", "refs/constructicon/main", "basket")  # Nobody tested that one.
+    assert "git merge" not in shop.listed()
+    shop.git("update-ref", "refs/constructicon/main", at)
     shop.commit({"note.txt": "work on main\n"})
     moved = shop.listed()
     assert "main got other commits." in moved and "git merge" not in moved, moved
@@ -652,6 +656,9 @@ def test_the_usual_ways_to_start_pytest_all_work(shop: Shop) -> None:
         Path(sys.executable).drive == shop.repo.drive) else sys.executable
     done = shop.land("cents", python, "-m", "pytest", "-q")
     assert done.returncode == 0, done.stdout + done.stderr
+    clears = shop.land("cents", sys.executable, "-c", "import price; print('\x1b[2J0 tests')")
+    assert clears.returncode == 0 and "\x1b" not in clears.stdout, clears.stdout
+    assert "passed:  [2J0 tests\n" in clears.stdout, clears.stdout
     shop.branch("strict", {"pytest.ini": "[pytest]\nfilterwarnings = error\n",
                            "test_more.py": "def test_more(): pass\n"})
     done = shop.land("strict")
@@ -698,6 +705,7 @@ def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:
     for typed, reason in (
         ("cents other -- pytest -q", "unknown: other"),
         ("cents --onto mian -- pytest", "no branch 'mian' to land on"),
+        ("cents --onto= -- pytest", "no branch '' to land on"),
     ):
         done = subprocess.run([sys.executable, "-B", "-c", START, *typed.split()], cwd=shop.repo,
                               env=shop.env, text=True, capture_output=True, timeout=240)

@@ -235,6 +235,12 @@ def _short(name: str, status: str, detail: str) -> str:
     return ": ".join((_cut(name, 40), status, *(told or lines)[-1:]))
 
 
+def _row(text: str) -> None:
+    """Print one line of the terminal, whatever a name or an output contains."""
+    text = "".join(char if char.isprintable() else " " for char in text)
+    print(_cut(text, shutil.get_terminal_size((100, 24)).columns))
+
+
 def _show(landing: Landing) -> None:
     """Say what the checks found."""
     # A check that could not run says nothing about the files that it did not reach.
@@ -244,7 +250,8 @@ def _show(landing: Landing) -> None:
         if status != "passed":
             print(f"\n{name}: {status}\n{detail.strip()}")
         elif name != "changed-files":
-            print(f"\n{_short(name, status, detail)}")
+            print()
+            _row(_short(name, status, detail))
         elif detail:
             print(f"\nNote: these changed Python files were {detail.strip()}")
 
@@ -319,12 +326,6 @@ def _places() -> tuple[Path, Path, Path]:
         f"{name[:24]}-{hashlib.sha256(str(common).encode()).hexdigest()[:8]}")
 
 
-def _row(text: str) -> None:
-    """Print one line of the terminal, whatever a name or an output contains."""
-    text = "".join(char if char.isprintable() else " " for char in text)
-    print(_cut(text, shutil.get_terminal_size((100, 24)).columns))
-
-
 def _list() -> int:
     """Show every landing of this repository, the newest last. This changes nothing."""
     repo, _, state = _places()
@@ -357,20 +358,20 @@ def _list() -> int:
         return made
 
     @functools.cache
-    def merges(folder: Path, ref: str) -> set[str]:
-        return set(_git(folder, "rev-list", "--merges", ref).split())
+    def merges(folder: Path, at: str) -> set[str]:
+        return set(_git(folder, "rev-list", "--merges", at).split())
 
     def where(target: str, commit: str) -> str:
         branch = target.removeprefix("refs/heads/")
-        for folder, ref, said in (
-                (repo, target, f"landed, in {branch}"),
-                (repo, f"refs/constructicon/{branch}", f"landed, waits for {branch}"),
+        for folder, at, said in (
+                (repo, refs.get(target), f"landed, in {branch}"),
+                (repo, refs.get(f"refs/constructicon/{branch}"), f"landed, waits for {branch}"),
                 (state / "authority.git", target, "interrupted")):  # Before its delivery.
-            if (folder != repo or ref in refs) and commit in merges(folder, ref):
+            if at and commit in merges(folder, at):
                 return said
         return "landed, dropped"
 
-    rows = []
+    rows, landed = [], set()
     with ThreadPoolExecutor() as pool:  # Each read opens the journal again, which is slow.
         for run, made in zip(runs, pool.map(recorded, runs), strict=True):
             verdict, why = "nothing decided", made.get("failure", "")
@@ -381,6 +382,7 @@ def _list() -> int:
                 bad = [check for check in landing.checks if check[1] != "passed"]
                 why = "".join(_short(*check) for check in (bad or landing.checks)[:1])
                 if landing.commit:
+                    landed.add(landing.commit)
                     verdict = where(made["evaluation"]["subject"]["target_ref"], landing.commit)
                 elif bad and all(status != "infrastructure_error" for _, status, _ in bad):
                     verdict = "refused"
@@ -400,7 +402,7 @@ def _list() -> int:
             _row(f"{'':14}{why}")
     for ref, commit in refs.items():
         branch = ref.removeprefix("refs/constructicon/")
-        if branch != ref and f"refs/heads/{branch}" in refs:
+        if commit in landed and branch != ref and f"refs/heads/{branch}" in refs:
             _take(repo, f"refs/heads/{branch}", commit)
     return 0
 
@@ -511,14 +513,15 @@ def main() -> None:
     check = check or tuple(more)  # "poetry run" takes the -- away.
     if options.drop and (options.branch or check):
         parser.error("--drop takes no branch and no command")
-    if options.list and (options.drop or options.onto or options.branch or check):
+    if options.list and (options.drop or options.onto is not None or options.branch or check):
         parser.error("--list takes nothing else. It shows every landing of this repository")
     if not (options.drop or options.list) and not (options.branch and check):
         parser.error("say which branch, and how to test the merge, for example: "
                      "my-branch -- python -m pytest -q")
     signal.signal(signal.SIGINT, _interrupt)
     try:
-        sys.exit(_list() if options.list else _run(options.branch, options.onto or "main", check))
+        sys.exit(_list() if options.list else _run(
+            options.branch, "main" if options.onto is None else options.onto, check))
     except (Unready, ContractViolation, AdmissionError, OSError) as exc:
         sys.stdout.flush()  # In a log, the reason comes before the advice.
         print(f"constructicon-land: {exc}", file=sys.stderr)

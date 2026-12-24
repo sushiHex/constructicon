@@ -28,9 +28,9 @@ contains the original freeze cited in the revision-unit decision.
 - In that project's history, 40 pairs of pull requests were open together. 27 pairs merged
   without a conflict, and the tests passed for all 27. The other 13 had text conflicts. So
   the README no longer suggests that such breaks are common. It is one project only.
-- A looser rule for files that Git ignores (#670) was built and attacked, and is not merged.
-  Four kinds of broken merge landed with it that `main` refuses and a fresh clone fails. In
-  a trial with 15 public projects it changed no verdict.
+- The first version of a looser rule for files that Git ignores (#670) was built and
+  attacked, and is not merged. Three kinds of stale build output landed a broken merge with
+  it, and it helped none of the projects that it was made for. #670 has the current state.
 
 ## The first minute, and two ways a broken merge landed (#662)
 

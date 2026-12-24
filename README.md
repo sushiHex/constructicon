@@ -124,8 +124,8 @@ constructicon-land --list
 git merge --ff-only refs/constructicon/main
 ```
 
-The list has every landing of this repository, the newest last, with its command. You can
-look while others run. After the two branches of the shop above, it says:
+The list has every landing of this repository, the newest last, and what its check said. You
+can look while others run. After the two branches of the shop above, it says:
 
 ```text
 23 Dec 21:48  landed, waits for main  d4efe3f6b314 (cents) Prices in cents
@@ -168,7 +168,7 @@ them, and all 5 tests pass.
   tested. A test that makes a `test.db` there is refused. Pytest's `tmp_path` works.
 - The check runs in a folder that is not a Git repository. A test that calls Git on your
   project fails there, or skips itself and proves nothing. A landing shows the last line of
-  your command, where most test programs say how many tests they skipped.
+  your command, where pytest and unittest say how many tests they skipped.
 - A landing is a merge commit without a signature. If your project wants a linear
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
