@@ -207,7 +207,7 @@ jobs:
           assert os.getuid() == 0
           raise SystemExit(pytest.main(["-q", "tests/substrate/journal/test_maintenance_evidence.py", "tests/substrate/journal/test_maintenance_diagnostic.py"]))
           '
-      - run: uv run verify --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+      - run: uv run python -m constructicon._verify --shard ${{ matrix.shard }}/${{ strategy.job-total }}
         id: suite
       # A test that ends the process itself can leave exit code 0 and no receipt.
       - name: Refuse a shard without its own receipt

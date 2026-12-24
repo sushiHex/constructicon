@@ -33,7 +33,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-RULE = 2  # Part of the check-set hash. Raise it when a check would import differently.
+RULE = 3  # Part of the check-set hash. Raise it when a check would find something else.
 LOCKS = ("uv.lock", "poetry.lock", "pdm.lock")
 
 # Runs in the caller's Python, which can be older than this one.

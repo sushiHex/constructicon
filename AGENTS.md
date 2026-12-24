@@ -75,7 +75,8 @@ required checks. Report the outcome, evidence, remaining uncertainty and blocker
 
 ## Verification
 
-`uv run verify` runs [Ruff, mypy, import-linter and pytest](src/constructicon/_verify.py).
+`uv run python -m constructicon._verify` runs
+[Ruff, mypy, import-linter and pytest](src/constructicon/_verify.py).
 On Windows set `PYTHONIOENCODING=utf-8` to avoid import-linter encoding errors.
 CI runs mutation checks and [Linux containment proofs](docs/M8_CI.md) separately.
 Only a CI run exercises a changed GitHub workflow.

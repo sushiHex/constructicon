@@ -92,7 +92,8 @@ For one branch, do that. This command helps when several branches are ready at o
 | Lands on another branch than `main` | `constructicon-land my-branch --onto develop -- pytest -q` |
 
 The tests run in the Python environment that you start the command from, with the packages
-that are installed there. Only your own project's files come from the merge. When a package
+that are installed there. When none is active, that is the `.venv` in your project's folder,
+if there is one. Only your own project's files come from the merge. When a package
 is installed in that environment that the merge's `uv.lock`, `poetry.lock` or `pdm.lock` does
 not have in the same version, the command refuses, because the tests could pass only on your
 computer. Without one of these files it cannot know.
@@ -153,8 +154,7 @@ them, and all 5 tests pass.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - Submodules and shallow clones are not supported.
 - It keeps its state in `.constructicon/land` in your home folder, and the landed
-  commits under `refs/constructicon/` in your repository. The install also adds a
-  `verify` command, which is for contributors to this project.
+  commits under `refs/constructicon/` in your repository.
 
 This is a developer preview. If it refuses a good branch, please
 [open an issue](https://github.com/sushiHex/constructicon/issues/new/choose).

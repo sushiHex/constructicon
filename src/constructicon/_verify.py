@@ -1,4 +1,4 @@
-"""One verification command (I7): ``uv run verify``.
+"""One verification command (I7): ``uv run python -m constructicon._verify``.
 
 Runs lint, types, the layer contract, and the full credential-free test
 suite, so a contributor (agent first) self-certifies locally what CI will
