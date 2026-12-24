@@ -399,3 +399,10 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\nInterrupted. The same command finishes this run.", file=sys.stderr)
         sys.exit(130)
+
+
+if __name__ == "__main__":
+    # Run as the importable module, never as ``__main__``: the graph names its steps by it.
+    from constructicon.api import land
+
+    land.main()

@@ -226,6 +226,20 @@ def test_a_landing_that_the_developer_never_heard_of_is_delivered(shop: Shop, pa
     assert shop.merges() == [commit]
 
 
+def test_the_module_finishes_what_the_command_started(shop: Shop) -> None:
+    died = shop.land("cents", start=DIE_AT.format(
+        patch="import constructicon.runtime.walker as walker\n"
+              "walker.Walker._execute = lambda *_, **__: os._exit(9)"))
+    assert died.returncode == 9, died.stdout + died.stderr
+    argv = shop.argv("cents")
+    argv[2:4] = "-m", "constructicon.api.land"
+    done = subprocess.run(argv, cwd=shop.repo, env=shop.env, text=True, stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=240)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Finishing the run that was interrupted." in done.stdout
+    assert len(shop.merges()) == 1
+
+
 def test_a_landing_with_a_narrow_check_does_not_answer_for_a_wider_one(shop: Shop) -> None:
     shop.branch("work", {"price.py": PRICE.format(4), "narrow.py": "import price\n"})
     assert shop.land("work", sys.executable, "narrow.py").returncode == 0
