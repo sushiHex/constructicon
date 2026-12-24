@@ -381,8 +381,9 @@ def with_suppress_kill(pid: int) -> None:
         killpg(getpgid(pid), sigkill)
 
 
-def _text(output: bytes) -> str:
+def _text(output: bytes | None) -> str:
     """What a program wrote. It does not name its encoding: UTF-8, or else the computer's."""
+    output = output or b""  # On Windows, a pipe that breaks gives None.
     try:
         text = output.decode()
     except UnicodeDecodeError:

@@ -375,6 +375,9 @@ def test_a_program_of_an_earlier_landing_is_part_of_the_merge(shop: Shop) -> Non
 
 def test_a_uv_project_is_not_tested_without_its_environment(shop: Shop) -> None:
     shop.commit({"uv.lock": "version = 1\n"})
+    (shop.repo / ".venv").mkdir()  # Another system made it, so nothing in it starts here.
+    (shop.repo / ".venv/pyvenv.cfg").write_text("")
+    (shop.repo / "python.exe").write_text("")  # Windows looks in the current folder first.
     shop.env = {name: value for name, value in shop.env.items()
                 if name not in ("VIRTUAL_ENV", "CONDA_PREFIX")}
     done = shop.land("cents")
