@@ -117,7 +117,7 @@ def test_checkout_identity_precedes_collection(
         assert "constructicon source mismatch" in output
         assert str(intended / "src" / "constructicon" / "__init__.py") in output
         assert (str(expected) if selected == "foreign" else "missing") in output
-        assert "uv run --no-active verify" in output
+        assert "uv run --no-active python -m constructicon._verify" in output
         assert not (intended / "collection-started").exists()
         assert not (intended / "test-ran").exists()
         if entrypoint == "pytest":

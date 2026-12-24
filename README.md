@@ -153,8 +153,7 @@ them, and all 5 tests pass.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - Submodules and shallow clones are not supported.
 - It keeps its state in `.constructicon/land` in your home folder, and the landed
-  commits under `refs/constructicon/` in your repository. The install also adds a
-  `verify` command, which is for contributors to this project.
+  commits under `refs/constructicon/` in your repository.
 
 This is a developer preview. If it refuses a good branch, please
 [open an issue](https://github.com/sushiHex/constructicon/issues/new/choose).

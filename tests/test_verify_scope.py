@@ -80,7 +80,7 @@ def test_scope_conditions_select_docs_or_all_existing_code_jobs() -> None:
     for job in ("windows-discovery", "macos", "verify", "mutations"):
         assert "    needs: classify\n" in _job(job)
         assert "    if: needs.classify.outputs.scope == 'full'\n" in _job(job)
-    assert ("      - run: uv run verify --shard "
+    assert ("      - run: uv run python -m constructicon._verify --shard "
             "${{ matrix.shard }}/${{ strategy.job-total }}\n        id: suite\n") in _job("verify")
     assert "          ref:" not in _job("verify")
     # The canonical census owns completeness/exact-once execution. Every

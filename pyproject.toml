@@ -10,7 +10,6 @@ dependencies = [
 ]
 
 [project.scripts]
-verify = "constructicon._verify:main"
 constructicon-land = "constructicon.api.land:main"
 constructicon-mcp = "constructicon.api.mcp.__main__:main"
 

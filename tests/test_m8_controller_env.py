@@ -528,7 +528,7 @@ def test_the_verify_lane_runs_the_controller_import_proof() -> None:
              "test_the_staged_controller_imports_under_isolated_python")
     step += " -v -p no:cacheprovider\n"
     assert workflow.count(step) == 1
-    suite = job.index("      - run: uv run verify --shard ")
+    suite = job.index("      - run: uv run python -m constructicon._verify --shard ")
     assert suite < job.index(step)
     assert workflow.count(preparation) == 1
     assert suite < job.index(preparation) < job.index(step)
