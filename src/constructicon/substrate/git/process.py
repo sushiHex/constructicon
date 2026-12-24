@@ -66,7 +66,9 @@ class GitProcess:
         command = (
             self.executable, "-c", "core.hooksPath=" + os.devnull,
             "-c", "protocol.allow=never", "-c", "gc.auto=0",
-            "-c", "maintenance.auto=false", *args,
+            # Git's default is a pack thread per processor, and each one spends
+            # address space out of the fixed limit above.
+            "-c", "maintenance.auto=false", "-c", "pack.threads=1", *args,
         )
         interpreter = git_interpreter()
         if interpreter is not None:
