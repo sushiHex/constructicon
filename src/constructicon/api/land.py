@@ -426,7 +426,8 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
             own = repo / ".venv"
             programs = own / ("Scripts" if os.name == "nt" else "bin")
             # One that WSL made has nothing that Windows can start, and the reverse.
-            if (own / "pyvenv.cfg").is_file() and shutil.which("python", path=str(programs)):
+            if (own / "pyvenv.cfg").is_file() and (
+                    programs / ("python.exe" if os.name == "nt" else "python")).is_file():
                 os.environ["VIRTUAL_ENV"] = str(own)
                 os.environ["PATH"] = os.pathsep.join(
                     (str(programs), os.environ.get("PATH", os.defpath)))
