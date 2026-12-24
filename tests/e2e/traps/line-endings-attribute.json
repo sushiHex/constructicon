@@ -1,0 +1,33 @@
+{
+  "note": "One side asks Git to write .csv files with the line ends of Windows, and the other adds such a file. In a clone the new .csv file has the line ends of Windows, and its test does not expect them.",
+  "says": {"linux": "lands", "windows": "lands"},
+  "fails": "'tea,green\\r'",
+  "files": {
+    ".gitattributes": ["* text=auto eol=lf"],
+    "test_price.py": [
+      "def test_tea_has_a_price():",
+      "    assert {\"tea\": 3}[\"tea\"] > 0"
+    ]
+  },
+  "first": {
+    ".gitattributes": [
+      "* text=auto eol=lf",
+      "*.csv text eol=crlf"
+    ]
+  },
+  "second": {
+    "colours.csv": [
+      "tea,green",
+      "cake,brown"
+    ],
+    "test_colours.py": [
+      "from pathlib import Path",
+      "",
+      "",
+      "def test_colours():",
+      "    lines = Path(\"colours.csv\").read_bytes().decode().split(\"\\n\")",
+      "    assert lines[:2] == [\"tea,green\", \"cake,brown\"]"
+    ]
+  },
+  "command": ["python", "-m", "pytest", "-q"]
+}

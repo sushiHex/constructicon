@@ -1,0 +1,34 @@
+{
+  "note": "In a project with an editable install, one side changes the prices to cents, and the other adds a basket in dollars. The basket expects 6 and gets 600, but the developer's own folder still gives it 6.",
+  "says": {"linux": "refused", "windows": "refused"},
+  "fails": "2 * 300",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\""
+    ],
+    "src/price.py": ["TEA = 3"],
+    "tests/test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "first": {
+    "src/price.py": ["TEA = 300  # cents"]
+  },
+  "second": {
+    "tests/test_basket.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * TEA == 6"
+    ]
+  },
+  "setup": [["uv", "pip", "install", "-q", "-e", "."]],
+  "command": ["python", "-m", "pytest", "-q"]
+}

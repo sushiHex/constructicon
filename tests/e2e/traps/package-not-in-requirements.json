@@ -1,0 +1,37 @@
+{
+  "note": "One side takes a package out of requirements.txt together with its last use, and the other starts to use it somewhere else. A new environment does not have the package, but the developer still has it, and there is no lock file.",
+  "says": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'humanize'",
+  "files": {
+    "requirements.txt": [
+      "humanize",
+      "pytest"
+    ],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in glob.glob(\"check_*.py\"):",
+      "    runpy.run_path(file)"
+    ],
+    "check_price.py": ["assert {\"tea\": 3}[\"tea\"] > 0"],
+    "check_number.py": [
+      "import humanize",
+      "",
+      "assert humanize.intcomma(1000) == \"1,000\""
+    ]
+  },
+  "first": {
+    "requirements.txt": ["pytest"],
+    "check_number.py": null
+  },
+  "second": {
+    "check_size.py": [
+      "import humanize",
+      "",
+      "assert humanize.naturalsize(1000) == \"1.0 kB\""
+    ]
+  },
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt"]],
+  "command": ["python", "checks.py"]
+}

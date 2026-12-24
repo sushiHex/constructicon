@@ -1,0 +1,41 @@
+{
+  "note": "One side adds a test that no file prints, and the other adds a report that prints. The test finds a print in the report, but it leaves out every file below a hidden folder, and the copy of the command is in ~/.constructicon.",
+  "says": {"linux": "lands", "windows": "lands"},
+  "fails": "['report.py'] == []",
+  "files": {
+    "test_price.py": [
+      "def test_tea_has_a_price():",
+      "    assert {\"tea\": 3}[\"tea\"] > 0"
+    ]
+  },
+  "first": {
+    "test_style.py": [
+      "import re",
+      "from pathlib import Path",
+      "",
+      "ROOT = Path(__file__).resolve().parent",
+      "",
+      "",
+      "def test_no_file_prints():",
+      "    files = [file for file in ROOT.rglob(\"*.py\")",
+      "             if not any(part.startswith(\".\") for part in file.parts)]",
+      "    assert [file.name for file in files",
+      "            if re.search(r\"^ *print\\(\", file.read_text(), re.MULTILINE)] == []"
+    ]
+  },
+  "second": {
+    "report.py": [
+      "def report():",
+      "    print(\"tea 3\")"
+    ],
+    "test_report.py": [
+      "from report import report",
+      "",
+      "",
+      "def test_report(capsys):",
+      "    report()",
+      "    assert capsys.readouterr().out == \"tea 3\\n\""
+    ]
+  },
+  "command": ["python", "-m", "pytest", "-q"]
+}

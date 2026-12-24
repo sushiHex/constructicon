@@ -1,0 +1,28 @@
+{
+  "note": "One side changes the prices from dollars to cents, and the other adds a basket in dollars. The basket expects 6 and gets 600.",
+  "says": {"linux": "refused", "windows": "refused"},
+  "fails": "2 * 300",
+  "files": {
+    "price.py": ["TEA = 3"],
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "first": {
+    "price.py": ["TEA = 300  # cents"]
+  },
+  "second": {
+    "test_basket.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * TEA == 6"
+    ]
+  },
+  "command": ["python", "-m", "pytest", "-q"]
+}

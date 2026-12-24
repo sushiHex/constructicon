@@ -96,7 +96,7 @@ jobs:
       - name: Prove the landing command on Windows
         env:
           PYTHONIOENCODING: utf-8
-        run: uv run pytest -q --durations=10 tests/e2e/test_land.py
+        run: uv run pytest -q --durations=10 tests/e2e/test_land.py tests/e2e/test_traps.py
 
   macos:
     # constructicon-land runs on each developer's own computer. The shards run Linux.

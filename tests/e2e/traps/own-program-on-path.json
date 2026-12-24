@@ -1,0 +1,50 @@
+{
+  "note": "One side changes the prices to cents, and the other adds a test that starts the project's own program and expects dollars. The program prints 600, but uv tool install gave the developer another one, which runs their own folder.",
+  "says": {"linux": "refused", "windows": "lands"},
+  "fails": "'600\\n'",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "scripts = {shop = \"shop:main\"}"
+    ],
+    "src/shop.py": [
+      "TEA = 3",
+      "",
+      "",
+      "def main():",
+      "    print(2 * TEA)"
+    ],
+    "tests/test_price.py": [
+      "from shop import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "first": {
+    "src/shop.py": [
+      "TEA = 300  # cents",
+      "",
+      "",
+      "def main():",
+      "    print(2 * TEA)"
+    ]
+  },
+  "second": {
+    "tests/test_program.py": [
+      "import subprocess",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert subprocess.check_output(\"shop\", text=True) == \"6\\n\""
+    ]
+  },
+  "setup": [
+    ["uv", "pip", "install", "-q", "-e", "."],
+    ["uv", "tool", "install", "-q", "--force", "--editable", "."]
+  ],
+  "command": ["python", "-m", "pytest", "-q"]
+}
