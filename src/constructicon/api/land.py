@@ -117,12 +117,11 @@ def _git(folder: Path, *argv: str, no: str | None = None, given: str = "") -> st
     return done.stdout.strip()
 
 
-def _commit(repo: Path, *names: str) -> str:
-    for name in names:
+def _commit(repo: Path, branch: str) -> str:
+    for name in (f"refs/heads/{branch}", branch):
         if commit := _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", no=""):
             return commit
-    raise Unready(f"there is no branch {names[-1].removeprefix('refs/heads/')!r}" + (
-        "" if names[1:] else " to land on. Name it with --onto"))
+    raise Unready(f"there is no branch {branch!r}")
 
 
 def _contains(repo: Path, new: str, old: str) -> bool:
@@ -417,11 +416,16 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
     with lane:
         os.utime(state / "lane.lock")  # So that --list knows which run is not dead.
         target = f"refs/heads/{onto}"
-        base = _commit(repo, target)
+        # Exactly this name. Windows and macOS find main as Main too, where no landing waits.
+        base = dict(line.split() for line in _git(
+            repo, "for-each-ref", "--format=%(refname) %(objectname)", target,
+        ).splitlines()).get(target)
+        if base is None:
+            raise Unready(f"there is no branch {onto!r} to land on. Name it with --onto")
         if branch is None:
             _prepare(state, common, target, base, base, drop=True)
             return 0
-        candidate = _commit(repo, f"refs/heads/{branch}", branch)
+        candidate = _commit(repo, branch)
         # Uvx puts this command's own environment first on PATH. Uv made it for a tool: it is
         # in a cache, or has a receipt. Any other that has this command is the developer's.
         ours = Path(sys.prefix).resolve()

@@ -30,7 +30,9 @@ Reviews by Codex and a contest between agents found these defects in the release
   the developer had undone or rebased came back as "landed earlier". One case remains, and
   the README names it: a landing that was taken and then removed needs `--drop`.
 - On Windows a batch program such as `npm.cmd` read `add|sort` as a pipe, and a failing test
-  landed with the exit code of `sort`. Its arguments are quoted now, or refused.
+  landed with the exit code of `sort`. Such an argument is quoted now, or refused. A first
+  version quoted every argument. An attack showed that a script which compares `"%1"` then
+  printed its usage, ended with 0, and a failing test landed. Plain arguments stay plain.
 - A check that takes longer than one hour decides nothing: exit code 2, not a refusal.
 
 ## One line without an install, and whose Python the check uses (#662)

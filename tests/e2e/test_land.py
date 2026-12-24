@@ -738,7 +738,7 @@ def test_a_batch_program_gets_its_arguments_as_they_were_typed(shop: Shop) -> No
         "import sys\nprint(sys.argv[1:])\nsys.exit('good' not in sys.argv)\n")
     shop.env["PATH"] = os.pathsep.join((str(tools), shop.env["PATH"]))
     given = ["test", "--", "add|sort", "a&ver", "a&exit /b 0", "^adds$", "a>out", "two words", "",
-             "!x!", "last\\"]
+             "!x!", "last\\", "last one\\", "--name=value"]
     for name in ("npm", str(tools / "npm.cmd")):
         done = subprocess.run(_command([name, *given], shop.env["PATH"]), cwd=shop.repo,
                               text=True, capture_output=True, timeout=60)
@@ -746,9 +746,11 @@ def test_a_batch_program_gets_its_arguments_as_they_were_typed(shop: Shop) -> No
     for bad in ('say "a|sort"', "100%", "one\ntwo"):
         with pytest.raises(ContractViolation, match=r"npm\.CMD is a batch file"):
             _command(["npm", bad], shop.env["PATH"])
-    shop.branch("words", {"note.txt": "words\n", "ci.cmd": "@echo given %*\n@exit /b 7\n"})
-    own = shop.land("words", "./ci.cmd", "add|sort")
-    assert own.returncode == 1 and 'given "add|sort"' in own.stdout, own.stdout + own.stderr
+    # With quotes around every argument, this script did not know its own, and that landed.
+    shop.branch("words", {"note.txt": "words\n", "ci.cmd": (
+        '@if "%1"=="test" echo given %* & exit /b 7\n@echo Usage: ci test\n')})
+    own = shop.land("words", "./ci.cmd", "test", "add|sort")
+    assert own.returncode == 1 and 'given test "add|sort"' in own.stdout, own.stdout + own.stderr
     lost = shop.land("words", "npm", "good", "100%")
     assert lost.returncode == 2 and "npm.CMD is a batch file" in lost.stdout, lost.stdout
     good = shop.land("words", "npm", "good")
@@ -931,6 +933,7 @@ def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:
     for typed, reason in (
         ("cents other -- pytest -q", "unknown: other"),
         ("cents --onto mian -- pytest", "no branch 'mian' to land on"),
+        ("cents --onto Main -- pytest", "no branch 'Main' to land on"),  # Windows finds it.
         ("cents --onto= -- pytest", "no branch '' to land on"),
     ):
         done = subprocess.run([sys.executable, "-B", "-c", START, *typed.split()], cwd=shop.repo,

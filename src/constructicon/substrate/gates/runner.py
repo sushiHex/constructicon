@@ -373,6 +373,7 @@ def _command(argv: list[str], path: str | None = None) -> list[str] | str:
 
     Windows starts a batch file, such as npm.cmd, with cmd.exe. That finds operators in an
     argument without quotes: a check of ``add|sort`` would end with the exit code of ``sort``.
+    A plain argument stays plain, because a batch file sees the quotes and may compare it.
     """
     # Windows itself finds a bare name only when it is an .exe.
     first = (shutil.which(argv[0], path=path) if os.name == "nt" else None) or argv[0]
@@ -384,8 +385,9 @@ def _command(argv: list[str], path: str | None = None) -> list[str] | str:
                 f"{Path(first).name} is a batch file, and Windows cannot give it {part!r} "
                 "unchanged. Leave out the quotation marks, % and line breaks, or name the "
                 "program that the batch file starts")
-    # A backslash before the last quotation mark would hide it.
-    return " ".join('"' + re.sub(r"(\\+)$", r"\1\1", part) + '"' for part in (first, *argv[1:]))
+    return " ".join(  # A backslash before the last quotation mark would hide it.
+        '"' + re.sub(r"(\\+)$", r"\1\1", part) + '"' if not part or re.search(r"[\s&|<>^()]", part)
+        else part for part in (first, *argv[1:]))
 
 
 def with_suppress_kill(pid: int) -> None:
