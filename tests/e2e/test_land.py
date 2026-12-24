@@ -19,6 +19,7 @@ import pytest
 from constructicon.api import land
 from constructicon.api.land import Unready, _program
 from constructicon.core.errors import ContractViolation
+from constructicon.substrate.gates.environment import by_uv, for_uv
 from constructicon.substrate.gates.runner import _command
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -67,6 +68,8 @@ BASKET = {
     "test_basket.py": "from basket import total\n\n\ndef test_total():\n"
                       "    assert total(['tea', 'tea']) == 6\n",
 }
+UV_PROJECT = '[project]\nname = "shop"\nversion = "1.0"\nrequires-python = ">=3.11"\n'
+UV_RUN = ("uv", "run", "--locked", "python", "-c")
 # Holds the check open for as long as the named file exists.
 HELD = """import os
 import pathlib
@@ -165,6 +168,17 @@ class Shop:
 @pytest.fixture
 def shop(tmp_path: Path) -> Shop:
     return Shop(tmp_path)
+
+
+def uv_project(shop: Shop, lock: bool = True) -> None:
+    """Make the shop a project of uv, for a developer who has no environment."""
+    (shop.repo / "pyproject.toml").write_text(UV_PROJECT, encoding="utf-8")
+    if lock:
+        subprocess.run(["uv", "lock", "-q"], cwd=shop.repo, env=shop.env, check=True)
+    shop.commit({})
+    for name in ("VIRTUAL_ENV", "CONDA_PREFIX"):
+        shop.env.pop(name, None)
+    shop.env["UV_PYTHON_DOWNLOADS"] = "never"  # A test installs nothing on the computer.
 
 
 def test_the_second_of_two_branches_that_break_together_is_refused(shop: Shop) -> None:
@@ -1115,14 +1129,103 @@ def test_a_command_that_names_the_working_folder_is_refused(shop: Shop) -> None:
     shop.branch("setting", {"setting.txt": "bad\n"})
     done = shop.land("setting", sys.executable, str(shop.repo / "test_price.py"))
     assert done.returncode == 2 and "names a working copy" in done.stdout, done.stdout
+    done = shop.land("setting", "uv", "run", f"--project={shop.repo}", "python", "-c", "")
+    assert done.returncode == 2 and "names a working copy" in done.stdout, done.stdout
     # The check never ran, so that it did not reach the changed files is no news.
     done = shop.land("cents", sys.executable, str(shop.repo / "test_price.py"))
     assert done.returncode == 2 and "changed-files" not in done.stdout, done.stdout
 
 
+def test_uv_takes_nothing_from_the_developer_or_another_project(shop: Shop) -> None:
+    """The scoreboard has the active environment. These are the other ways in."""
+    uv_project(shop)
+    theirs, other = shop.root / "theirs", shop.root / "other"
+    venv.create(theirs, with_pip=False)
+    packages = next(theirs.glob("**/site-packages"))
+    (packages / "only_there.py").write_text("")
+    programs = theirs / ("Scripts" if os.name == "nt" else "bin")
+    (programs / ("only-there.exe" if os.name == "nt" else "only-there")).touch(0o755)
+    other.mkdir()
+    (other / "pyproject.toml").write_text(UV_PROJECT)
+    ways = {
+        **dict.fromkeys(("CONDA_PREFIX", "UV_PYTHON", "UV_PROJECT_ENVIRONMENT"), str(theirs)),
+        **dict.fromkeys(("UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"), str(other)),
+        **dict.fromkeys(("UV_NO_PROJECT", "UV_NO_SYNC", "UV_FROZEN"), "1")}
+    shop.env.update(
+        ways, VIRTUAL_ENV=str(theirs), UV_HTTP_TIMEOUT="77",
+        PATH=os.pathsep.join((str(programs), shop.env["PATH"])),
+        PYTHONPATH=os.pathsep.join((shop.env["PYTHONPATH"], str(packages))))
+    done = shop.land("cents", *UV_RUN, "\n".join((
+        "import importlib.util, os, price, shutil, sys",
+        "assert os.path.samefile(sys.prefix, '.venv'), sys.prefix",
+        "assert os.path.samefile(os.environ['VIRTUAL_ENV'], '.venv')",
+        "assert not importlib.util.find_spec('only_there') and not shutil.which('only-there')",
+        f"left = os.environ.keys() & {{'PYTHONPATH', *{list(ways)}}}",
+        "assert not left, left",
+        "assert os.environ['UV_HTTP_TIMEOUT'] == '77'")))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "changed Python file" not in done.stdout, done.stdout  # Nobody has seen what ran.
+
+
+def test_uv_keeps_its_settings_without_the_folders_of_an_environment(tmp_path: Path) -> None:
+    conda = tmp_path / "conda"
+    (conda / "conda-meta").mkdir(parents=True)
+
+    def left(**given: str) -> dict[str, str]:
+        return for_uv(("uv", "run"), given, tmp_path / "merge", shares_history=lambda _: False)
+
+    settings = {"UV_INDEX": "https://index.invalid", "HTTPS_PROXY": "proxy.invalid"}
+    places = str(conda), str(conda / "Library/bin"), str(tmp_path / "kept"), str(conda / "bin")
+    assert left(PATH=os.pathsep.join(places), UV_PYTHON=str(conda / "bin/python"), **settings) == {
+        "PATH": str(tmp_path / "kept"), **settings}
+    assert left(UV_PYTHON="3.12", VIRTUAL_ENV="") == {"UV_PYTHON": "3.12"}
+    paths = os.pathsep.join(("src", str(tmp_path)))  # The first is a folder of the merge.
+    assert left(PYTHONPATH=paths) == {"PYTHONPATH": "src"}
+    for name in ("VIRTUAL_ENV", "CONDA_PREFIX"):  # An active one, whatever is in it.
+        assert left(**{name: str(tmp_path / "own"), "PATH": str(tmp_path / "own/bin")}) == {}
+    assert by_uv(("uv", "run")) and by_uv((str(tmp_path / "uv.exe"), "run", "pytest"))
+    assert not any(map(by_uv, (("tools/uv", "run"), ("uv", "tool", "run"), ("uvx", "run"))))
+
+
+def test_a_lock_file_that_does_not_fit_is_refused_with_the_reason_of_uv(shop: Shop) -> None:
+    uv_project(shop)
+    shop.branch("newer", {"pyproject.toml": UV_PROJECT.replace("3.11", "3.12")})
+    done = shop.land("newer", *UV_RUN, "import price")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "`uv.lock` needs to be updated" in done.stdout, done.stdout
+    assert "Not landed" in done.stdout and "fix what is named above" in done.stdout, done.stdout
+    # Without --locked uv repairs the file. With this setting it only used the old one, and a
+    # merge that forgot a package landed.
+    shop.env["UV_FROZEN"] = "1"
+    done = shop.land("newer", "uv", "run", "python", "-c", "import price")
+    assert done.returncode == 1 and "the tree it tested: 'uv.lock'\n" in done.stdout, done.stdout
+    assert done.stdout.endswith("\nTo go on, run uv lock in the folder of uv.lock, commit, and "
+                                "type the same command again.\n"), done.stdout
+
+
+def test_only_what_uv_makes_needs_no_line_in_gitignore(shop: Shop) -> None:
+    uv_project(shop, lock=False)
+    shop.env["UV_CACHE_DIR"] = ".uv-cache"
+    run = ("uv", "run", "python", "-c")
+    make = ("import os, pathlib\nfor file in map(pathlib.Path, {!r}.split()):\n"
+            "    file.parent.mkdir(parents=True, exist_ok=True)\n    file.write_text('*')\n"
+            "assert {{'.venv', '.uv-cache', 'uv.lock'}} <= {{*os.listdir()}}")
+    made = shop.land("cents", *run, make.format("hid/.gitignore hid/extra.py build/made.txt"))
+    assert made.returncode == 1, made.stdout + made.stderr
+    new = "'build/made.txt', 'hid/.gitignore', 'hid/extra.py'"
+    assert f"the tree it tested: {new}\n" in made.stdout, made.stdout
+    done = shop.land("cents", *run, make.format(
+        "build/lib/shop.py src/shop.egg-info/PKG-INFO .pdm-build/.gitignore __pycache__/price.pyc"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    # But the lock file of the merge must fit it, or it is a change like any other.
+    shop.branch("locked", {"uv.lock": "version = 1\nrequires-python = '>=3.12'\n"})
+    done = shop.land("locked", *run, "import price")
+    assert done.returncode == 1 and "the tree it tested: 'uv.lock'\n" in done.stdout, done.stdout
+
+
 def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:
     for argv, reason in (
-        (("cents", "uv", "run", "pytest"), "start with the program itself, as in: -- pytest -q"),
+        (("cents", "uv", "tool", "run", "pytest"), "start with uv run or with the program itself"),
         (("nowhere",), "no branch 'nowhere'"),
         (("cents", "no-such-program"), "no program 'no-such-program'"),
     ):
