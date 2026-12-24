@@ -55,6 +55,34 @@ repeats it.
 [test_traps.py](../test_traps.py) is one of this project's tests. It proves every line again on
 both systems, and fails when an answer changes. Nobody has measured macOS.
 
+## The same merges without constructicon-land
+
+`git worktree add`, `git merge` and your tests are the cheap way. We tried it with all 20 rows on
+Linux, first with the commands as they are here, then with every command changed to `uv run`:
+
+| How the merge is tested | Broken ones that land | Good ones refused | Seconds |
+| --- | --- | --- | --- |
+| Merged in the developer's own folder | 5 | 0 | 0.6 |
+| In a new worktree, with the developer's environment | 7 | 3 | 0.6 |
+| In a new worktree, with a new environment made by hand | 0 | 0 | 2.0 |
+| `constructicon-land` | 5 | 1 | 6.5 |
+| With `uv run`, in the developer's own folder | 4 | 0 | 0.7 |
+| With `uv run`, in a new worktree | 2 | 1 | 2.0 |
+| With `uv run`, through `constructicon-land` | 1 | 1 | 5.1 |
+
+- The rows were chosen because they fool `constructicon-land`, or could. Other rows would give
+  other numbers, so a small difference says nothing.
+- With a new environment for each merge, a worktree is as good a test, and some seconds faster.
+  `uv run` makes that environment. What `constructicon-land` adds is not a better verdict: it
+  tests each branch on top of those that landed before it, one after the other, and gives you
+  exactly the commit that passed.
+- All ways gave an answer for each merge. The seconds are the median of 28 merges, on a busy
+  computer, with tests that take almost no time.
+
+This was measured by hand, once, on 24 December 2026. No test repeats it.
+
+## What the list leaves open
+
 What this list does not say:
 
 - "Refused" is proven for that one merge only. Another merge with the same cause can still land.

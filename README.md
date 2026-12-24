@@ -87,6 +87,8 @@ For one branch, do that. This command helps when several branches are ready at o
   Here the second one waits, and is tested on top of the first.
 - The tests run in a new checkout of the merge, also when your project is installed in
   editable mode. In your own folder, a file that you never committed can make them pass.
+- The verdict itself is no better than that of the same tests in a new Git worktree with a new
+  environment. [We compared them](tests/e2e/traps/README.md#the-same-merges-without-constructicon-land).
 - A merge queue on your Git host does this for pull requests. For a team on several
   computers it is the better choice. This command needs no pull request and no server.
 
