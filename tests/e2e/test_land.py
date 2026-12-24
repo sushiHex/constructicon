@@ -325,6 +325,20 @@ def test_a_landing_that_the_developer_never_heard_of_is_delivered(shop: Shop, pa
     assert shop.merges() == [commit]
 
 
+def test_the_module_finishes_what_the_command_started(shop: Shop) -> None:
+    died = shop.land("cents", start=DIE_AT.format(
+        patch="import constructicon.runtime.walker as walker\n"
+              "walker.Walker._execute = lambda *_, **__: os._exit(9)"))
+    assert died.returncode == 9, died.stdout + died.stderr
+    argv = shop.argv("cents")
+    argv[2:4] = "-m", "constructicon.api.land"
+    done = subprocess.run(argv, cwd=shop.repo, env=shop.env, text=True, stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=240)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Finishing the run that was interrupted." in done.stdout
+    assert len(shop.merges()) == 1
+
+
 def test_a_landing_with_a_narrow_check_does_not_answer_for_a_wider_one(shop: Shop) -> None:
     shop.branch("work", {"price.py": PRICE.format(4), "narrow.py": "import price\n"})
     assert shop.land("work", sys.executable, "narrow.py").returncode == 0
@@ -466,6 +480,19 @@ def test_a_uv_project_is_not_tested_without_its_environment(shop: Shop) -> None:
     assert done.returncode == 2 and "Start with: uv run constructicon-land" in done.stderr
 
 
+@pytest.mark.parametrize("lock", ["uv.lock", "no.lock"])
+def test_the_environment_of_the_project_is_used_when_none_is_active(shop: Shop, lock: str) -> None:
+    shop.commit({lock: "version = 1\n"})
+    venv.create(shop.repo / ".venv", with_pip=False)
+    packages = next((shop.repo / ".venv").glob("**/site-packages"))
+    (packages / "only_there.py").write_text("")
+    shop.env = {name: value for name, value in shop.env.items()
+                if name not in ("VIRTUAL_ENV", "CONDA_PREFIX")}
+    done = shop.land("cents", "python", "-c", "import only_there, price")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "No environment is active, so this uses " in done.stdout, done.stdout
+
+
 def test_the_command_is_not_tried_in_the_folder_of_the_developer(shop: Shop) -> None:
     shop.branch("own", {"own.py": "import price\nopen('ran.txt', 'w').close()\n"})
     shop.git("merge", "-q", "own")
@@ -524,6 +551,20 @@ def test_the_command_takes_the_branch_and_writes_no_other_reference(shop: Shop) 
     assert landed.returncode == 0 and "\nLanded on " in landed.stdout, landed.stdout
     assert shop.git("for-each-ref", "refs/heads") == heads
     assert shop.git("rev-parse", "refs/constructicon/main") == shop.merges()[0]
+
+
+@pytest.mark.parametrize(("written", "reason"), [
+    ("\u276f two\r\nshould cost 6".encode(), "\u276f two\nshould cost 6"),
+    (b"\x90 two should cost 6", " two should cost 6"),  # Not in the code page of Windows either.
+], ids=["utf-8", "not-utf-8"])
+def test_the_reason_of_a_refusal_is_readable_in_any_encoding(
+    shop: Shop, written: bytes, reason: str,
+) -> None:
+    shop.env["PYTHONIOENCODING"] = "utf-8"
+    done = shop.land("cents", sys.executable, "-c",
+                     f"import os, price; os.write(1, {written!r}); raise SystemExit(3)")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert reason in done.stdout, done.stdout
 
 
 def test_changed_files_that_no_check_runs_are_named_or_refused(shop: Shop) -> None:

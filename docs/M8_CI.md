@@ -247,8 +247,8 @@ so these stable contexts are emitted for both code and documentation changes.
 
 Every `verify` shard collects the whole suite and all four must agree. Each one
 divides the collected test files into the same four shares and runs its own with
-`uv run verify --shard K/4`. It publishes a receipt only if pytest passed and
-exactly that share ran. The receipt holds the number of tests, the number of
+`uv run python -m constructicon._verify --shard K/4`. It publishes a receipt only
+if pytest passed and exactly that share ran. The receipt holds the number of tests, the number of
 shares and a digest of the sorted test names in all four shares.
 `verify-complete` refuses a missing or different receipt and names the shard.
 Equal receipts mean that the shards divided the same tests in the same way. They

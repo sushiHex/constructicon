@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -516,6 +517,19 @@ def test_snapshot_accepts_ordinary_candidate_with_attributes_and_modes(
     finally:
         authority.discard_snapshot(snapshot)
     assert _snapshot_dirs(authority, tmp_path) == []
+
+
+def test_a_snapshot_is_as_new_as_a_clone(authority: GitAuthority) -> None:
+    """Regression: with the date of the commit, make kept a build of older sources."""
+    begun = int(time.time()) - 1  # A file system may round the time down.
+    candidate = _commit_files(authority, "dated", {"rate.c": "int rate;\n"})
+    snapshot = authority.read_snapshot(candidate)
+    try:
+        dates = {path.name: path.stat().st_mtime for path in Path(snapshot.path).rglob("*")}
+        assert {"rate.c", "calc.py"} <= dates.keys()
+        assert min(dates.values()) >= begun, dates
+    finally:
+        authority.discard_snapshot(snapshot)
 
 
 def test_snapshot_archive_is_disk_backed_even_with_a_relative_workspace_root(

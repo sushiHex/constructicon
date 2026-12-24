@@ -7,11 +7,13 @@ interpreter, and run the full code gate:
 
 ```bash
 uv sync --dev --python 3.11
-PYTHONIOENCODING=utf-8 uv run verify   # ruff + mypy --strict + import-linter + pytest
+# ruff + mypy --strict + import-linter + pytest
+PYTHONIOENCODING=utf-8 uv run python -m constructicon._verify
 ```
 
-In PowerShell, use `$env:PYTHONIOENCODING = "utf-8"` and then `uv run verify`. A
-test that is skipped locally leaves that behaviour unverified.
+In PowerShell, use `$env:PYTHONIOENCODING = "utf-8"` and then
+`uv run python -m constructicon._verify`. A test that is skipped locally leaves
+that behaviour unverified.
 
 CI runs this command for code changes. A pull request divides it over four
 shards: each collects the whole suite, and [all four must agree](M8_CI.md#stable-merge-checks).
@@ -25,7 +27,8 @@ The root pytest bootstrap checks that `constructicon` resolves to this
 checkout's `src/constructicon/__init__.py` before importing test fixtures or
 collecting tests. A reused editable environment pointing at another worktree,
 or a missing package, refuses with the expected and resolved locations. From
-the intended checkout, use `PYTHONIOENCODING=utf-8 uv run --no-active verify`
+the intended checkout, use
+`PYTHONIOENCODING=utf-8 uv run --no-active python -m constructicon._verify`
 with no foreign `UV_PROJECT_ENVIRONMENT` or `PYTHONPATH` override. This uses
 the checkout's own environment; the check never changes import paths or
 reinstalls packages. The earlier lint, types and layer stages still run.
@@ -33,7 +36,7 @@ Ordinary imports and deliberate wheel/subprocess import tests are unaffected.
 
 If a full pytest run stops without an assertion summary, preserve its output
 and the numeric child return code; the cause remains unknown until evidence
-establishes it. `verify` reports each failed stage's exact child `returncode`
+establishes it. The code gate reports each failed stage's exact child `returncode`
 while still finishing all stages and exiting 1. For one diagnostic full-suite
 run, use existing pytest verbose output to retain collected counts, completed
 tests, and the last started test. In Git Bash (including on Windows), from the

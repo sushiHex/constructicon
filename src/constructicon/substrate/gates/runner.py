@@ -20,6 +20,7 @@ never clean success (I4). Output is bounded inline with a truncation marker
 from __future__ import annotations
 
 import contextlib
+import locale
 import os
 import signal
 import subprocess
@@ -107,12 +108,12 @@ class GateRunner:
                     [*spec.argv[:3], "--version"] if spec.argv[1:2] == ("-m",) else
                     [spec.argv[0], "--version"],
                     capture_output=True,
-                    text=True,
                     check=False,
                     timeout=30,
                     cwd=empty,
                 )
-            versions[spec.name] = probe.stdout.strip()[:200] or probe.stderr.strip()[:200]
+            versions[spec.name] = (
+                _text(probe.stdout).strip()[:200] or _text(probe.stderr).strip()[:200])
         return digest(
             "check-set",
             2,
@@ -196,6 +197,7 @@ class GateRunner:
                                detail=f"the merge has no program {argv[0]!r}",
                                elapsed_s=time.monotonic() - started)
         env.update(
+            PWD=os.path.abspath(snapshot.path),  # The caller's names the caller's folder.
             PYTHONDONTWRITEBYTECODE="1",
             TMPDIR=tmp_dir,
             # What the usual tools would write into the tree, which no check may change.
@@ -214,7 +216,6 @@ class GateRunner:
                 pass_fds=() if os.name == "nt" else (snapshot.claim.fileno(),),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
                 start_new_session=True,  # the whole gate process tree is ours
             )
         except FileNotFoundError as exc:
@@ -232,7 +233,7 @@ class GateRunner:
             return CheckResult(
                 name=spec.name,
                 status="timeout",
-                detail=_bounded(f"timed out after {spec.timeout_s}s\n{partial or ''}"),
+                detail=_bounded(f"timed out after {spec.timeout_s}s\n{_text(partial)}"),
                 elapsed_s=time.monotonic() - started,
             )
         except BaseException:  # An interrupted gate does not leave its check behind.
@@ -242,7 +243,7 @@ class GateRunner:
         return CheckResult(
             name=spec.name,
             status="passed" if process.returncode == 0 else "failed",
-            detail=_bounded(output or ""),
+            detail=_bounded(_text(output)),
             elapsed_s=elapsed,
         )
 
@@ -378,6 +379,15 @@ def with_suppress_kill(pid: int) -> None:
     sigkill = cast(int, signal.__dict__["SIGKILL"])
     with contextlib.suppress(ProcessLookupError, PermissionError):
         killpg(getpgid(pid), sigkill)
+
+
+def _text(output: bytes) -> str:
+    """What a program wrote. It does not name its encoding: UTF-8, or else the computer's."""
+    try:
+        text = output.decode()
+    except UnicodeDecodeError:
+        text = output.decode(locale.getencoding(), errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _bounded(text: str) -> str:

@@ -7,8 +7,8 @@ the package directory, so a new entry there fails here until a contract names it
 What they do not cover: imports written in ``constructicon/api/__init__.py``
 itself (it is the package, not a child, and naming the package as a source would
 include the adapter), and anything import-linter's own semantics decide, such as
-how a listed package covers its descendants. ``lint-imports`` in ``uv run verify``
-is the enforcement; this file only keeps its lists complete.
+how a listed package covers its descendants. ``lint-imports`` in
+``constructicon._verify`` is the enforcement; this file only keeps its lists complete.
 """
 
 from __future__ import annotations

@@ -77,7 +77,13 @@ def test_base_wheel_ships_the_cli_and_requires_mcp_only_under_its_extra(tmp_path
     assert not any(line.startswith("mcp") for line in unconditional)
     assert [line for line in requirements if line.startswith("mcp")] == under_mcp_extra
     assert "Provides-Extra: mcp" in metadata
-    assert "constructicon-mcp = constructicon.api.mcp.__main__:main" in entry_points
+    # Exactly these: an install fails where another tool already has a command of the same name.
+    assert entry_points.split("\n") == [
+        "[console_scripts]",
+        "constructicon-land = constructicon.api.land:main",
+        "constructicon-mcp = constructicon.api.mcp.__main__:main",
+        "",
+    ]
 
 
 def test_missing_mcp_extra_exits_with_repair_and_without_chaining(

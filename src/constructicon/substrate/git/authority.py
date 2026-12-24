@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
@@ -497,8 +498,13 @@ class GitAuthority:
                 # Windows needs a privilege to create a link. Git writes the
                 # link's text to a file there, and so does this export.
                 links = [m for m in archive if os.name == "nt" and m.issym()]
+                # New files, as in a clone. With the date of the commit, any older build
+                # that a check can find would look newer than its sources.
+                now = time.time()
                 archive.extractall(
-                    dest, members=[m for m in archive if m not in links], filter="data")
+                    dest, members=[m for m in archive if m not in links],
+                    filter=lambda member, path: tarfile.data_filter(
+                        member, path).replace(mtime=now, deep=False))
                 for link in links:
                     file = tarfile.data_filter(tarfile.TarInfo(link.name), str(dest))
                     text = link.linkname.encode(archive.encoding or "utf-8", "surrogateescape")

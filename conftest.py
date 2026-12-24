@@ -20,7 +20,8 @@ if _actual != _expected.resolve():
     raise pytest.UsageError(
         "constructicon source mismatch: "
         f"expected {_expected}; resolved {_actual if _actual is not None else 'missing'}. "
-        "From this checkout, use its own environment: uv run --no-active verify. "
+        "From this checkout, use its own environment: "
+        "uv run --no-active python -m constructicon._verify. "
         "Remove a foreign UV_PROJECT_ENVIRONMENT or PYTHONPATH override first."
     )
 
