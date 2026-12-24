@@ -256,7 +256,7 @@ def test_the_list_says_what_became_of_every_landing(shop: Shop) -> None:
     rows = [line[14:] for line in said.splitlines()]
     at = {name: shop.git("rev-parse", name)[:12] for name in ("cents", "basket", "euros")}
     assert rows[0] == f"landed, waits for main  {at['cents']} (cents) change", said
-    assert rows[1].endswith("-m pytest -q -p no:cacheprovider")
+    assert "...: passed: 1 passed in " in rows[1], said
     assert rows[2].startswith(f"refused                 {at['basket']} (basket)  [2Jred xxx")
     assert "...: failed: FAILED test_basket.py::test_total - " in rows[3], said
     assert rows[3].endswith("assert 600 == 6"), said
@@ -627,7 +627,8 @@ def test_the_first_screen_of_the_readme_does_what_it_says(tmp_path: Path) -> Non
                           errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
                           timeout=240)
     said = done.stdout
-    assert said.index("Landed on ") < said.index("python checks.py: failed"), said + done.stderr
+    assert said.index("python checks.py: passed\n") < said.index("Landed on ") < said.index(
+        "python checks.py: failed\n"), said + done.stderr
     for line in ("AssertionError: two should cost 6 dollars", "exit 1", "Git accepts it",
                  "Not landed. This command changed none of your branches or files."):
         assert line in said, said + done.stderr

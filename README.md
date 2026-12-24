@@ -4,8 +4,8 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**Two branches can each pass their tests, merge without a conflict, and still break
-together.** `constructicon-land` lands a branch only if the exact merge passes your tests.
+**Several agents finish at the same time, and none of them tested its work together with
+the others'.** `constructicon-land` lands a branch only if the exact merge passes your tests.
 
 ```bash
 uv tool install git+https://github.com/sushiHex/constructicon
@@ -54,6 +54,8 @@ constructicon-land basket -- python checks.py
 The first branch lands. You get the tested merge, and the command to take it:
 
 ```text
+python checks.py: passed
+
 Landed on refs/constructicon/main: 5f0c…
 main has not moved. Its owner takes exactly the tested commit with:
 
@@ -69,6 +71,9 @@ AssertionError: two should cost 6 dollars
 
 Not landed. This command changed none of your branches or files.
 ```
+
+Such a break is rare. In the history of one of our projects, 27 pairs of branches that were
+open together merged without a conflict, and the tests passed for all 27.
 
 ## Why not just merge and run the tests?
 
@@ -124,7 +129,7 @@ look while others run. After the two branches of the shop above, it says:
 
 ```text
 23 Dec 21:48  landed, waits for main  d4efe3f6b314 (cents) Prices in cents
-              python checks.py
+              python checks.py: passed
 23 Dec 21:48  refused                 2299d8d93ba2 (basket) Baskets
               python checks.py: failed: AssertionError: two should cost 6 dollars
 
@@ -161,14 +166,15 @@ them, and all 5 tests pass.
   so a test can get its settings, or the path of its data, from one.
 - Your tests cannot write into the project's folder, where a new file could change what is
   tested. A test that makes a `test.db` there is refused. Pytest's `tmp_path` works.
-- The check runs in a folder that is not a Git repository, so a test that calls Git on your
-  project fails there.
+- The check runs in a folder that is not a Git repository. A test that calls Git on your
+  project fails there, or skips itself and proves nothing. A landing shows the last line of
+  your command, where most test programs say how many tests they skipped.
 - A landing is a merge commit without a signature. If your project wants a linear
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - Submodules and shallow clones are not supported.
-- It keeps its state in `.constructicon/land` in your home folder, and the landed
-  commits under `refs/constructicon/` in your repository.
+- It keeps its state in `.constructicon/land` in your home folder, with your commands and
+  their output, and the landed commits under `refs/constructicon/` in your repository.
 
 This is a developer preview. If it refuses a good branch, please
 [open an issue](https://github.com/sushiHex/constructicon/issues/new/choose).

@@ -222,15 +222,30 @@ async def _land(state: Path, authority: Path, target: str, candidate: str,
     return landing
 
 
+def _cut(text: str, width: int) -> str:
+    return text if len(text) <= width else f"{text[:width - 3]}..."
+
+
+def _short(name: str, status: str, detail: str) -> str:
+    """A check in one line. Its last line says how many tests it skipped. For one that did
+    not pass, that is the last line of the form "what: why"."""
+    lines = [line.strip() for line in detail.splitlines() if line.strip()]
+    told = [line for line in lines if status != "passed" and re.search(
+        r"[^\d\s]:\s*\S", line)]  # Not a time of day.
+    return ": ".join((_cut(name, 40), status, *(told or lines)[-1:]))
+
+
 def _show(landing: Landing) -> None:
-    """Say what the checks found. A pass has nothing to say, unless it names idle files."""
+    """Say what the checks found."""
     # A check that could not run says nothing about the files that it did not reach.
     broken = tuple(check for check in landing.checks
                    if check[0] == "packages" or check[1] == "infrastructure_error")
     for name, status, detail in broken or landing.checks:
         if status != "passed":
             print(f"\n{name}: {status}\n{detail.strip()}")
-        elif name == "changed-files" and detail:
+        elif name != "changed-files":
+            print(f"\n{_short(name, status, detail)}")
+        elif detail:
             print(f"\nNote: these changed Python files were {detail.strip()}")
 
 
@@ -304,21 +319,10 @@ def _places() -> tuple[Path, Path, Path]:
         f"{name[:24]}-{hashlib.sha256(str(common).encode()).hexdigest()[:8]}")
 
 
-def _cut(text: str, width: int) -> str:
-    return text if len(text) <= width else f"{text[:width - 3]}..."
-
-
 def _row(text: str) -> None:
     """Print one line of the terminal, whatever a name or an output contains."""
     text = "".join(char if char.isprintable() else " " for char in text)
     print(_cut(text, shutil.get_terminal_size((100, 24)).columns))
-
-
-def _why(name: str, status: str, detail: str) -> str:
-    """A check that did not pass, and the last line of it that has the form "what: why"."""
-    lines = [line.strip() for line in detail.splitlines() if line.strip()] or [""]
-    told = [line for line in lines if re.search(r"[^\d\s]:\s*\S", line)]  # Not a time of day.
-    return f"{_cut(name, 40)}: {status}: {(told or lines)[-1]}"
 
 
 def _list() -> int:
@@ -346,7 +350,7 @@ def _list() -> int:
         made = dict(journal.run_inputs(run.run_id) or {})
         for event in journal.events(run.run_id, limit=sys.maxsize):
             if event.kind == "NodeFailed" and event.payload:
-                made["failure"] = _why("the run", "failed", str(event.payload.get("error")))
+                made["failure"] = _short("the run", "failed", str(event.payload.get("error")))
             elif event.kind == "NodeCompleted" and event.path and (
                     done := journal.checkpoint(run.run_id, event.path)):
                 made |= {name: output.payload for name, output in done.outputs.items()}
@@ -375,7 +379,7 @@ def _list() -> int:
             elif "landing" in made:
                 landing = Landing.model_validate(made["landing"])
                 bad = [check for check in landing.checks if check[1] != "passed"]
-                why = _why(*bad[0]) if bad else "".join(name for name, _, _ in landing.checks[:1])
+                why = "".join(_short(*check) for check in (bad or landing.checks)[:1])
                 if landing.commit:
                     verdict = where(made["evaluation"]["subject"]["target_ref"], landing.commit)
                 elif bad and all(status != "infrastructure_error" for _, status, _ in bad):
