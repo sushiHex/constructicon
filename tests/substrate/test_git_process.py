@@ -210,6 +210,14 @@ async def test_git_parser_limits_are_present_in_the_actual_child_before_parsing(
     ]
 
 
+async def test_the_threads_of_trusted_git_do_not_grow_with_the_processors(tmp_path):
+    # Each one reserves address space, and the limit does not grow. With 32 processors Git
+    # could not start its threads (#680).
+    threads = await GitProcess(shutil.which("git"), ProcessLimits()).run(
+        "config", "--get", "pack.threads", cwd=tmp_path)
+    assert 1 <= int(threads) <= 4
+
+
 @LINUX
 async def test_actual_git_process_inherits_the_same_guard_inode(tmp_path, monkeypatch):
     native_spawn = asyncio.create_subprocess_exec
