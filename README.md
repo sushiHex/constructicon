@@ -63,7 +63,7 @@ main has not moved. Its owner takes exactly the tested commit with:
 The second does not land, although `git merge` would take it:
 
 ```text
-check: failed
+python checks.py: failed
 ...
 AssertionError: two should cost 6 dollars
 
@@ -114,8 +114,22 @@ each other, and each branch is tested on top of the ones that landed before it. 
 you want them, look at them and take them all at once, in the folder that has `main`:
 
 ```bash
-git log --oneline main..refs/constructicon/main
+constructicon-land --list
 git merge --ff-only refs/constructicon/main
+```
+
+The list has every landing of this repository, the newest last, with its command. You can
+look while others run. After the two branches of the shop above, it says:
+
+```text
+23 Dec 21:48  landed, waits for main  d4efe3f6b314 (cents) Prices in cents
+              python checks.py
+23 Dec 21:48  refused                 2299d8d93ba2 (basket) Baskets
+              python checks.py: failed: AssertionError: two should cost 6 dollars
+
+main has not moved. Its owner takes exactly the tested commit with:
+
+    git merge --ff-only 15b40b1ad2a7cde32023250a11f67f006a83a07e
 ```
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any

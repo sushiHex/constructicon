@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shlex
 import shutil
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import time
 import venv
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -107,10 +109,36 @@ class Shop:
             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
             timeout=240)
 
-    def drop(self, start: str = START) -> subprocess.CompletedProcess[str]:
+    def typed(self, *argv: str, start: str = START) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-B", "-c", start, "--drop"], cwd=self.repo, env=self.env, text=True,
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=240)
+            [sys.executable, "-B", "-c", start, *argv], cwd=self.repo, env=self.env, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=240)
+
+    def drop(self, start: str = START) -> subprocess.CompletedProcess[str]:
+        return self.typed("--drop", start=start)
+
+    def listed(self) -> str:
+        done = self.typed("--list")
+        assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout
+
+    @contextlib.contextmanager
+    def held(self, *argv: str) -> Iterator[subprocess.Popen[bytes]]:
+        """The command, from the start of its check until the block lets the check end."""
+        held = Path(self.env["HELD"])
+        held.write_text("")
+        process = subprocess.Popen(
+            [sys.executable, "-B", "-c", START, *argv], cwd=self.repo, env=self.env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 120
+            while not held.with_suffix(".started").exists():
+                assert process.poll() is None and time.monotonic() < deadline
+                time.sleep(0.05)
+            yield process
+        finally:
+            held.unlink()  # The check outlives its command for a moment.
 
     def merges(self) -> list[str]:
         """The merge commits that the private repository has on its main branch."""
@@ -182,32 +210,103 @@ def test_a_repeated_landing_and_a_second_worktree_share_one_history(shop: Shop) 
         os.name == "nt", reason="Windows sends Ctrl+C to a whole console")),
 ])
 def test_a_command_that_dies_in_its_check_finishes_the_same_run(shop: Shop, ending: str) -> None:
-    held = Path(shop.env["HELD"])
-    held.write_text("")
-    process = subprocess.Popen(shop.argv("cents"), cwd=shop.repo, env=shop.env,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL)
-    try:
-        deadline = time.monotonic() + 120
-        while not held.with_suffix(".started").exists():
-            assert process.poll() is None and time.monotonic() < deadline
-            time.sleep(0.05)
+    with shop.held("cents", "--", *CHECK) as process:
         if ending == "kill":
             process.kill()
             process.wait()
         else:
             process.send_signal(signal.SIGINT)
             assert process.wait(30) == 130
-            check = int(held.with_suffix(".started").read_text())
+            check = int(Path(shop.env["HELD"]).with_suffix(".started").read_text())
+            deadline = time.monotonic() + 120
             while Path("/proc", str(check)).exists():  # Its check goes with it.
                 assert time.monotonic() < deadline
                 time.sleep(0.05)
-    finally:
-        held.unlink()  # The check outlives its command for a moment.
     done = shop.land("cents")
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Finishing the run that was interrupted." in done.stdout
     assert len(shop.merges()) == 1
+
+
+def test_the_list_says_what_became_of_every_landing(shop: Shop) -> None:
+    assert shop.listed() == "Nothing has landed here.\n"
+    assert not (shop.root / ".constructicon").exists()
+    shop.branch("euros", {"price.py": PRICE.format(4)})
+    shop.git("switch", "-q", "basket")
+    shop.git("commit", "-q", "--amend", "-m", "\x1b[2Jred\t" + "x" * 500)
+    shop.git("switch", "-q", "main")
+    outside = sys.executable, str(shop.repo / "test_price.py")
+    assert [shop.land(*typed).returncode for typed in (
+        ("cents",), ("basket",), ("euros",), ("basket", *outside))] == [0, 1, 1, 2]
+    state, = shop.root.glob(".constructicon/land/*")
+
+    def everything() -> dict[object, object]:
+        return {"ours": shop.git("for-each-ref"), "journal": (state / "journal.db").read_bytes(),
+                "its": shop.git("for-each-ref", cwd=state / "authority.git"),
+                # Its readers may leave SQLite's own two files, which hold nothing new.
+                **dict.fromkeys(set(state.rglob("*")) - set(state.glob("journal.db-*")))}
+
+    before = everything()
+    shop.env["COLUMNS"] = "400"
+    said = shop.listed()
+    after = everything()
+    assert [name for name in before.keys() | after if before.get(name, 0) != after.get(name, 0)
+            ] == []
+    assert "\x1b" not in said and max(map(len, said.splitlines())) == 400
+    rows = [line[14:] for line in said.splitlines()]
+    at = {name: shop.git("rev-parse", name)[:12] for name in ("cents", "basket", "euros")}
+    assert rows[0] == f"landed, waits for main  {at['cents']} (cents) change", said
+    assert rows[1].endswith("-m pytest -q -p no:cacheprovider")
+    assert rows[2].startswith(f"refused                 {at['basket']} (basket)  [2Jred xxx")
+    assert "...: failed: FAILED test_basket.py::test_total - " in rows[3], said
+    assert rows[3].endswith("assert 600 == 6"), said
+    assert rows[4] == f"refused                 {at['euros']} (euros) change"
+    assert rows[5].endswith("CONFLICT (content): Merge conflict in price.py")
+    assert rows[6].startswith(f"nothing decided         {at['basket']} (basket)")
+    assert "...: infrastructure_error: refused: these checks would not" in rows[7], said
+    git, *take = shlex.split(said.splitlines()[-1])
+    assert git == "git" and len(rows) == 12, said
+    shop.git(*take)
+    shop.git("branch", "-qD", "euros")
+    taken = shop.listed()
+    assert "  landed, in main  " in taken and "git merge" not in taken, taken
+    assert f"  refused          {at['euros']} change\n" in taken, taken
+
+
+def test_the_list_never_offers_what_cannot_be_taken(shop: Shop) -> None:
+    died = shop.land("cents", start=DIE_AT.format(patch="land._report = lambda *_: os._exit(9)"))
+    assert died.returncode == 9, died.stdout + died.stderr
+    lost = shop.listed()  # It landed, and the developer's repository does not have it.
+    assert "  interrupted  " in lost and "git merge" not in lost, lost
+    assert shop.land("cents").returncode == 0
+    waits = shop.listed()
+    assert "  landed, waits for main  " in waits and "  already landed  " in waits, waits
+    assert "git merge --ff-only" in waits
+    shop.commit({"note.txt": "work on main\n"})
+    moved = shop.listed()
+    assert "main got other commits." in moved and "git merge" not in moved, moved
+    assert "Dropped." in shop.drop().stdout
+    dropped = shop.listed()
+    assert "  landed, dropped  " in dropped, dropped
+    assert "waits" not in dropped and "git merge" not in dropped, dropped
+
+
+def test_the_list_does_not_wait_for_the_landing_that_it_shows(shop: Shop) -> None:
+    shop.git("branch", "develop")
+    argv = "cents", "--onto", "develop", "--", *CHECK
+    with shop.held(*argv) as process:
+        time.sleep(land.LEASE_TTL_S)  # No heartbeat comes while a check runs.
+        running = shop.listed()
+        assert process.poll() is None and "  running  " in running, running
+        process.kill()
+        process.wait()
+        died = shop.listed()
+    assert "  interrupted  " in died, died
+    done = shop.typed(*argv)
+    assert done.returncode == 0, done.stdout + done.stderr
+    waits = shop.listed()
+    assert "  landed, waits for develop  " in waits, waits
+    assert waits.splitlines()[-1] == done.stdout.splitlines()[-1], waits
 
 
 @pytest.mark.parametrize("patch", [
@@ -487,7 +586,7 @@ def test_the_first_screen_of_the_readme_does_what_it_says(tmp_path: Path) -> Non
                           errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
                           timeout=240)
     said = done.stdout
-    assert said.index("Landed on ") < said.index("check: failed"), said + done.stderr
+    assert said.index("Landed on ") < said.index("python checks.py: failed"), said + done.stderr
     for line in ("AssertionError: two should cost 6 dollars", "exit 1", "Git accepts it",
                  "Not landed. This command changed none of your branches or files."):
         assert line in said, said + done.stderr

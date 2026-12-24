@@ -22,22 +22,27 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import functools
 import hashlib
 import os
+import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from constructicon.api.system import DEFAULT_ROOT_GRANTS, Constructicon, git_world
 from constructicon.core.address import GitSha, RunId
 from constructicon.core.component import CapabilityRequirement
+from constructicon.core.control import RunRecord
 from constructicon.core.errors import AdmissionError, ContractViolation
 from constructicon.core.gates import MergeEvaluation
 from constructicon.core.grants import Posture
@@ -99,9 +104,9 @@ async def merge(
     return Landing(outcome="landed", commit=receipt.external_reference, checks=checks)
 
 
-def _git(folder: Path, *argv: str, no: str | None = None) -> str:
+def _git(folder: Path, *argv: str, no: str | None = None, given: str = "") -> str:
     """What Git printed. ``no`` is the answer for the exit code 1."""
-    done = subprocess.run(["git", *argv], cwd=folder, stdin=subprocess.DEVNULL,
+    done = subprocess.run(["git", *argv], cwd=folder, input=given,
                           capture_output=True, encoding="utf-8", errors="replace", check=False)
     if done.returncode == 1 and no is not None:
         return no
@@ -166,11 +171,11 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
 
 
 async def _land(state: Path, authority: Path, target: str, candidate: str,
-                check: tuple[str, ...]) -> Landing:
+                check: CheckSpec) -> Landing:
     journal = SqliteJournal(state / "journal.db")
     world = git_world(
         journal=journal, repo_path=authority, workspaces_root=state / "ws", target_ref=target,
-        checks=(CheckSpec("check", check, CHECK_TIMEOUT_S),), changes_must_run=True)
+        checks=(check,), changes_must_run=True)
     system = Constructicon(
         journal=journal, capabilities=world.capabilities, catalog=world.catalog,
         effects=world.effects, lease_ttl_s=LEASE_TTL_S, heartbeat_interval_s=1.0,
@@ -248,14 +253,25 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
     print(f"\n{landing.outcome.capitalize()} on refs/constructicon/{branch}: {commit}")
     if landing.outcome == "landed":
         print("Note: a pass does not prove that the tests cover what is new.")
-    if not _contains(repo, target, commit):
-        print(f"\n{branch} has not moved. Its owner takes exactly the tested commit with:\n")
-        # Git moves a branch only from the folder that has it, if there is one.
-        folder = _git(repo, "for-each-ref", "--format=%(worktreepath)", target)
-        there = f'-C "{folder}" ' if folder and Path(folder) != repo else ""
-        print(f"    git {there}merge --ff-only {commit}" if folder else
-              f"    git fetch . {commit}:{branch}")
+    _take(repo, target, commit)
     return 0
+
+
+def _take(repo: Path, target: str, commit: str) -> None:
+    """Print the command that brings a landing to the developer's branch, if it waits."""
+    branch = target.removeprefix("refs/heads/")
+    if _contains(repo, target, commit):
+        return
+    if not _contains(repo, commit, target):  # Git would refuse the command.
+        print(f"\n{branch} got other commits. The next landing checks them together with "
+              f"{commit[:12]}.")
+        return
+    print(f"\n{branch} has not moved. Its owner takes exactly the tested commit with:\n")
+    # Git moves a branch only from the folder that has it, if there is one.
+    folder = _git(repo, "for-each-ref", "--format=%(worktreepath)", target)
+    there = f'-C "{folder}" ' if folder and Path(folder) != repo else ""
+    print(f"    git {there}merge --ff-only {commit}" if folder else
+          f"    git fetch . {commit}:{branch}")
 
 
 def _program(authority: Path, merged: tuple[str, ...], name: str) -> str:
@@ -278,14 +294,116 @@ def _program(authority: Path, merged: tuple[str, ...], name: str) -> str:
     return found if os.path.dirname(name) else name
 
 
-def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
-    """Land the branch. Without one, drop the landings that wait."""
+def _places() -> tuple[Path, Path, Path]:
+    """The developer's folder, the Git folder of its repository, and our state for that."""
     repo = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel"))
     # The worktrees of a repository share its branches, so they share the lane too.
     common = Path(_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
     name = common.parent.name if common.name == ".git" else common.stem
-    state = Path.home() / ".constructicon" / "land" / (
+    return repo, common, Path.home() / ".constructicon" / "land" / (
         f"{name[:24]}-{hashlib.sha256(str(common).encode()).hexdigest()[:8]}")
+
+
+def _cut(text: str, width: int) -> str:
+    return text if len(text) <= width else f"{text[:width - 3]}..."
+
+
+def _row(text: str) -> None:
+    """Print one line of the terminal, whatever a name or an output contains."""
+    text = "".join(char if char.isprintable() else " " for char in text)
+    print(_cut(text, shutil.get_terminal_size((100, 24)).columns))
+
+
+def _why(name: str, status: str, detail: str) -> str:
+    """A check that did not pass, and the last line of it that has the form "what: why"."""
+    lines = [line.strip() for line in detail.splitlines() if line.strip()] or [""]
+    told = [line for line in lines if re.search(r"[^\d\s]:\s*\S", line)]  # Not a time of day.
+    return f"{_cut(name, 40)}: {status}: {(told or lines)[-1]}"
+
+
+def _list() -> int:
+    """Show every landing of this repository, the newest last. This changes nothing."""
+    repo, _, state = _places()
+    runs = []
+    if (state / "journal.db").exists():
+        journal = SqliteJournal(state / "journal.db")
+        if lane := lock_file(state / "lane.lock"):
+            lane.close()
+        runs = journal.run_records(limit=sys.maxsize)
+    if not runs:
+        print("Nothing has landed here.")
+        return 0
+    # A check holds up the heartbeat of its run, so only the lane says that somebody works.
+    begun = [run for run in runs if run.status in (RunStatus.PENDING, RunStatus.RUNNING)]
+    current = None if lane or not begun else max(
+        begun, key=lambda run: run.lease_expires_at or run.created_at)
+    refs = dict(line.split() for line in _git(
+        repo, "for-each-ref", "--format=%(refname) %(objectname)",
+        "refs/heads", "refs/constructicon").splitlines())
+
+    def recorded(run: RunRecord) -> dict[str, Any]:
+        """The inputs and outputs of a run by their names, and why it failed."""
+        made = dict(journal.run_inputs(run.run_id) or {})
+        for event in journal.events(run.run_id, limit=sys.maxsize):
+            if event.kind == "NodeFailed" and event.payload:
+                made["failure"] = _why("the run", "failed", str(event.payload.get("error")))
+            elif event.kind == "NodeCompleted" and event.path and (
+                    done := journal.checkpoint(run.run_id, event.path)):
+                made |= {name: output.payload for name, output in done.outputs.items()}
+        return made
+
+    @functools.cache
+    def merges(folder: Path, ref: str) -> set[str]:
+        return set(_git(folder, "rev-list", "--merges", ref).split())
+
+    def where(target: str, commit: str) -> str:
+        branch = target.removeprefix("refs/heads/")
+        for folder, ref, said in (
+                (repo, target, f"landed, in {branch}"),
+                (repo, f"refs/constructicon/{branch}", f"landed, waits for {branch}"),
+                (state / "authority.git", target, "interrupted")):  # Before its delivery.
+            if (folder != repo or ref in refs) and commit in merges(folder, ref):
+                return said
+        return "landed, dropped"
+
+    rows = []
+    with ThreadPoolExecutor() as pool:  # Each read opens the journal again, which is slow.
+        for run, made in zip(runs, pool.map(recorded, runs), strict=True):
+            verdict, why = "nothing decided", made.get("failure", "")
+            if run in begun:
+                verdict = "running" if run == current else "interrupted"
+            elif "landing" in made:
+                landing = Landing.model_validate(made["landing"])
+                bad = [check for check in landing.checks if check[1] != "passed"]
+                why = _why(*bad[0]) if bad else "".join(name for name, _, _ in landing.checks[:1])
+                if landing.commit:
+                    verdict = where(made["evaluation"]["subject"]["target_ref"], landing.commit)
+                elif bad and all(status != "infrastructure_error" for _, status, _ in bad):
+                    verdict = "refused"
+                elif not bad and landing.outcome == "already landed":
+                    verdict = landing.outcome
+            rows.append((run, verdict, why, str(made["candidate"])))
+    subjects = dict(line.partition(" ")[::2] for line in _git(
+        repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
+        "--format=%H %s", "--stdin", given="\n".join(row[3] for row in rows)).split("\n"))
+    wide = max(len(row[1]) for row in rows)
+    for run, verdict, why, commit in rows:
+        names = ", ".join(ref.removeprefix("refs/heads/") for ref, at in refs.items()
+                          if at == commit and ref.startswith("refs/heads/"))
+        _row(f"{run.created_at.astimezone():%d %b %H:%M}  {verdict:<{wide}}  {commit[:12]} "
+             f"{f'({_cut(names, 30)}) ' if names else ''}{subjects.get(commit, '')}")
+        if why:
+            _row(f"{'':14}{why}")
+    for ref, commit in refs.items():
+        branch = ref.removeprefix("refs/constructicon/")
+        if branch != ref and f"refs/heads/{branch}" in refs:
+            _take(repo, f"refs/heads/{branch}", commit)
+    return 0
+
+
+def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
+    """Land the branch. Without one, drop the landings that wait."""
+    repo, common, state = _places()
     state.mkdir(parents=True, exist_ok=True)
     if (lane := lock_file(state / "lane.lock")) is None:
         print("Waiting for another landing in this repository.", flush=True)
@@ -310,7 +428,9 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...]) -> int:
               "The command runs as you, with no sandbox. Its output comes at the end.", flush=True)
         authority = state / "authority.git"
         tip = _prepare(state, common, target, base, candidate)
-        command = _program(authority, (candidate, tip, base), check[0]), *check[1:]
+        command = CheckSpec(  # Its name is what was typed. People read it in every answer.
+            subprocess.list2cmdline(check) if os.name == "nt" else shlex.join(check),
+            (_program(authority, (candidate, tip, base), check[0]), *check[1:]), CHECK_TIMEOUT_S)
 
         def land(commit: str) -> Landing:
             while (landing := asyncio.run(
@@ -358,14 +478,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         prog="constructicon-land", allow_abbrev=False,
         usage="constructicon-land BRANCH [--onto main] -- COMMAND ...\n"
-        "       constructicon-land --drop [--onto main]",
+        "       constructicon-land --drop [--onto main]\n"
+        "       constructicon-land --list",
         description="Land a branch only if the exact merge passes your tests.",
         epilog="The command runs as you, with no sandbox. Exit codes: 0 landed, 1 refused, "
                "2 nothing decided.")
     parser.add_argument("branch", nargs="?")
-    parser.add_argument("--onto", default="main", help="the branch to land on (default: main)")
+    parser.add_argument("--onto", help="the branch to land on (default: main)")
     parser.add_argument("--drop", action="store_true",
                         help="give up the landings that the --onto branch does not have yet")
+    parser.add_argument("--list", action="store_true",
+                        help="show every landing of this repository, and where it is now")
     argv = sys.argv[1:]
     mark = argv.index("--") if "--" in argv else len(argv)
     options, more = parser.parse_known_args(argv[:mark])
@@ -375,12 +498,14 @@ def main() -> None:
     check = check or tuple(more)  # "poetry run" takes the -- away.
     if options.drop and (options.branch or check):
         parser.error("--drop takes no branch and no command")
-    if not options.drop and not (options.branch and check):
+    if options.list and (options.drop or options.onto or options.branch or check):
+        parser.error("--list takes nothing else. It shows every landing of this repository")
+    if not (options.drop or options.list) and not (options.branch and check):
         parser.error("say which branch, and how to test the merge, for example: "
                      "my-branch -- python -m pytest -q")
     signal.signal(signal.SIGINT, _interrupt)
     try:
-        sys.exit(_run(options.branch, options.onto, check))
+        sys.exit(_list() if options.list else _run(options.branch, options.onto or "main", check))
     except (Unready, ContractViolation, AdmissionError, OSError) as exc:
         sys.stdout.flush()  # In a log, the reason comes before the advice.
         print(f"constructicon-land: {exc}", file=sys.stderr)
