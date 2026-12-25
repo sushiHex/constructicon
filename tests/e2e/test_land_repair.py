@@ -15,7 +15,7 @@ import pytest
 from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, _judges
 from constructicon.api.system import Constructicon
 from constructicon.substrate.journal.sqlite import SqliteJournal
-from tests.e2e.test_land import PRICE, REPO_ROOT, START, Shop
+from tests.e2e.test_land import CHECK, PRICE, REPO_ROOT, START, Shop
 
 SOON = ("from constructicon.api import land, repair\nrepair.CREW_TIMEOUT_S = 3\n"
         "if __name__ == '__main__':\n    land.main()")
@@ -111,6 +111,27 @@ write('mine.py', '')
     assert crews(shop) == "mine second " and "landed earlier" in "\n".join(said), said
     names = shop.git("ls-tree", "--name-only", "refs/constructicon/main").split()
     assert {"mine.py", "second.py"} < {*names} and "other.py" not in names
+
+
+def test_a_branch_that_moves_while_it_waits_is_repaired_as_it_was(shop: Shop) -> None:
+    shop.branch("mine", {"mine.py": "'bad'\n"})
+    asked = shop.git("rev-parse", "mine")
+    does = "assert 'mine.py' in said and 'late.py' not in said, said\nwrite('mine.py', '')"
+    with shop.held("cents", "--", *CHECK):
+        process = subprocess.Popen(
+            [sys.executable, "-B", "-c", START, *crew(shop, "mine", does), "--", *FITS],
+            cwd=shop.repo, env=shop.env, text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 120
+        while not [*shop.root.glob(".constructicon/land/*/waiting/*")]:
+            assert process.poll() is None and time.monotonic() < deadline
+            time.sleep(0.05)
+        shop.git("switch", "-q", "mine")
+        shop.commit({"late.py": "'bad'\n"})
+        shop.git("switch", "-q", "main")
+    said = process.communicate(timeout=240)[0]
+    assert process.returncode == 0, said
+    assert shop.git("rev-parse", "mine-repair~") == asked
 
 
 def test_the_crew_has_what_the_check_had_and_printed(shop: Shop) -> None:

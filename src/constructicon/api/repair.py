@@ -94,19 +94,19 @@ class Work(BaseModel, frozen=True):
         onto = () if self.onto == "main" else ("--onto", self.onto)
         return land._typed("constructicon-land", name, *options, *onto, "--", *self.check)
 
-    def land(self, what: str) -> tuple[int, str]:
+    def land(self, name: str) -> tuple[int, str]:
         """Type the ordinary command. Its tests see the environment, so that is as it was."""
-        name = self.branch if what == self.branch else self.name
         process = subprocess.Popen(
-            [sys.executable, "-X", "utf8", "-P", "-m", "constructicon.api.land", what, "--onto",
-             self.onto, "--", *self.check],
+            [sys.executable, "-X", "utf8", "-P", "-m", "constructicon.api.land", self.commit,
+             "--onto", self.onto, "--", *self.check],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         said = ""
         try:
             for line in process.stdout or ():
-                # It has the commit, and people want the name. The same command would have a crew.
+                # The name can be of a new commit soon, and people want to read it. The same
+                # command would have a crew.
                 text = SAME.sub(lambda same: f"{same[1]}: " + self.typed(
-                    name, *["--why"] * bool(same[2])), _text(line).replace(what, name))
+                    name, *["--why"] * bool(same[2])), _text(line).replace(self.commit, name))
                 print(text, end="", flush=True)
                 said += text
             code = process.wait()
@@ -188,7 +188,7 @@ async def judge(
     """Land the repair as any other branch. When it is refused, say whether a crew tries again."""
     if mended.code is not None:
         return {"work": mended, "again": False}
-    code, said = mended.land(mended.commit)
+    code, said = mended.land(mended.name)
     # A loop that ends while it wants to go on has no output.
     again = code == 1 and ctx.path.iterations[-1].index + 1 < ROUNDS
     if code == 0:

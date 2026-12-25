@@ -63,6 +63,8 @@ have one hash. Sonnet had tools only for files. Codex could also run commands, a
 - A second attack found changed tests in Rust and in browser code that landed with nobody looking,
   and ordinary comments that stopped a repair. The rule about blocks came from that. Of 421 small
   changes of program files in this history, it would stop 10 for a person.
+- A last look at the source found that a branch that moved while it waited gave the crew the refusal
+  of another commit. The command now stays with the commit that the branch had when it was typed.
 - Not solved: the rules know words, so an agent that wants to cheat can. A check with an ordinary
   name that the command starts indirectly, or a new module that hides one of the tests' own,
   lands. SIGKILL leaves the crew at work. A crew that leaves an empty nested repository or a
@@ -81,9 +83,10 @@ have one hash. Sonnet had tools only for files. Codex could also run commands, a
   text of `--list` had the same bytes as before the change, and took 43 seconds before and after.
 - In Edge the page reloaded by itself, kept its place and the unfolded list, and said after 10
   seconds without news that nobody rewrites it. Its policy refused nothing that it needs.
-- Not solved: each read of the journal proves all its runs again. So the first page, `--list` and
-  each landing get slower with every landing. One landing took about 5 seconds as number 10 and
-  about 25 as number 40, on a computer that was busy with other work.
+- Not solved: to open the journal proves all its runs, and that searches all attestations again for
+  each landing. It took 0.1 seconds with 8 landings and 2.3 with 42. So the first page, `--list`
+  and each landing get slower with every landing. One landing took about 5 seconds as number 10
+  and about 25 as number 40, on a computer that was busy with other work.
 - Not solved: a screen reader starts again when the page reloads.
 
 ## A bad branch is refused before the suite (#662)
