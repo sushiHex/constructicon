@@ -35,6 +35,11 @@ from urllib.request import url2pathname
 
 RULE = 3  # Part of the check-set hash. Raise it when a check would find something else.
 LOCKS = ("uv.lock", "poetry.lock", "pdm.lock")
+_CALLERS = ("PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "CONDA_PREFIX")
+# With these, uv would use a project or an environment that is not the merge's, install nothing,
+# or not see that uv.lock does not fit the project.
+_NOT_FOR_UV = ("VIRTUAL_ENV", "UV_PROJECT", "UV_PROJECT_ENVIRONMENT", "UV_WORKING_DIR",
+               "UV_WORKING_DIRECTORY", "UV_NO_PROJECT", "UV_NO_SYNC", "UV_FROZEN")
 
 # Runs in the caller's Python, which can be older than this one.
 _DESCRIBE = """
@@ -127,16 +132,11 @@ class GateEnvironment:
     def start(self, argv: tuple[str, ...],
               caller: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
         """The same command and variables, without a path into the caller's environment."""
-        env = {k: v for k, v in caller.items() if k not in (
-            "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "CONDA_PREFIX")}
+        env = _own_variables(caller)
         path = [p for p in caller.get("PATH", "").split(os.pathsep) if p and not any(
             _only_python(old) and _same(p, old) for old in self.scripts)]
         env["PATH"] = os.pathsep.join((str(self.python.parent), *path))
         env["VIRTUAL_ENV"] = str(self.python.parent.parent)
-        # A relative entry names a folder of the merge, because checks start there.
-        if own := [p for p in caller.get("PYTHONPATH", "").split(os.pathsep)
-                   if p and not Path(p).is_absolute()]:
-            env["PYTHONPATH"] = os.pathsep.join(own)
 
         rest = [self._moved(part) for part in argv[1:]]
         program, name = Path(argv[0]), _name(argv[0])
@@ -177,10 +177,7 @@ class GateEnvironment:
                 for old in self.scripts):
             raise Unprovable(f"the command names the caller's environment in {part[:200]!r}. "
                              "Name the program alone, or use: python -m <module>")
-        place = Path(part.rpartition("=")[2])  # As in --rootdir=<folder>.
-        if place.is_absolute() and self.is_ours(place):
-            raise Unprovable(f"the command names a working copy in {part[:200]!r}. Write the path "
-                             "from the top of the repository, and the merge's own is used")
+        _refuse_working_copy(part, self.is_ours)
         return part
 
 
@@ -200,9 +197,43 @@ def python_of(argv: tuple[str, ...]) -> Path | None:
     return Path(found) if found else None
 
 
-def build(python: Path, merge: Path, folder: Path, *,
-          shares_history: Callable[[Path], bool]) -> GateEnvironment:
-    """Make the environment in ``folder``. The callback knows the merge's repository."""
+def _own_variables(caller: Mapping[str, str]) -> dict[str, str]:
+    """The caller's variables without those that name a Python or its packages."""
+    env = {k: v for k, v in caller.items() if k not in _CALLERS}
+    # A relative entry names a folder of the merge, because checks start there.
+    if own := [p for p in caller.get("PYTHONPATH", "").split(os.pathsep)
+               if p and not Path(p).is_absolute()]:
+        env["PYTHONPATH"] = os.pathsep.join(own)
+    return env
+
+
+def by_uv(argv: tuple[str, ...]) -> bool:
+    """Whether this starts with ``uv run``. A relative path names a file of the merge instead."""
+    return argv[1:2] == ("run",) and Path(argv[0]).stem.lower() == "uv" and (
+        not os.path.dirname(argv[0]) or os.path.isabs(argv[0]))
+
+
+def for_uv(argv: tuple[str, ...], caller: Mapping[str, str], merge: Path, *,
+           shares_history: Callable[[Path], bool]) -> dict[str, str]:
+    """The variables for ``uv run``, which finds the merge's project where it starts and makes
+    an environment there. None names an environment of the caller, or another project."""
+    is_ours = _working_copies(merge, shares_history)
+    for part in argv[1:]:
+        _refuse_working_copy(part, is_ours)
+    env = {k: v for k, v in _own_variables(caller).items() if k not in _NOT_FOR_UV}
+    # From an environment on PATH uv would start a program that the merge does not install.
+    active = {Path(caller[name]) for name in ("VIRTUAL_ENV", "CONDA_PREFIX") if caller.get(name)}
+    for name in ("PATH", "UV_PYTHON"):
+        kept = [p for p in env.pop(name, "").split(os.pathsep) if p and not any(
+            folder in active or os.path.exists(folder / mark)
+            for folder in (Path(p), *Path(p).parents) for mark in ("pyvenv.cfg", "conda-meta"))]
+        if kept:
+            env[name] = os.pathsep.join(kept)
+    return env
+
+
+def _working_copies(merge: Path, shares_history: Callable[[Path], bool]) -> Callable[[Path], bool]:
+    """Whether a folder is in a working copy of the merge's repository. The merge may not be."""
     known = functools.cache(shares_history)
 
     def is_ours(place: Path) -> bool:
@@ -212,6 +243,20 @@ def build(python: Path, merge: Path, folder: Path, *,
     if is_ours(merge.parent):
         raise Unprovable(f"the workspace folder {merge.parent} is inside a working copy, where "
                          "a tool can find configuration that is not the merge's")
+    return is_ours
+
+
+def _refuse_working_copy(part: str, is_ours: Callable[[Path], bool]) -> None:
+    place = Path(part.rpartition("=")[2])  # As in --rootdir=<folder>.
+    if place.is_absolute() and is_ours(place):
+        raise Unprovable(f"the command names a working copy in {part[:200]!r}. Write the path "
+                         "from the top of the repository, and the merge's own is used")
+
+
+def build(python: Path, merge: Path, folder: Path, *,
+          shares_history: Callable[[Path], bool]) -> GateEnvironment:
+    """Make the environment in ``folder``. The callback knows the merge's repository."""
+    is_ours = _working_copies(merge, shares_history)
     clean = {k: v for k, v in os.environ.items()
              if not k.startswith("PYTHON") or k in ("PYTHONUSERBASE", "PYTHONNOUSERSITE")}
     # Where a check starts can decide which Python a version manager gives it.

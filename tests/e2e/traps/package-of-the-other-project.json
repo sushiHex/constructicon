@@ -1,0 +1,139 @@
+{
+  "note": "The folder tools is a uv project of its own. One side removes a package there together with its last use, and the other starts to use it in another tool. The environment of the tools does not have the package, but that of the shop has it.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'humanize'",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = [\"humanize\"]"
+    ],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in glob.glob(\"check_*.py\"):",
+      "    runpy.run_path(file)"
+    ],
+    "check_price.py": [
+      "import humanize",
+      "",
+      "assert humanize.intcomma(3000) == \"3,000\""
+    ],
+    "check_report.py": [
+      "import subprocess",
+      "",
+      "subprocess.run(\"uv run -q --locked --project tools python tools/report.py\".split(), check=True)"
+    ],
+    "tools/pyproject.toml": [
+      "[project]",
+      "name = \"tools\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = [\"humanize\"]"
+    ],
+    "tools/report.py": [
+      "import humanize",
+      "",
+      "print(humanize.intcomma(3000))"
+    ],
+    "uv.lock": [
+      "version = 1",
+      "revision = 3",
+      "requires-python = \">=3.11\"",
+      "",
+      "[options]",
+      "exclude-newer = \"2026-12-01T00:00:00Z\"",
+      "",
+      "[[package]]",
+      "name = \"humanize\"",
+      "version = \"4.17.0\"",
+      "source = { registry = \"https://pypi.org/simple\" }",
+      "sdist = { url = \"https://files.pythonhosted.org/packages/d0/a7/5391f6db94bf16289ca63ce2632eef2eba7b9991e701016ac66f04539d47/humanize-4.17.0.tar.gz\", hash = \"sha256:1d6a36c453dbfbb3f0b34601d2e0b4ce5d48d780305cd45714843f0068fde6ac\", size = 90688, upload-time = \"2026-11-12T12:33:34.37Z\" }",
+      "wheels = [",
+      "    { url = \"https://files.pythonhosted.org/packages/0c/74/bb970f876202aa0e8c4a1e9904f0b3482e73c752512962b7e957091d5acf/humanize-4.17.0-py3-none-any.whl\", hash = \"sha256:02d0899527760efe18011944f882df4970943b4cdff7b5a0ba7fed43a576ef98\", size = 133715, upload-time = \"2026-11-12T12:33:32.955Z\" },",
+      "]",
+      "",
+      "[[package]]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "source = { virtual = \".\" }",
+      "dependencies = [",
+      "    { name = \"humanize\" },",
+      "]",
+      "",
+      "[package.metadata]",
+      "requires-dist = [{ name = \"humanize\" }]"
+    ],
+    "tools/uv.lock": [
+      "version = 1",
+      "revision = 3",
+      "requires-python = \">=3.11\"",
+      "",
+      "[options]",
+      "exclude-newer = \"2026-12-01T00:00:00Z\"",
+      "",
+      "[[package]]",
+      "name = \"humanize\"",
+      "version = \"4.17.0\"",
+      "source = { registry = \"https://pypi.org/simple\" }",
+      "sdist = { url = \"https://files.pythonhosted.org/packages/d0/a7/5391f6db94bf16289ca63ce2632eef2eba7b9991e701016ac66f04539d47/humanize-4.17.0.tar.gz\", hash = \"sha256:1d6a36c453dbfbb3f0b34601d2e0b4ce5d48d780305cd45714843f0068fde6ac\", size = 90688, upload-time = \"2026-11-12T12:33:34.37Z\" }",
+      "wheels = [",
+      "    { url = \"https://files.pythonhosted.org/packages/0c/74/bb970f876202aa0e8c4a1e9904f0b3482e73c752512962b7e957091d5acf/humanize-4.17.0-py3-none-any.whl\", hash = \"sha256:02d0899527760efe18011944f882df4970943b4cdff7b5a0ba7fed43a576ef98\", size = 133715, upload-time = \"2026-11-12T12:33:32.955Z\" },",
+      "]",
+      "",
+      "[[package]]",
+      "name = \"tools\"",
+      "version = \"1.0\"",
+      "source = { virtual = \".\" }",
+      "dependencies = [",
+      "    { name = \"humanize\" },",
+      "]",
+      "",
+      "[package.metadata]",
+      "requires-dist = [{ name = \"humanize\" }]"
+    ]
+  },
+  "first": {
+    "tools/pyproject.toml": [
+      "[project]",
+      "name = \"tools\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = []"
+    ],
+    "tools/report.py": ["print(f\"{3000:,}\")"],
+    "tools/uv.lock": [
+      "version = 1",
+      "revision = 3",
+      "requires-python = \">=3.11\"",
+      "",
+      "[options]",
+      "exclude-newer = \"2026-12-01T00:00:00Z\"",
+      "",
+      "[[package]]",
+      "name = \"tools\"",
+      "version = \"1.0\"",
+      "source = { virtual = \".\" }"
+    ]
+  },
+  "second": {
+    "check_size.py": [
+      "import subprocess",
+      "",
+      "subprocess.run(\"uv run -q --locked --project tools python tools/size.py\".split(), check=True)"
+    ],
+    "tools/size.py": [
+      "import humanize",
+      "",
+      "print(humanize.naturalsize(3000))"
+    ]
+  },
+  "repair": {
+    "tools/size.py": ["print(f\"{3000 / 1000} kB\")"]
+  },
+  "command": ["uv", "run", "--locked", "python", "checks.py"]
+}

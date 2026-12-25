@@ -1,0 +1,49 @@
+{
+  "note": "In a package that setuptools builds and that has no uv.lock, one side changes the prices to cents, and the other adds a basket in dollars. The basket expects 6 and gets 600, also when uv has to make the lock file and build the package first.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "two teas cost 600",
+  "files": {
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in glob.glob(\"check_*.py\"):",
+      "    runpy.run_path(file)"
+    ],
+    "check_price.py": [
+      "from shop import TEA",
+      "",
+      "assert TEA > 0"
+    ],
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "",
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\""
+    ],
+    "src/shop/__init__.py": ["TEA = 3"]
+  },
+  "first": {
+    "src/shop/__init__.py": ["TEA = 300  # cents"]
+  },
+  "second": {
+    "check_basket.py": [
+      "from shop import TEA",
+      "",
+      "assert 2 * TEA == 6, f\"two teas cost {2 * TEA}\""
+    ]
+  },
+  "repair": {
+    "check_basket.py": [
+      "from shop import TEA",
+      "",
+      "assert 2 * TEA == 600, f\"two teas cost {2 * TEA}\""
+    ]
+  },
+  "command": ["uv", "run", "python", "checks.py"]
+}
