@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from constructicon.api.system import Constructicon
-from constructicon.core.admission import AdmissionCode, AdmissionRejected
+from constructicon.core.admission import AdmissionAccepted, AdmissionCode, AdmissionRejected
 from constructicon.core.component import ComponentDef
 from constructicon.core.errors import AdmissionError
 from constructicon.core.graph import Connection, Graph, GraphNode, Loop, Ref
@@ -303,6 +303,25 @@ def test_malformed_selector_gets_a_grammar_repair(
     assert "resolved_count" not in fault.details
     with pytest.raises(AdmissionError, match=r"must be 'node\.port'"):
         raw_admit(system, graph)
+
+
+@pytest.mark.parametrize("src,dst", [("$input", "a"), ("gather", "$output"), ("a.brief", "gather")])
+def test_the_repair_of_an_endpoint_that_is_no_node_says_how_a_graph_binds(
+    system: Constructicon, src: str, dst: str
+) -> None:
+    """Two models that composed their first graph wrote these, and got no hint that helped."""
+    accepted = membership_graph(system, selectors=("a.brief",))
+    graph = accepted.model_copy(
+        update={"connections": (*accepted.connections, Connection(src=src, dst=dst))}
+    )
+    result = system.admit_graph(graph.model_dump_json(), INPUTS)
+    assert isinstance(result, AdmissionRejected)
+    fault, = result.faults
+    assert fault.details["defect"] == "unknown_connection_node"
+    assert "without a port" in fault.repair and "'$input.port'" in fault.repair
+    assert "binds by its name and type" in fault.repair
+    # The hint is true: without that connection the graph binds its own input and output.
+    assert isinstance(system.admit_graph(accepted.model_dump_json(), INPUTS), AdmissionAccepted)
 
 
 @pytest.mark.parametrize("selector", ["a.missing", "$input.missing", "a.issue"])
