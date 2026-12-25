@@ -251,7 +251,9 @@ def test_a_bad_branch_is_refused_before_the_suite(
     ("def test_new(): pass\n", "tests/test_new.py::test_new\n"),
     # Too long for a command line on Windows, so the file stands for its tests.
     ("".join(f"def test_{'x' * 900}{n}(): pass\n" for n in range(40)), "tests/test_new.py\n"),
-], ids=("by name", "by file"))
+    ("class TestNone:\n    def __init__(self): pass\n    def test_no(self): assert 0\n",
+     "tests/test_new.py\n"),
+], ids=("by name", "by file", "one that pytest does not collect"))
 def test_a_good_change_runs_its_tests_and_then_the_whole_suite(
     project: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
     branch: str, ran: str,

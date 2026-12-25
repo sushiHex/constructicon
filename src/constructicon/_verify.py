@@ -105,11 +105,13 @@ def _refuse_early(pytest: tuple[str, ...], failures: list[str], before: set[str]
                                     "--", "tests") or "")
         if not tests:
             return
-        # Windows takes about 32,000 characters.
-        if len(subprocess.list2cmdline((*pytest, *tests))) > 30_000:
-            tests = list(dict.fromkeys(test.split("::")[0] for test in tests))
-        print(f"== changed tests: {' '.join((*pytest, *tests))}", flush=True)
-        code = subprocess.run((*pytest, *tests), check=False).returncode
+        code = 0
+        for named in tests, dict.fromkeys(test.split("::")[0] for test in tests):
+            command = (*pytest, *named)
+            if len(subprocess.list2cmdline(command)) < 30_000:  # Windows takes about 32,000.
+                print(f"== changed tests: {' '.join(command)}", flush=True)
+                if (code := subprocess.run(command, check=False).returncode) != 4:
+                    break  # 4: pytest finds no test by one of these names.
         if code in (0, 5):  # 5: the project's settings left none of them to run.
             return
         said = f"changed tests (returncode={code})"
