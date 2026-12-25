@@ -56,6 +56,20 @@ contains the original freeze cited in the revision-unit decision.
 - The graph refuses a repair that touches `tests` or `pyproject.toml`, before anything runs. A
   control that deleted the failing test was refused there. The graph cannot see source code
   that is written to cheat a test, so a person still reads the repair.
+## A refused branch can ask which change it fails with (#662)
+
+- `constructicon-land BRANCH --why -- COMMAND` runs the command on merges of the branch with a
+  part of the other changes. It halves between the branch alone, which passes, and the whole
+  merge. A change is one step on the first-parent line of the target.
+- It names a change only with a proof: the whole merge fails, fails again, and passes without
+  that change. Everything else is only a line in the list of runs. Two earlier designs said more,
+  and attacks found false answers in both. Do not add a sentence that no run proves.
+- When the branch passes with only the named changes, it looks for an older one that is needed too.
+- It names nothing, with exit code 2, when a later change needs the guilty one, when a revert or a
+  conflict is in the way, or when the command names a test file that only the branch has.
+- "Alone" is an old state. If the command needs a file that came later, the branch fails alone for
+  that reason, and only the output shows it.
+
 ## With `uv run`, a landing is tested with the packages of the merge (#670, #662)
 
 - Every mistake that was left came from the packages and programs of the developer. When the
