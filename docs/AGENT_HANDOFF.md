@@ -31,6 +31,20 @@ contains the original freeze cited in the revision-unit decision.
   change without a person. No real agent has been a crew in these tests.
 - A refusal because of the packages of the developer's environment starts a crew too, and none can
   help there.
+## One live page for all branches (#662)
+
+- `constructicon-land --page FILE` writes one web page and rewrites it every 2 seconds until
+  Ctrl+C. It says first what needs the developer. It reads the same entries as `--list`.
+- A process that waits for the lane is now in both, as `waiting`. It keeps a file locked that names
+  its commit. When it dies the lock is gone, and the next command removes the file.
+- With 42 landings on Linux the first page took 41 seconds, and each one after it 0.5 seconds. The
+  text of `--list` had the same bytes as before the change, and took 43 seconds before and after.
+- In Edge the page reloaded by itself, kept its place and the unfolded list, and said after 10
+  seconds without news that nobody rewrites it. Its policy refused nothing that it needs.
+- Not solved: each read of the journal proves all its runs again. So the first page, `--list` and
+  each landing get slower with every landing. One landing took about 5 seconds as number 10 and
+  about 25 as number 40, on a computer that was busy with other work.
+- Not solved: a screen reader starts again when the page reloads.
 
 ## Our own branches went through the command, and what refused them (#662)
 
