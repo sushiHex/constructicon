@@ -122,12 +122,14 @@ source_modules = [
     "constructicon.api.detail",
     "constructicon.api.introspection",
     "constructicon.api.land",
+    "constructicon.api.land_page",
     "constructicon.api.m9_offline",
     "constructicon.api.m9_trial",
     "constructicon.api.maintenance_entry",
     "constructicon.api.maintenance_report",
     "constructicon.api.plan_manifest_application",
     "constructicon.api.qualification",
+    "constructicon.api.repair",
     "constructicon.api.run_host",
     "constructicon.api.system",
 ]
@@ -143,6 +145,7 @@ type = "forbidden"
 source_modules = ["constructicon.api.mcp"]
 forbidden_modules = [
     "constructicon.api.land",
+    "constructicon.api.land_page",
     "constructicon.api._claude_read_fixture",
     "constructicon.api._m9",
     "constructicon.api._maintenance_identity",
@@ -171,6 +174,7 @@ forbidden_modules = [
     "constructicon.api.maintenance_report",
     "constructicon.api.plan_manifest_application",
     "constructicon.api.qualification",
+    "constructicon.api.repair",
 ]
 
 # Dependency budget: the kernel imports stdlib + pydantic only.
