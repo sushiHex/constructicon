@@ -132,11 +132,11 @@ def test_only_the_newest_of_many_old_branches_are_shown(
     monkeypatch.setitem(os.environ, "GIT_CONFIG_GLOBAL", os.devnull)
     for day in range(10, 22):
         shop.env["GIT_COMMITTER_DATE"] = f"2020-01-{day}T00:00:00Z"
-        commit = shop.git("commit-tree", "main^{tree}", "-p", "main", "-m", "old")
-        shop.git("branch", f"old-{day}", commit)
+        commit = shop.git("commit-tree", "main^{tree}", "-p", "main", "-m", "old\u2028one")
+        shop.git("branch", f"old\u00a0{day}", commit)
     shop.git("branch", "merged", "main")
     page = land_page._page(shop.repo, tmp_path / "nothing", {})
-    assert [*cards(page)][2:] == [f"old-{day}" for day in range(21, 15, -1)]
+    assert [*cards(page)][2:] == [f"old {day}" for day in range(21, 15, -1)]
     assert {*[*cards(page)][:2]} == {"basket", "cents"} and "6 more branches" in page
     assert "<h1>Nothing needs you.</h1>" in page and "The lane is free." in page
     assert cards(page)["cents"][-1] == "constructicon-land cents -- COMMAND"

@@ -127,8 +127,8 @@ def _git(folder: Path, *argv: str, no: str | None = None, given: str = "") -> st
 
 
 def _refs(folder: Path, *names: str) -> dict[str, str]:
-    return dict(line.split() for line in _git(
-        folder, "for-each-ref", "--format=%(refname) %(objectname)", *names).splitlines())
+    return dict(line.split(" ") for line in _git(
+        folder, "for-each-ref", "--format=%(refname) %(objectname)", *names).split("\n") if line)
 
 
 def _commit(repo: Path, branch: str) -> str:

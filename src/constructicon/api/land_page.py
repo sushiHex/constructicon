@@ -97,7 +97,7 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
         lines = _fixed(repo, "for-each-ref", *which, "--sort=-committerdate", "--format=%(refname:"
                        "lstrip=2) %(objectname) %(committerdate:unix) %(contents:subject)",
                        "refs/heads", now=tuple(refs.items())) if target in refs else ""
-        return {line.split(" ")[0]: line.split(" ", 3)[1:] for line in lines.splitlines()}
+        return {line.split(" ")[0]: line.split(" ", 3)[1:] for line in lines.split("\n") if line}
 
     inside = those(f"--merged={target}")
     outside = those(*(f"--no-merged={ref}" for ref in (target, f"refs/constructicon/{main}")
@@ -146,7 +146,7 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
         needs.append(f"{len(ends)} landing{' waits' if len(ends) == 1 else 's wait'} for you")
     first = _text(" and ".join(needs) or "Nothing needs you") + "."
     said = "".join(f"<p>{_text(line)}</p>" if line[0] != " " else f"<pre>{_text(line[4:])}</pre>"
-                   for text in takes for line in text.splitlines() if line)
+                   for text in takes for line in text.split("\n") if line)
     lane = "The lane is free." if held is None else "" if any(
         entry.state == "running" for entry in entries) else (
         f"A landing starts or ends, or a --why works, for {_long(read.timestamp() - held)}.")
