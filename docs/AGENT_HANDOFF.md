@@ -25,7 +25,9 @@ contains the original freeze cited in the revision-unit decision.
 - The two refusals of the `uv run` branch in the table below were repeated with the same command.
   The same tests refused it, after 49 seconds in place of 1,675, and after 112 in place of 2,030.
   Both times the suite did not start. On the second it had found 6 changed tests.
-- A changed test that pytest does not collect refuses nothing: then its whole file runs.
+- When a changed test fails alone, or pytest does not know it, its whole file runs, and that answer
+  counts. An attack found that one unlucky failure, or a test that needs another of its file, had
+  refused a branch that the suite accepts.
 - Not solved: a change to a helper, a fixture or a list of test cases does not count as a changed
   test, and neither does a deleted line. The suite still finds those.
 - Not solved: in a landing onto a branch other than `main` it finds no changed tests, and the suite
