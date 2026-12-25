@@ -122,6 +122,9 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
                 "constructicon-land", name if shlex.quote(name) == name else entry.commit[:12],
                 *["--why"] * (now == "refused"), *["--onto", shlex.quote(main)] * (main != "main"),
                 "--", entry.command or typed))
+        elif now == "refused" and entry.why.startswith("merge-conflict"):  # In the branch's folder.
+            waits = any(other.state == f"landed, waits for {main}" for other in entries)
+            todo = f"git merge {refs[f'refs/constructicon/{main}'] if waits else shlex.quote(main)}"
         named.setdefault(now, []).append(name)
         cards[kind].append(_item(
             f"card {kind}", name, now, entry.subject, entry.why, f"{entry.commit[:12]}, "

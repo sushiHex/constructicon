@@ -64,6 +64,8 @@ def test_the_page_says_the_same_as_the_list(shop: Shop, tmp_path: Path) -> None:
     assert shop.land("cents", sys.executable, "-c", "").returncode == 0
     fails = sys.executable, "-c", f"raise SystemExit('why: ' + {SCRIPT!r})"
     assert shop.land("basket", *fails).returncode == 1
+    shop.branch("clash", {"price.py": "nobody can merge this"})
+    assert shop.land("clash", *CHECK).returncode == 1
     before, file = shop.git("for-each-ref"), tmp_path / "all branches.html"
 
     def start(script: str, *argv: str) -> subprocess.Popen[bytes]:
@@ -79,20 +81,22 @@ def test_the_page_says_the_same_as_the_list(shop: Shop, tmp_path: Path) -> None:
         try:
             until(file.exists)
             until(lambda: shown() == {
-                "cents": "landed, waits for main", "basket": "refused", "euros": "running",
-                "late": "waiting", ODD: "not tried"})
+                "cents": "landed, waits for main", "basket": "refused", "clash": "refused",
+                "euros": "running", "late": "waiting", ODD: "not tried"})
             page, said = file.read_text("utf-8"), shop.listed()
             rows, _, take = said.partition("\n\n")
             assert [html.unescape(row) for row in page.rpartition("<pre>")[2].partition(
-                "</pre>")[0].split("<br>")] == rows.splitlines() and len(rows.splitlines()) == 6
+                "</pre>")[0].split("<br>")] == rows.splitlines() and len(rows.splitlines()) == 8
             for command in re.findall("^    (git .*)$", take, re.M):
                 assert f"<pre>{html.escape(command)}</pre>" in page, command
-            assert "<h1>basket was refused and 1 landing waits for you.</h1>" in page
+            assert "<h1>2 branches were refused and 1 landing waits for you.</h1>" in page
             # Whatever a name, a subject or an output says, the page has only its own script.
             assert page.count("<script") == page.count("</script") == 1
             _, subject, why, _, todo = cards(page)["basket"]
             assert subject == SCRIPT and why.endswith(f": failed: why: {SCRIPT}")
             assert todo.startswith("constructicon-land basket --why -- "), todo
+            waits = shop.git("rev-parse", "refs/constructicon/main")
+            assert cards(page)["clash"][-1] == f"git merge {waits}", page
             odd = shop.git("rev-parse", f"refs/heads/{ODD}")[:12]  # A shell would read the name.
             assert cards(page)[ODD][-1].startswith(f"constructicon-land {odd} -- "), page
             assert " hidden>Nobody rewrites this page" in page

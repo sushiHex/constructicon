@@ -555,7 +555,7 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
     if (state / "journal.db").exists():
         journal = _journal(state / "journal.db")
         runs = journal.run_records(limit=sys.maxsize)
-    begun =[run for run in runs if run.status in (RunStatus.PENDING, RunStatus.RUNNING)]
+    begun = [run for run in runs if run.status in (RunStatus.PENDING, RunStatus.RUNNING)]
     # Only the lane says that somebody works, and since when. What began before that is dead.
     current = runs[-1] if runs and runs[-1].created_at.timestamp() >= (
         looked if held is None else held) else None
