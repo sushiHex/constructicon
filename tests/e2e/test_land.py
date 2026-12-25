@@ -1189,7 +1189,7 @@ def test_uv_keeps_its_settings_without_the_folders_of_an_environment(tmp_path: P
 
 def test_a_lock_file_that_does_not_fit_is_refused_with_the_reason_of_uv(shop: Shop) -> None:
     uv_project(shop)
-    shop.branch("newer", {"pyproject.toml": UV_PROJECT.replace("3.11", "3.12")})
+    shop.branch("newer", {"pyproject.toml": UV_PROJECT.replace("3.11", "3.11.1")})
     done = shop.land("newer", *UV_RUN, "import price")
     assert done.returncode == 1, done.stdout + done.stderr
     assert "`uv.lock` needs to be updated" in done.stdout, done.stdout
