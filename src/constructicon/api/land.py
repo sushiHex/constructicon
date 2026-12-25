@@ -517,6 +517,9 @@ class Entry:
     target: str = ""
 
 
+_journal = functools.lru_cache(maxsize=1)(SqliteJournal)  # It checks all its runs when it opens.
+
+
 @functools.lru_cache(maxsize=16)
 def _fixed(folder: Path, *argv: str, given: str = "", now: object = None) -> str:
     """What Git says for as long as ``now`` stays the same. A commit always does."""
@@ -550,9 +553,9 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
         else:
             held = (state / "lane.lock").stat().st_mtime
     if (state / "journal.db").exists():
-        journal = SqliteJournal(state / "journal.db")
+        journal = _journal(state / "journal.db")
         runs = journal.run_records(limit=sys.maxsize)
-    begun = [run for run in runs if run.status in (RunStatus.PENDING, RunStatus.RUNNING)]
+    begun =[run for run in runs if run.status in (RunStatus.PENDING, RunStatus.RUNNING)]
     # Only the lane says that somebody works, and since when. What began before that is dead.
     current = runs[-1] if runs and runs[-1].created_at.timestamp() >= (
         looked if held is None else held) else None
