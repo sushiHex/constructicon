@@ -173,12 +173,14 @@ def shop(tmp_path: Path) -> Shop:
 def uv_project(shop: Shop, lock: bool = True) -> None:
     """Make the shop a project of uv, for a developer who has no environment."""
     (shop.repo / "pyproject.toml").write_text(UV_PROJECT, encoding="utf-8")
+    for name in [*shop.env]:
+        if name.startswith("UV_") or name in ("VIRTUAL_ENV", "CONDA_PREFIX"):
+            del shop.env[name]
+    # A test installs nothing on the computer, and the home folder of the shop has no Python.
+    shop.env.update(UV_PYTHON=sys._base_executable, UV_PYTHON_DOWNLOADS="never")
     if lock:
         subprocess.run(["uv", "lock", "-q"], cwd=shop.repo, env=shop.env, check=True)
     shop.commit({})
-    for name in ("VIRTUAL_ENV", "CONDA_PREFIX"):
-        shop.env.pop(name, None)
-    shop.env["UV_PYTHON_DOWNLOADS"] = "never"  # A test installs nothing on the computer.
 
 
 def test_the_second_of_two_branches_that_break_together_is_refused(shop: Shop) -> None:
