@@ -200,6 +200,7 @@ its own, a test that needed the Python of one computer, and others for gaps that
   so a test can get its settings, or the path of its data, from one.
 - The checkout is as CI makes it for a pull request: the merge is checked out detached, and
   `main` is at its commit from before the merge. So `git diff main...HEAD` shows the change.
+  A command can use it to run the changed tests first, so that a bad branch is refused early.
   The history and your tags of now are there, and no remote. What your command does with Git
   there changes nothing in your repository.
 - Your command may leave a new file in the project's folder, such as a `test.db`, only when a
