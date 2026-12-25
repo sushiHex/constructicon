@@ -160,6 +160,16 @@ code is 1 when it names a change or the branch fails alone, 0 when the whole mer
 and 2 when nothing is proven. The answer is right only if your command always gives the same
 result.
 
+To let an agent repair a refused branch, name its command line, the crew:
+`constructicon-land my-branch --repair "claude -p --permission-mode acceptEdits" -- pytest -q`.
+The crew gets the refusal on its standard input and works in a checkout of the merge, for at most
+30 minutes. Its change becomes one commit in the new branch `my-branch-repair`, and lands when your
+command passes on it. If that is refused, a second crew tries, and no third. Your branches and
+folder stay as they are. A conflict starts no crew. When the crew changed a test, a setting or
+another file that is not program code, nothing lands until a person has looked at it. That is a
+rule about names: it cannot know that a module with another name holds the checks. A pass does not
+prove that the tests cover the repair. The crew runs as you, **with no sandbox**.
+
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
 `constructicon-land --drop`, and land the others again. A branch that has merged it brings

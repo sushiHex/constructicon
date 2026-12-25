@@ -16,6 +16,22 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## One command repairs a refused branch and lands it (#662)
+
+- `constructicon-land my-branch --repair CREW -- COMMAND` starts an agent when the merge is
+  refused. Its change becomes one commit in `my-branch-repair`, without what others landed, and the
+  same command decides about it. There are two rounds at most. A changed test, setting or check
+  waits for a person.
+- The recipe is a graph of two tasks in a loop (`api/repair.py`). The crew is an input, so the
+  recorded manifests of three crews were byte for byte the same. `repair.db` keeps for each round
+  the refusal, the commit, the seconds and the last output of the crew.
+- Measured with crews that are small scripts, on Linux and on Windows. While one crew worked, it
+  dropped a landing and a second repair of the repository landed. The dropped one did not come back.
+- Not solved: the exam is a rule about names. A module with another name that holds the checks can
+  change without a person. No real agent has been a crew in these tests.
+- A refusal because of the packages of the developer's environment starts a crew too, and none can
+  help there.
+
 ## Our own branches went through the command, and what refused them (#662)
 
 | Branch, with the whole suite | Answer | Seconds |

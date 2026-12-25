@@ -128,6 +128,7 @@ source_modules = [
     "constructicon.api.maintenance_report",
     "constructicon.api.plan_manifest_application",
     "constructicon.api.qualification",
+    "constructicon.api.repair",
     "constructicon.api.run_host",
     "constructicon.api.system",
 ]
@@ -171,6 +172,7 @@ forbidden_modules = [
     "constructicon.api.maintenance_report",
     "constructicon.api.plan_manifest_application",
     "constructicon.api.qualification",
+    "constructicon.api.repair",
 ]
 
 # Dependency budget: the kernel imports stdlib + pydantic only.

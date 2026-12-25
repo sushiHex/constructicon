@@ -694,7 +694,7 @@ def main() -> None:
             stream.reconfigure(errors="replace")  # type: ignore[union-attr]
     parser = argparse.ArgumentParser(
         prog="constructicon-land", allow_abbrev=False,
-        usage="constructicon-land BRANCH [--why] [--onto main] -- COMMAND ...\n"
+        usage="constructicon-land BRANCH [--why | --repair CREW] [--onto main] -- COMMAND ...\n"
         "       constructicon-land --drop [--onto main]\n"
         "       constructicon-land --list",
         description="Land a branch only if the exact merge passes your tests.",
@@ -705,6 +705,9 @@ def main() -> None:
     parser.add_argument("--onto", help="the branch to land on (default: main)")
     parser.add_argument("--why", action="store_true",
                         help="land nothing, and look for the change that the branch fails with")
+    parser.add_argument("--repair", metavar="CREW",
+                        help="when the branch is refused, let this command line of an agent repair "
+                             "it, and land BRANCH-repair")
     parser.add_argument("--drop", action="store_true",
                         help="give up the landings that the --onto branch does not have yet")
     parser.add_argument("--list", action="store_true",
@@ -716,6 +719,9 @@ def main() -> None:
     if more and check:
         parser.error(f"unknown: {' '.join(more)}")
     check = check or tuple(more)  # "poetry run" takes the -- away.
+    if options.repair is not None and (
+            options.why or options.drop or options.list or not options.repair.strip()):
+        parser.error("--repair takes the command line of an agent, and goes only with --onto")
     if options.drop and (options.branch or check or options.why):
         parser.error("--drop takes no branch and no command")
     if options.list and (options.drop or options.onto is not None or options.branch or check
@@ -725,9 +731,12 @@ def main() -> None:
         parser.error("say which branch, and how to test the merge, for example: "
                      "my-branch -- python -m pytest -q")
     signal.signal(signal.SIGINT, _interrupt)
+    onto = "main" if options.onto is None else options.onto
     try:
-        sys.exit(_list() if options.list else _run(
-            options.branch, "main" if options.onto is None else options.onto, check, options.why))
+        if options.repair is not None:
+            from constructicon.api import repair  # It needs this module.
+            sys.exit(repair.run(options.branch, onto, check, options.repair))
+        sys.exit(_list() if options.list else _run(options.branch, onto, check, options.why))
     except (Unready, ContractViolation, AdmissionError, OSError) as exc:
         sys.stdout.flush()  # In a log, the reason comes before the advice.
         print(f"constructicon-land: {exc}", file=sys.stderr)

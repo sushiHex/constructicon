@@ -12,6 +12,7 @@ is not seen. The read-only copy of ``GitAuthority`` is for gates that may not gi
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import os
 import re
@@ -50,6 +51,24 @@ class Checkout(ReadSnapshot):
         return {name for name, was in self.files.items()
                 if name not in now or (now[name], _content(place / name)) != was
                 } | (new - self._ignored(new))
+
+    def tree(self, changed: set[str]) -> GitSha:
+        """The tree of the commit with these files as they are now, for the authority. The Git
+        data of the checkout is not asked. The authority's has attributes for exports, which
+        would keep the line ends that Git writes in a checkout. So this uses new Git data."""
+        place = Path(self.path)
+        with tempfile.TemporaryDirectory(dir=place.parent) as own:
+            git = functools.partial(
+                _git, self.authority, place, GIT_DIR=os.path.abspath(own),
+                GIT_WORK_TREE=os.path.abspath(place),
+                GIT_OBJECT_DIRECTORY=os.path.abspath(Path(self.authority.repository_id, "objects")))
+            git("init", "-q", "--template=",
+                f"--object-format={self.authority.environment.object_format}")
+            git("config", "core.longpaths", "true")
+            git("read-tree", self.commit)
+            git("update-index", "--add", "--remove", "--replace", "-z", "--stdin",
+                given=b"".join(os.fsencode(name) + b"\0" for name in sorted(changed)))
+            return GitSha(git("write-tree").decode().strip())
 
     def _ignored(self, names: set[str]) -> set[str]:
         """Those that a ``.gitignore`` of the commit names. No setting of the computer counts,
@@ -165,14 +184,14 @@ def _content(file: Path) -> str | None:
 
 
 def _git(authority: GitAuthority, folder: Path, *argv: str, given: bytes = b"",
-         codes: tuple[int, ...] = (0,)) -> bytes:
+         codes: tuple[int, ...] = (0,), **more: str) -> bytes:
     """What Git printed. No setting or attribute of the user or the computer counts. A large
     history may take its time."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     done = subprocess.run(
         [authority.git_executable, "-c", "core.attributesFile=", *argv], cwd=folder, input=given,
         env={**env, **_PINNED_ENV, "GIT_ATTR_NOSYSTEM": "1",
-             "GIT_DEFAULT_REF_FORMAT": "files"},  # The only one that has packed-refs.
+             "GIT_DEFAULT_REF_FORMAT": "files", **more},  # The only one that has packed-refs.
         capture_output=True, check=False, timeout=3600)
     if done.returncode not in codes:
         said = done.stderr.decode("utf-8", "replace").strip()[-500:]
