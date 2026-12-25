@@ -75,9 +75,9 @@ def main() -> None:
     if failures:
         print(f"verify FAILED: {', '.join(failures)}")
         sys.exit(1)
-    if alone:  # A landing that passes shows only this line.
-        shard = [f"(shard {', '.join(alone)} only in a second run, alone)"]
-    print("verify OK: lint, types, layer contract, tests", *shard)
+    # A landing that passes shows only the beginning of this line.
+    but = f", but shard {', '.join(alone)} only alone" if alone else ""
+    print(f"verify OK{but}: lint, types, layer contract, tests", *shard)
 
 
 if __name__ == "__main__":

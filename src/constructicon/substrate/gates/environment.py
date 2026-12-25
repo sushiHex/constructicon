@@ -36,10 +36,12 @@ from urllib.request import url2pathname
 RULE = 3  # Part of the check-set hash. Raise it when a check would find something else.
 LOCKS = ("uv.lock", "poetry.lock", "pdm.lock")
 _CALLERS = ("PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "CONDA_PREFIX")
-# With these, uv would use a project or an environment that is not the merge's, install nothing,
-# or not see that uv.lock does not fit the project.
-_NOT_FOR_UV = ("VIRTUAL_ENV", "UV_PROJECT", "UV_PROJECT_ENVIRONMENT", "UV_WORKING_DIR",
-               "UV_WORKING_DIRECTORY", "UV_NO_PROJECT", "UV_NO_SYNC", "UV_FROZEN")
+# The caller's variables that uv may see: how it reaches packages and Pythons. Any other can choose
+# the project, the environment, the packages or the variables of the command.
+_FOR_UV = re.compile(
+    r"UV_(PYTHON(_\w+)?|(NO_)?MANAGED_PYTHON|CONFIG_FILE|EXCLUDE_NEWER\w*|FIND_LINKS|INSECURE_HOST|"
+    r"OFFLINE|LINK_MODE|CONCURRENT_\w+|\w*(INDEX|MIRROR|ENDPOINT|HTTP|TLS|CERTS|TOKEN|KEYRING|"
+    r"CREDENTIALS|CACHE|TIMEOUT)\w*)")
 
 # Runs in the caller's Python, which can be older than this one.
 _DESCRIBE = """
@@ -220,7 +222,8 @@ def for_uv(argv: tuple[str, ...], caller: Mapping[str, str], merge: Path, *,
     is_ours = _working_copies(merge, shares_history)
     for part in argv[1:]:
         _refuse_working_copy(part, is_ours)
-    env = {k: v for k, v in _own_variables(caller).items() if k not in _NOT_FOR_UV}
+    env = {k: v for k, v in _own_variables(caller).items() if k != "VIRTUAL_ENV" and (
+        not k.startswith("UV_") or _FOR_UV.fullmatch(k))}
     # From an environment on PATH uv would start a program that the merge does not install.
     active = {Path(caller[name]) for name in ("VIRTUAL_ENV", "CONDA_PREFIX") if caller.get(name)}
     for name in ("PATH", "UV_PYTHON"):

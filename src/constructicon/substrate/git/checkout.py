@@ -29,7 +29,7 @@ from constructicon.substrate.git.authority import _PINNED_ENV, GitAuthority, Rea
 TAGS = "%(objectname) %(refname)"  # The format of one line in a list of tags.
 # What uv makes in every clone, the folders of a build by setuptools or pdm, and Python's cache.
 _BY_UV = re.compile(r"(.*/)?(uv\.lock$|(\.venv|\.uv[-_]cache|__pycache__|"
-                    r"\.pdm-build|[^/]+\.egg-info|build/(lib|temp)[^/]*)/)")
+                    r"\.pdm-build|[^/]+\.egg-info|build/(lib|temp)(\.[^/]*)?)/)")
 
 
 @dataclass(frozen=True)

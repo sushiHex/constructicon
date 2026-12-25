@@ -108,9 +108,10 @@ So is one whose `uv.lock` does not fit: run `uv lock` in the branch and commit t
 writes nothing while `UV_FROZEN` is set. We tried 14 broken merges both ways: without `uv run` 5
 of them landed on Linux and 6 on Windows, and with it 1 on each.
 
-Your settings for uv still count, such as a cache or an index. When a setting makes uv change
+Of your variables for uv, only those count that say how it finds packages and Pythons, such as
+an index or a cache. Its own configuration file counts too. When one of them makes uv change
 `uv.lock`, as another index does, a good merge is refused. A program in another folder of your
-`PATH` still counts too, such as one from `uv tool install`.
+`PATH` still counts, such as one from `uv tool install`.
 
 Without `uv run`, the tests run with the packages of your active Python environment. When none is
 active, that is the `.venv` in your project's folder, or else the `python` on your `PATH`, which

@@ -38,6 +38,9 @@ uv tool install --force git+https://github.com/sushiHex/constructicon
 git fetch origin main:main
 ```
 
+Git refuses the second line while a worktree has `main` checked out. Type `git pull --ff-only`
+there instead.
+
 Each agent gets these lines:
 
 ```text

@@ -83,10 +83,11 @@ contains the original freeze cited in the revision-unit decision.
 
 - Every mistake that was left came from the packages and programs of the developer. When the
   command after the `--` starts with `uv run`, uv now makes the environment of the merge in the
-  checkout. The gate only takes away what would lead uv elsewhere: the variables that name an
-  environment, a project or a Python, and the folders of an environment on `PATH`. It takes
-  `UV_FROZEN` away too: with it, uv does not look whether `uv.lock` fits, and a merge that forgot
-  a package landed.
+  checkout. The gate takes away what would lead uv elsewhere: the folders of an environment on
+  `PATH`, and every variable of uv that does not say how it reaches packages and Pythons.
+  `_FOR_UV` in `gates/environment.py` names those that stay. A list of those that go was wrong
+  twice: with `UV_FROZEN` a merge that forgot a package landed, and `UV_ENV_FILE` could give the
+  command another `PYTHONPATH`.
 - One model wrote it, a rival model examined it, and cases that neither had seen chose it. Nothing
   changes for other commands or for other gates, and `git/authority.py` is not changed.
 - The scoreboard has six new rows, each with `uv run`, and none has a wrong answer. One is an
