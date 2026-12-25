@@ -176,6 +176,10 @@ An agent in another project of ours followed this README for
 [two repairs of its own](https://github.com/sushiHex/hardline-mcp/pull/152). Both landed,
 each tested with the whole suite of about 1,500 tests, the second on top of the first.
 
+The agents of this repository land their branches with it too, each with the whole suite of about
+14,000 tests. No two of these branches broke each other. The command refused one for a mistake of
+its own, a test that needed the Python of one computer, and others for gaps that `main` already had.
+
 ## What it does and does not do
 
 - The exit code is 0 when it landed, 1 when the merge was refused, and 2 when
