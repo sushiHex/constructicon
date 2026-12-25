@@ -189,3 +189,75 @@ def test_a_malformed_shard_is_refused(project: Path, name: str) -> None:
     code, ran, published, output = _pytest(project, f"--shard={name}")
     assert code == 4 and not ran and published == ""
     assert "expected K/N with 1 <= K <= N" in output
+
+
+def _git(project: Path, *arguments: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *arguments],
+                   cwd=project, stdin=subprocess.DEVNULL, capture_output=True, check=True)
+
+
+def _land_like(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
+    branch: str, step: str = "",
+) -> tuple[bool, str]:
+    """Verify, as a landing does, a branch that adds `branch` to a committed project."""
+    (project / ".gitignore").write_text("ignored*\n", encoding="utf-8")
+    old = project / "tests" / "test_new.py"
+    old.write_text("def test_old(): pass\n", encoding="utf-8")
+    _git(project, "init", "-b", "main")
+    _git(project, "add", ".")
+    _git(project, "commit", "-m", "base")
+    _git(project, "checkout", "-b", "work")
+    old.write_text("def test_old(): pass\n" + branch, encoding="utf-8")
+    _git(project, "commit", "-am", "work")
+    # A developer's own ignore file must hide nothing: a landing does not have it.
+    (project / ".git" / "mine").write_text("left*\n", encoding="utf-8")
+    _git(project, "config", "core.excludesFile", str(project / ".git" / "mine"))
+    (project / "before.txt").touch()
+    monkeypatch.setattr(_verify, "STEPS", (
+        ("lint", (sys.executable, "-c", step)), ("pytest", (*PYTEST, "-q"))))
+    monkeypatch.setattr(sys, "argv", ["verify", "--at-once", "1"])
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PYTHONPATH", str(project / "src"))
+    monkeypatch.setenv("PYTEST_ADDOPTS", "")
+    try:
+        _verify.main()
+    except SystemExit:
+        return False, capfd.readouterr().out
+    return True, capfd.readouterr().out
+
+
+@pytest.mark.parametrize(("branch", "step", "last"), [
+    ("import pytest\nclass TestA:\n    @pytest.mark.skipif(False, reason='')\n"
+     "    async def test_bad(self): assert 0\n", "",
+     "verify FAILED: changed tests (returncode=1). The suite did not start."),
+    ("def test_new(): pass\n",
+     "for name in ['ignored', *(f'left{n}' for n in range(6))]: open(name, 'w')",
+     "verify FAILED: new files, name them in .gitignore: left0, left1, left2, left3, left4, ...."
+     " The suite did not start."),
+    ("def test_new(): pass\n", "raise SystemExit(2)",
+     "verify FAILED: lint (returncode=2). The suite did not start."),
+], ids=("a changed test fails", "a step leaves files", "a step fails"))
+def test_a_bad_branch_is_refused_before_the_suite(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
+    branch: str, step: str, last: str,
+) -> None:
+    passed, out = _land_like(project, monkeypatch, capfd, branch, step)
+    assert not passed and out.rstrip().endswith(last) and "-- shard " not in out, out
+    assert ("FAILED tests/test_new.py::TestA::test_bad" in out) is ("changed" in last), out
+
+
+@pytest.mark.parametrize(("branch", "ran"), [
+    ("def test_new(): pass\n", "tests/test_new.py::test_new\n"),
+    # Too long for a command line on Windows, so the file stands for its tests.
+    ("".join(f"def test_{'x' * 900}{n}(): pass\n" for n in range(40)), "tests/test_new.py\n"),
+    ("class TestNone:\n    def __init__(self): pass\n    def test_no(self): assert 0\n",
+     "tests/test_new.py\n"),
+], ids=("by name", "by file", "one that pytest does not collect"))
+def test_a_good_change_runs_its_tests_and_then_the_whole_suite(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
+    branch: str, ran: str,
+) -> None:
+    passed, out = _land_like(project, monkeypatch, capfd, branch)
+    assert passed and f"-q {ran}" in out and out.count("\n-- shard ") == 4, out
+    assert "test_old" not in out.split("-- shard ")[0], out

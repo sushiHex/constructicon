@@ -45,6 +45,17 @@ contains the original freeze cited in the revision-unit decision.
   each landing get slower with every landing. One landing took about 5 seconds as number 10 and
   about 25 as number 40, on a computer that was busy with other work.
 - Not solved: a screen reader starts again when the page reloads.
+## A bad branch is refused before the suite (#662)
+
+- With `--at-once`, `_verify` now stops before the suite when ruff, mypy or the import linter
+  fails, or when they leave a new file that Git does not ignore.
+- It then runs the test functions that `git diff main...HEAD` added or modified, in one process.
+  When they fail, the suite does not start. When they pass, the whole suite runs as before.
+- For `3f76a03` against `f1ad3a5` it finds 6 tests, among them the two of
+  `tests/e2e/test_land.py` for `uv run`. Those tests were not run by this measurement.
+- Not solved: a change to a helper, a fixture or a list of test cases does not count as a changed
+  test, and neither does a deleted line. The suite still finds those.
+- Not measured: how many seconds this saves in a real landing.
 
 ## Our own branches went through the command, and what refused them (#662)
 
