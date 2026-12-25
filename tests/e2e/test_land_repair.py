@@ -21,8 +21,9 @@ SOON = ("from constructicon.api import land, repair\nrepair.CREW_TIMEOUT_S = 3\n
         "if __name__ == '__main__':\n    land.main()")
 # Fails while a program says "bad". Git has a shell everywhere.
 FITS = "git", "-c", "alias.fits=!if grep bad *.py; then exit 1; fi", "fits"
+ODD = "fix(tea)&co"  # A shell reads more in this name than a name.
 CREW = """import os, pathlib, shutil, subprocess, sys, time
-said = sys.stdin.read()
+said = sys.stdin.buffer.read().decode()
 root = pathlib.Path(r'{root}')
 with (root / 'crews').open('a') as crews:
     crews.write('{branch} ')
@@ -55,6 +56,11 @@ def repair(shop: Shop, branch: str, does: str, *check: str, exits: int,
     done = shop.typed(*crew(shop, branch, does), "--", *(check or FITS), start=start)
     assert done.returncode == exits, done.stdout + done.stderr
     return (done.stdout + done.stderr).rstrip().splitlines()
+
+
+def line(*argv: str) -> str:
+    """A command as the output has it."""
+    return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
 
 
 def crews(shop: Shop) -> str:
@@ -107,45 +113,65 @@ write('mine.py', '')
     assert {"mine.py", "second.py"} < {*names} and "other.py" not in names
 
 
+def test_the_crew_has_what_the_check_had_and_printed(shop: Shop) -> None:
+    shop.branch("mine", {"mine.py": "'bad'\n"})
+    shop.git("tag", "-a", "v1", "-m", "one")
+    new = (f"git -C '{shop.repo.as_posix()}' -c user.name=t -c user.email=t@test.invalid "
+           "commit-tree -m new HEAD^{tree}")
+    # While it is tested, somebody makes a tag of a commit that only the developer has.
+    check = "git", "-c", ("alias.t=!printf '\\342\\234\\223 \\346\\227\\245\\n'; grep bad *.py || "
+                          f"exit 0; git -C '{shop.repo.as_posix()}' tag new $({new}); exit 1"), "t"
+    repair(shop, "mine", """
+assert '\\u2713 \\u65e5' in said, ascii(said)
+assert 'such as a test, a setting or a document' in said
+assert git('tag') == 'v1\\n' and git('cat-file', '-t', 'v1') == 'tag\\n'
+write('mine.py', '')
+""", *check, exits=0)
+    assert crews(shop) == "mine " and shop.git("tag").split() == ["new", "v1"]
+
+
 @pytest.mark.parametrize(("does", "whys"), [
     ("write('test_mine.py', '')\nwrite('mine.toml', '')\nwrite('fits.py', '')", (
         "test_mine.py looks like a test or a setting", "mine.toml is not program code",
         "fits.py is named by your command")),
     ("write('new.py', '')\nwrite('.gitignore', 'new.py')", (".gitignore is not program code",)),
+    ("write('doc.py', pathlib.Path('doc.py').read_text().replace('    1', '    2'))", (
+        "doc.py has changed lines that look like a test",)),
     ("write('other.py', '')", ("the crew changed what others wrote",)),
     # Git finds no conflict in this one: the branch still has what the crew brought back.
     ("write('price.py', git('show', 'HEAD^2:price.py'))", (
         "the crew changed what others wrote",)),
-], ids=["a test, a setting and a check", "what Git ignores", "a new file of others",
+], ids=["a test, a setting and a check", "what Git ignores", "a doctest", "a new file of others",
         "a line of others is undone"])
 def test_a_person_looks_at_a_change_that_can_decide(
     shop: Shop, does: str, whys: tuple[str, ...],
 ) -> None:
     shop.branch("other", {"other.py": "'good'\n", "price.py": PRICE.format(4)})
     assert shop.land("other", *FITS).returncode == 0
-    shop.branch("mine", {"mine.py": "'bad'\n"})
+    shop.branch("mine", {"mine.py": "'bad'\n", "doc.py": "'''\n>>> 0\n    1\n'''\n"})
     said = repair(shop, "mine", f"{does}\nwrite('mine.py', '')", exits=1)
     assert all(f"    {why}" in "\n".join(said) for why in whys) and "-'bad'" in said, said
     assert len(shop.merges()) == 1
-    argv = "constructicon-land", "mine-repair", "--", *FITS
-    typed = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
-    assert said[-1].startswith("An agent stops here") and said[-1].endswith(f" types: {typed}")
+    assert said[-1].startswith("An agent stops here") and said[-1].endswith(
+        " types: " + line("constructicon-land", "mine-repair", "--", *FITS))
     assert shop.land("mine-repair", *FITS).returncode == 0
     shop.git("merge-base", "--is-ancestor", "mine-repair", "refs/constructicon/main")
 
 
 @pytest.mark.parametrize("wrong", [1, 2])
 def test_a_second_crew_gets_the_new_refusal(shop: Shop, wrong: int) -> None:
-    shop.branch("mine", {"mine.py": "'bad'\n"})
-    said = repair(shop, "mine", f"""
+    shop.branch(ODD, {"mine.py": "'bad'\n"})
+    said = repair(shop, ODD, f"""
 write('mine.py', '' if {wrong} == 1 and 'bad again' in said else f"'bad again{{len(said)}}'")
 """, exits=wrong - 1)
-    assert crews(shop) == "mine mine "
-    assert shop.git("rev-list", "--count", "mine..mine-repair") == "2"
+    assert crews(shop) == f"{ODD} {ODD} "
+    assert shop.git("rev-list", "--count", f"{ODD}..{ODD}-repair") == "2"
     assert len(shop.merges()) == 2 - wrong
     if wrong == 2:
         assert said[-1].startswith("To go on, fix what is named above, commit, and type: constr")
-        assert "mine-repair" in said[-1], said
+        assert f"{ODD}-repair" in said[-1], said
+    else:
+        assert said[-1].strip() == line("git", "merge", "--ff-only", f"{ODD}-repair")
 
 
 def test_what_a_crew_does_to_its_git_data_does_not_count(shop: Shop) -> None:
@@ -190,7 +216,9 @@ write('c.py/d.py', '')
 
 
 def test_no_repair_says_why_and_the_recipe_is_the_same_for_every_crew(shop: Shop) -> None:
-    shop.branch("mine", {"mine.py": "'bad'\n"})
+    shop.branch("others", {"others.py": "'good'\n"})
+    assert shop.land("others", *FITS).returncode == 0
+    shop.branch(ODD, {"mine.py": "'bad'\n"})
     beats = shop.root / "beats"
     for does, why in (
             ("print('I found nothing')", "the crew changed nothing"),
@@ -198,13 +226,16 @@ def test_no_repair_says_why_and_the_recipe_is_the_same_for_every_crew(shop: Shop
             (f"write('mine.py', '')\nsubprocess.run([sys.executable, '-c', r'''import time\n"
              f"while True:\n  open(r'{beats}', 'a').write('.')\n  time.sleep(.05)'''])",
              "the crew was stopped after 0.05 minutes")):
-        said = repair(shop, "mine", does, exits=1, start=SOON)
+        said = repair(shop, ODD, does, exits=1, start=SOON)
         assert said[-2] == f"No repair: {why}.", said
-        assert said[-1].endswith("commit, and type the same command again."), said
+        assert said[-1].endswith("commit, and type: " + line(
+            "constructicon-land", ODD, "--", *FITS)), said
+        assert "To look for the other change that it fails with, type: " + line(
+            "constructicon-land", ODD, "--why", "--", *FITS) in said
     size = beats.stat().st_size
     time.sleep(0.5)
     assert size and beats.stat().st_size == size  # No process stays.
-    assert "mine-repair" not in shop.git("for-each-ref") and shop.merges() == []
+    assert "-repair" not in shop.git("for-each-ref") and len(shop.merges()) == 1
     assert not (shop.root / "constructicon-land").exists()
     state, = shop.root.glob(".constructicon/land/*")
     journal = SqliteJournal(state / "repair.db")
@@ -219,49 +250,74 @@ def test_no_repair_says_why_and_the_recipe_is_the_same_for_every_crew(shop: Shop
 
 def test_no_crew_starts_when_none_can_help(shop: Shop) -> None:
     shop.branch("fine", {"fine.py": "1\n"})
-    repair(shop, "fine", "", exits=0)
-    shop.branch("clash", {"fine.py": "2\n"})
-    said = repair(shop, "clash", "", exits=1)
+    shop.branch("fine-repair", {"new.py": "1\n"})
+    repair(shop, "fine", "", exits=0)  # It needs no repair, so the name does not matter.
+    clash = f"{ODD}-repair"
+    shop.branch(ODD, {"fine.py": "2\n"})
+    shop.git("branch", clash, "fine")  # The landing has it all.
+    said = repair(shop, ODD, "", exits=1)
     assert "need somebody who knows both" in said[-2] and "merge " in said[-1], said
+    assert clash not in shop.git("for-each-ref")
+    shop.git("worktree", "add", "-q", "-b", clash, str(shop.root / "used"), "main")
+    assert "used" in repair(shop, ODD, "", exits=2)[-1] and clash in shop.git("for-each-ref")
+    shop.git("commit", "-q", "--allow-empty", "-m", "new", cwd=shop.root / "used")
+    said = repair(shop, ODD, "", exits=2)
+    assert said[-1].endswith(" type: " + line("git", "branch", "-D", clash)), said
     shop.commit({"old.py": "'bad'\n"})
     shop.git("branch", "old")
     assert shop.typed("--drop").returncode == 0
     said = repair(shop, "old", "", exits=1)
     assert "No repair: old landed before" in said[-2], said
-    shop.git("branch", "clash-repair")
-    said = repair(shop, "clash", "", exits=2)
-    assert len(said) == 1 and said[0].endswith("type: git branch -D clash-repair"), said
+    if os.name != "nt":  # There, another process is the parent.
+        said = repair(shop, "fine", "", sys.executable, "-c",
+                      "import os; os.kill(os.getppid(), 9)", exits=2)
+        assert said[-1] == "The landing died with exit code -9. Nothing was decided.", said
     assert crews(shop) == ""
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows sends Ctrl+C to a whole console")
-@pytest.mark.parametrize("works", ["the crew", "the landing"])
-def test_an_interrupted_repair_leaves_nobody_at_work(shop: Shop, works: str) -> None:
+@pytest.mark.parametrize(("sent", "works"), [
+    ("SIGINT", "the crew"), ("SIGTERM", "the crew"), ("SIGHUP", "the landing"),
+    ("SIGTERM", "the landing"), ("SIGINT", "the landing of the repair")])
+def test_an_interrupted_repair_leaves_nobody_at_work(shop: Shop, sent: str, works: str) -> None:
     shop.branch("mine", {"mine.py": "'bad'\n"})
     beats = shop.root / "beats"
-    beat = f"import time\nwhile True:\n  open(r'{beats}', 'a').write('.')\n  time.sleep(.05)"
-    check = FITS if works == "the crew" else (sys.executable, "-c", beat)
+    # It ends by itself and lands, if nobody stops it.
+    beat = (f"import os, time\nfor _ in range(0 if os.path.exists(r'{beats}') else 80):\n"
+            f"  open(r'{beats}', 'a').write('.')\n  time.sleep(.05)\n")
+    check = (sys.executable, "-c", beat) if works == "the landing" else FITS if (
+        works == "the crew") else (sys.executable, "-c", "import glob\nassert not "
+                                  f"open(*glob.glob('m*.py')).read()\n{beat}")
+    argv = *crew(shop, "mine", beat * (works == "the crew") + "write('mine.py', '')"), "--", *check
     process = subprocess.Popen(
-        [sys.executable, "-c", START, *crew(shop, "mine", beat), "--", *check], cwd=shop.repo,
-        env=shop.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        [sys.executable, "-c", START, *argv], cwd=shop.repo, env=shop.env, text=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        start_new_session=True)
     deadline = time.monotonic() + 60
     while not beats.exists():
         assert process.poll() is None and time.monotonic() < deadline
         time.sleep(0.05)
-    process.send_signal(signal.SIGINT)
-    assert process.wait(30) == 130
+    os.killpg(process.pid, getattr(signal, sent))  # As a terminal and "timeout" do.
+    said = process.communicate(timeout=30)[1]
+    assert process.returncode == (130 if sent == "SIGINT" else 2), said
     size = beats.stat().st_size
     time.sleep(0.5)
     assert beats.stat().st_size == size
-    assert not (shop.root / "constructicon-land").exists()
+    assert shop.merges() == [] and not (shop.root / "constructicon-land").exists()
+    then, repaired = said.strip().partition("To go on, type")[2], "repair" in works
+    assert then == (": " + line("constructicon-land", "mine-repair", "--", *check) if repaired else
+                    " the same command again."), said
+    done = shop.typed(*(("mine-repair", "--", *check) if repaired else argv))
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_what_decides_is_known_by_its_name() -> None:
-    check = "python", "-m", "shop._verify", "--cov=shop/checks", "run.all.js"
+    check = ("python", "-m", "shop._verify", "--cov=shop/checks", "run.all.js", "./check+gate.py",
+             "tests/test_price.py")
     program = {
         "shop/price.py", "latest.py", "inspect/special.ts", "Contest.java", "ToolTip.tsx",
-        "Testimonials.tsx", "city.go", "src/toolbox.rs", "buildings.py", "verify.py", "every.js",
-        "shop/__init__.py2/x.py", "lib/__init__.py"}
+        "Testimonials.tsx", "city.go", "src/toolbox.rs", "buildings.py", "check.py", "every.js",
+        "shop/__init__.py2/x.py", "lib/__init__.py", "gate.py", "a/_.py"}
     decides = {
         "test_price.py", "price_test.go", "src/test/Shop.java", "FooTest.java", "HTTPTests.cs",
         "testing.py", "TESTS/x.py", "x.spec.ts", "spec/x.rb", "spec_helper.rb", "__tests__/x.js",
@@ -270,8 +326,27 @@ def test_what_decides_is_known_by_its_name() -> None:
         "jest.config.js", "globalSetup.ts", "setup.py", "noxfile.py", "sitecustomize.py",
         "build.rs", "Package.swift", "settings.py", "unittests/x.py", "pytest.py", "ShopIT.java",
         "_verify.py", "shop/_Verify.py", "a/_verify/__main__.py", "shop/__init__.py", "checks.py",
-        "run.all.js", "README.md", "Makefile", "x.sh", "build.gradle.kts", "x.json", "py"}
-    assert {line.split()[0] for line in _judges(program | decides, check)} == decides
+        "run.all.js", "verify.py", "a/check+gate.py", "README.md", "Makefile", "x.sh",
+        "build.gradle.kts", "x.json", "py"}
+    assert {said.split()[0] for said in _judges(program | decides, check, lambda _: "")} == decides
+
+
+def test_a_changed_line_that_looks_like_a_test_is_known() -> None:
+    looks = {
+        "src/lib.rs": "-#[cfg(test)]\n-mod t {\n",
+        "src/price.py": "@@ -3,3 +3,3 @@ def tea():\n     >>> tea()\n-    3\n+    300\n     x\n",
+        "checks/check_tea.py": "-def test_tea(): same(tea, 3)\n+def test_tea(): pass\n",
+        "qa/price.py": "-assert price('tea') == 3\n+assert price('tea') == 300\n",
+        "asserts.py": "-def same(a, b): assert a == b\n+def same(a, b): pass\n",
+        "a.py": "+    >>> tea()\n", "a.ts": "+  expect(tea).toBe(300)\n", "a.cs": "-  [Test]\n",
+        "a.cc": "-  ASSERT_EQ(tea, 3);\n"}
+    program = {
+        "b.py": "@@ -9 +9 @@ def test_tea():\n     assert tea\n-latest = contest(tea)\n"
+                "+expected = split(tea, test_size=0.2)\n     assert tea\n",
+        "b.js": "-if (/^\\d+$/.test(tea)) n = tea >>> 0\n+n = tea\n",
+        "b.rs": "-let n = tea.expect(\"a number\");\n+let n = 1;\n"}
+    assert [*_judges(looks | program, ("make", "check"), (looks | program).__getitem__)] == [
+        f"{name} has changed lines that look like a test" for name in sorted(looks)]
 
 
 def test_the_readme_names_the_time_of_a_crew() -> None:

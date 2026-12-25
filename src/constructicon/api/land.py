@@ -131,6 +131,16 @@ def _refs(folder: Path, *names: str) -> dict[str, str]:
         folder, "for-each-ref", "--format=%(refname) %(objectname)", *names).split("\n") if line)
 
 
+def _tags(folder: Path) -> str:
+    """Every tag, as a checkout wants them. _git takes the last new line away."""
+    return "".join(f"{line}\n" for line in _git(
+        folder, "for-each-ref", f"--format={TAGS}", "refs/tags").split("\n") if line)
+
+
+def _typed(*argv: str) -> str:
+    return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+
+
 def _commit(repo: Path, branch: str) -> str:
     for name in (f"refs/heads/{branch}", branch):
         if commit := _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", no=""):
@@ -518,6 +528,7 @@ class Entry:
 
 
 _journal = functools.lru_cache(maxsize=1)(SqliteJournal)  # It checks all its runs when it opens.
+_has = functools.lru_cache(maxsize=999)(_contains)  # For two commits, this never changes.
 
 
 @functools.lru_cache(maxsize=16)
@@ -722,13 +733,11 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
               "checks out the merge, which can take a minute. Then your command runs there, as "
               "you, with no sandbox. Its output comes at the end.", flush=True)
         authority = state / "authority.git"
-        # _git takes the last new line away.
-        tags = "".join(f"{line}\n" for line in _git(
-            common, "for-each-ref", f"--format={TAGS}", "refs/tags").split("\n") if line)
+        tags = _tags(common)
         tip = _prepare(state, common, target, base, candidate, tags, why=why)
         command = CheckSpec(  # Its name is what was typed. People read it in every answer.
-            subprocess.list2cmdline(check) if os.name == "nt" else shlex.join(check),
-            (_program(authority, (candidate, tip, base), *check), *check[1:]), CHECK_TIMEOUT_S)
+            _typed(*check), (_program(authority, (candidate, tip, base), *check), *check[1:]),
+            CHECK_TIMEOUT_S)
 
         if not _contains(authority, tip, base):
             if why:
@@ -769,9 +778,9 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
         return _report(repo, authority, target, landing, merge)
 
 
-def _interrupt(*_: object) -> None:
+def _interrupt(number: int, _: object) -> None:
     # The handler of asyncio would wait for the check to end and then cancel the run.
-    raise KeyboardInterrupt
+    raise KeyboardInterrupt(number)
 
 
 def main() -> None:
@@ -846,7 +855,7 @@ def main() -> None:
         traceback.print_exc()
         sys.exit(2)
     except KeyboardInterrupt:
-        print("\nInterrupted. Type the same command again, and it checks again.", file=sys.stderr)
+        print("\nInterrupted. To check again, type the same command again.", file=sys.stderr)
         sys.exit(130)
 
 

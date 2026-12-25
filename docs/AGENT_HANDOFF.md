@@ -21,20 +21,27 @@ contains the original freeze cited in the revision-unit decision.
 - `constructicon-land my-branch --repair CREW -- COMMAND` starts an agent when the merge is
   refused. Its change becomes one commit in `my-branch-repair`, without what others landed, and the
   same command decides about it. There are two rounds at most. A changed test, setting or check
-  waits for a person.
+  waits for a person, and so does a changed line that looks like a test. In a table of five ways
+  to weaken a test under another name, each was seen.
 - The recipe is a graph of two tasks in a loop (`api/repair.py`). The crew is an input, so the
   recorded manifests of three crews were byte for byte the same. `repair.db` keeps for each round
   the refusal, the commit, the seconds and the last output of the crew.
 - Measured with crews that are small scripts, on Linux and on Windows. While one crew worked, it
   dropped a landing and a second repair of the repository landed. The dropped one did not come back.
-- Not solved: the exam is a rule about names. A module with another name that holds the checks can
-  change without a person. No real agent has been a crew in these tests.
-- A refusal because of the packages of the developer's environment starts a crew too, and none can
-  help there.
+- An attack found that SIGTERM left the crew or the landing at work, that some advice could not be
+  typed, and that a landing that died gave its own number as the answer. These are repaired. SIGTERM
+  and SIGHUP now stop both, on Linux, with exit code 2.
+- Not solved: the rules see names and lines, so an agent that wants to cheat can. A changed answer
+  of a doctest is seen only right below its `>>>` line, and a changed number in a test of several
+  lines is not. SIGKILL leaves the crew at work. A crew that leaves an empty nested repository or a
+  file that nobody can read loses its work, with exit code 2. A refusal because of the packages of
+  the developer's environment starts a crew too, and none can help there.
 ## One live page for all branches (#662)
 
 - `constructicon-land --page FILE` writes one web page and rewrites it every 2 seconds until
   Ctrl+C. It says first what needs the developer. It reads the same entries as `--list`.
+- A repair that waits for a person is `repaired, look at it first`, with the command that shows it.
+  The refused branch has no command then, and is done when its repair landed.
 - A process that waits for the lane is now in both, as `waiting`. It keeps a file locked that names
   its commit. When it dies the lock is gone, and the next command removes the file.
 - With 42 landings on Linux the first page took 41 seconds, and each one after it 0.5 seconds. The

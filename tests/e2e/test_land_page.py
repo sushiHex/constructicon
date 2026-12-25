@@ -15,6 +15,7 @@ import pytest
 
 from constructicon.api import land_page
 from tests.e2e.test_land import CHECK, START, Shop, shop  # noqa: F401
+from tests.e2e.test_land_repair import FITS, crew
 
 # Presses Ctrl+C when a file appears. Windows sends a real one to the whole console.
 PRESSED = """
@@ -134,6 +135,31 @@ def test_a_command_on_the_page_has_only_what_is_known_of_its_own_branch(
                       "raise SystemExit(3)").returncode == 1
     assert todo("basket").startswith("constructicon-land basket --why --onto develop -- ")
     assert todo("late") == "constructicon-land late --onto BRANCH -- COMMAND"
+
+
+def test_a_repair_that_waits_is_what_needs_the_person(
+        shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setitem(os.environ, "GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setattr(land_page, "NEWEST", 0)  # As if many are newer.
+    shop.branch("mine", {"mine.py": "'bad'\n"})
+    began = int(time.time())
+    done = shop.typed(*crew(shop, "mine", "write('mine.py', '')\nwrite('test_mine.py', '')"),
+                      "--", *FITS)
+    assert done.returncode == 1, done.stdout + done.stderr
+    state, = shop.root.glob(".constructicon/land/*")
+    commit, made = shop.git("log", "-1", "--format=%h %ct", "--abbrev=12", "mine-repair").split()
+    assert began <= int(made) <= time.time()
+    page = land_page._page(shop.repo, state, {})
+    assert "<h1>mine was refused and mine-repair was not looked at.</h1>" in page
+    assert {name: (said[0], said[-1]) for name, said in cards(page).items()} == {
+        "mine": ("refused", cards(page)["mine"][3]),  # No command: the repair is what is next.
+        "mine-repair": ("repaired, look at it first", f"git show --remerge-diff {commit}")}
+    assert shop.land("mine-repair", *FITS).returncode == 0
+    for headline in ("1 landing waits for you.", "Nothing needs you."):
+        page = land_page._page(shop.repo, state, {})
+        assert f"<h1>{headline}</h1>" in page
+        assert cards(page)["mine"][0] == "repaired in mine-repair" and "--why" not in page
+        shop.git("merge", "-q", "--ff-only", "refs/constructicon/main")
 
 
 def test_the_page_replaces_no_other_file(shop: Shop, tmp_path: Path) -> None:  # noqa: F811
