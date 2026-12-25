@@ -43,8 +43,9 @@ This folder has the merge of a branch that was refused, because the command belo
 Repair the cause here, by changing files. The smallest right change is the best one. You need not
 commit. Your change is tested with the same command. The advice below to go on is not for you.
 `git diff {onto}...HEAD` shows what the branch changed. A repair of the program lands if it passes.
-When you change anything else, such as a test, a setting or a document, a person looks at it first,
-so do that only if you must. At the end, say in two sentences what was wrong and what you changed.
+When the cause is in something else, such as a test, a setting or a document, repair it there, and a
+person looks at it first. Do not change the program to please a wrong test, and change nothing that
+this repair does not need. At the end, say in two sentences what was wrong and what you changed.
 
 """
 PROGRAM = re.compile(

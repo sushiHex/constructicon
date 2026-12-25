@@ -41,7 +41,17 @@ have one hash. Sonnet had tools only for files. Codex could also run commands, a
   one line in one file, and it landed after 26 crew seconds. Codex landed again, after 291. The
   price is that the document stays wrong.
 - The rules about tests changed twice after the exam. The last ones judge the ten repairs the same.
-- Five cases name no better crew. The crews had different tools, and the computer was busy.
+- A sixth case came from this wave. The early check refused the branch of the repair command after
+  346 seconds: a test of it expected a cache folder that a landing switches off. No crew had seen
+  that. Sonnet repaired the test in 52 crew seconds, and its repair is in the branch. Codex changed
+  the program to please the wrong test, and that landed with nobody looking.
+- The recipe had invited it, because it said to change a test only if one must. With a corrected
+  sentence both crews repaired the test, and the command stopped. The landing then took Sonnet's
+  repair, and refused the one of Codex, which was half right.
+- The same sentence made Codex change the data of five tests in the third case, where the program
+  was wrong. That stopped too. So the words of a recipe move a crew, but do not make it right. This
+  text errs where a person looks. Sonnet repaired both cases rightly with each text.
+- Six cases name no better crew. The crews had different tools, and the computer was busy.
 - The agent that wrote a branch was no rival here, because those sessions are gone.
 
 ## One command repairs a refused branch and lands it (#662)

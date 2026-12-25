@@ -71,6 +71,8 @@ def crews(shop: Shop) -> str:
 def test_a_crew_repairs_what_two_branches_break_together(shop: Shop) -> None:
     assert shop.land("cents").returncode == 0 and not (shop.repo / ".gitignore").exists()
     shop.env["PWD"] = str(shop.repo)
+    for name in ("PYTHONDONTWRITEBYTECODE", "TOX_ENV_DIR"):  # A gate that runs this test has them.
+        shop.env.pop(name, None)
     shop.git("branch", "-f", "cents", "main")  # Only the landing has it now.
     before = shop.git("for-each-ref", "refs/heads")
     said = repair(shop, "basket", """

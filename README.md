@@ -177,8 +177,8 @@ landing has all of it. A conflict starts no crew. When the crew changed a test, 
 another file that is not program code, or a test inside a program file, nothing lands until a person
 has looked at it. These rules know tests by common names and words. They catch mistakes, and not an
 agent that wants to cheat. `main` does not move until its owner takes the landing. A pass does not
-prove that the tests cover the repair. The crew runs as you, **with no sandbox**. It stops when you
-stop the command.
+prove that the repair is in the right place: look at it before you take it. The crew runs as you,
+**with no sandbox**. It stops when you stop the command.
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
