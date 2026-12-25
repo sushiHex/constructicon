@@ -12,6 +12,7 @@ again alone, and that answer counts. A bad branch is refused before the suite.
 from __future__ import annotations
 
 import ast
+import contextlib
 import re
 import subprocess
 import sys
@@ -78,8 +79,9 @@ def _changed_tests(diff: str) -> list[str]:
             continue
         changed = {line for start, count in re.findall(r"(?m)^@@ -\S+ \+(\d+),?(\d*)", part)
                    for line in range(int(start), int(start) + int(count or 1))}
-        scopes: list[tuple[str, ast.Module | ast.ClassDef]] = [
-            (named[1], ast.parse(Path(named[1]).read_bytes()))]
+        scopes: list[tuple[str, ast.Module | ast.ClassDef]] = []
+        with contextlib.suppress(SyntaxError):  # It can be a sample. The suite knows.
+            scopes.append((named[1], ast.parse(Path(named[1]).read_bytes())))
         for scope, holder in scopes:  # It grows while we read it: test classes are added.
             for node in holder.body:
                 if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
@@ -103,16 +105,17 @@ def _refuse_early(pytest: tuple[str, ...], failures: list[str], before: set[str]
         tests = _changed_tests(_git("diff", "-U0", "--relative", "--no-color", "--no-ext-diff",
                                     "--src-prefix=a/", "--dst-prefix=b/", "main...HEAD",
                                     "--", "tests") or "")
-        if not tests:
-            return
         code = 0
-        for named in tests, dict.fromkeys(test.split("::")[0] for test in tests):
+        # Pytest may not know one by its name, and one may need others of its file. The suite also
+        # gives everything a second try.
+        for named in tests, ["-x", *dict.fromkeys(test.split("::")[0] for test in tests)]:
             command = (*pytest, *named)
-            if len(subprocess.list2cmdline(command)) < 30_000:  # Windows takes about 32,000.
+            if tests and len(subprocess.list2cmdline(command)) < 30_000:  # Windows takes 32,000.
                 print(f"== changed tests: {' '.join(command)}", flush=True)
-                if (code := subprocess.run(command, check=False).returncode) != 4:
-                    break  # 4: pytest finds no test by one of these names.
-        if code in (0, 5):  # 5: the project's settings left none of them to run.
+                code = subprocess.run(command, check=False).returncode
+                if code in (0, 5):  # 5: the project's settings left none of them to run.
+                    return
+        if not code:
             return
         said = f"changed tests (returncode={code})"
     print(f"verify FAILED: {said}. The suite did not start.")
