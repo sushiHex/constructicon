@@ -30,6 +30,31 @@ contains the original freeze cited in the revision-unit decision.
 - "Alone" is an old state. If the command needs a file that came later, the branch fails alone for
   that reason, and only the output shows it.
 
+## With `uv run`, a landing is tested with the packages of the merge (#670, #662)
+
+- Every mistake that was left came from the packages and programs of the developer. When the
+  command after the `--` starts with `uv run`, uv now makes the environment of the merge in the
+  checkout. The gate only takes away what would lead uv elsewhere: the variables that name an
+  environment, a project or a Python, and the folders of an environment on `PATH`. It takes
+  `UV_FROZEN` away too: with it, uv does not look whether `uv.lock` fits, and a merge that forgot
+  a package landed.
+- One model wrote it, a rival model examined it, and cases that neither had seen chose it. Nothing
+  changes for other commands or for other gates, and `git/authority.py` is not changed.
+- The scoreboard has six new rows, each with `uv run`, and none has a wrong answer. One is an
+  ordinary project without a `uv.lock`: a rival's version refused every such project, and no test
+  saw it.
+- The 14 older rows, made into uv projects and run with `uv run`: 1 broken merge lands on each
+  system, not 5 on Linux and 6 on Windows. 1 good one is refused on each, not 1 and 2. Both are the
+  row with a script that starts an environment in the home folder. This was measured by hand, once.
+- What uv, a build and Python leave in the project is known by its name (`_BY_UV` in
+  `git/checkout.py`). A folder that only ignores itself is still refused.
+- The README recommends `uv run` without `--locked`, because uv refuses `--locked` in a project
+  that has no `uv.lock`. A lock file that does not fit is refused without it too: uv changes the
+  file, and then the merge is not what was tested. The answer says to run `uv lock`.
+- Not solved: with `uv run` nothing says which changed files ran. A generated file that only the
+  project knows, such as a `_version.py` or a `.so`, needs its line in `.gitignore`. A program from
+  `uv tool install` still counts, because its folder on `PATH` is not that of an environment.
+
 ## The check of a landing runs in a real checkout (#670)
 
 - The owner decided it for `constructicon-land` alone. Every other gate keeps the read-only
