@@ -117,20 +117,6 @@ have one hash. Sonnet had tools only for files. Codex could also run commands, a
   test, and neither does a deleted line. The suite still finds those.
 - Not solved: in a landing onto a branch other than `main` it finds no changed tests, and the suite
   starts as before.
-## One live page for all branches (#662)
-
-- `constructicon-land --page FILE` writes one web page and rewrites it every 2 seconds until
-  Ctrl+C. It says first what needs the developer. It reads the same entries as `--list`.
-- A process that waits for the lane is now in both, as `waiting`. It keeps a file locked that names
-  its commit. When it dies the lock is gone, and the next command removes the file.
-- With 42 landings on Linux the first page took 41 seconds, and each one after it 0.5 seconds. The
-  text of `--list` had the same bytes as before the change, and took 43 seconds before and after.
-- In Edge the page reloaded by itself, kept its place and the unfolded list, and said after 10
-  seconds without news that nobody rewrites it. Its policy refused nothing that it needs.
-- Not solved: each read of the journal proves all its runs again. So the first page, `--list` and
-  each landing get slower with every landing. One landing took about 5 seconds as number 10 and
-  about 25 as number 40, on a computer that was busy with other work.
-- Not solved: a screen reader starts again when the page reloads.
 
 ## Our own branches went through the command, and what refused them (#662)
 
@@ -146,12 +132,17 @@ have one hash. Sonnet had tools only for files. Codex could also run commands, a
 | `uv run` | refused: another test, for the same reason | 2,030 |
 | `uv run` | landed | 1,588 |
 | `--why` | landed | 2,008 |
+| A bad branch is refused early | landed | 1,574 |
+| One live page | landed, one part of the suite on its second try | 1,837 |
+| `--repair` | refused before the suite: a test expected a folder that a landing switches off | 346 |
+| `--repair` | landed | 1,541 |
 
 - The branch of this entry has the graph hint, the comparison and the repairs of the review. It
   lands last, so its own result is not here. We or the computer stopped four other tries, and they
   count for nothing.
 - No refusal was for two branches that break each other. The command is made for that case, and it
-  did not occur here. Only the `uv run` branch was refused for a mistake of its own. The threads and
+  did not occur here. Only `uv run` and the first try of `--repair` were refused for a mistake of
+  their own. The threads and
   the folder were gaps that `main` already had.
 - CI found a mistake of the `uv run` branch before the command did, and two reviews of the batch
   found five that no test and no landing saw. The last one: the digest of a check set did not say
