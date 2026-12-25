@@ -203,13 +203,12 @@ def _land_like(
     """Verify, as a landing does, a branch that adds `branch` to a committed project."""
     (project / ".gitignore").write_text("ignored*\n", encoding="utf-8")
     old = project / "tests" / "test_new.py"
-    before = "def test_old(): globals().update(ready=1)\n"
-    old.write_text(before, encoding="utf-8")
+    old.write_text("def test_old(): pass\n", encoding="utf-8")
     _git(project, "init", "-b", "main")
     _git(project, "add", ".")
     _git(project, "commit", "-m", "base")
     _git(project, "checkout", "-b", "work")
-    old.write_text(before + branch, encoding="utf-8")
+    old.write_text("def test_old(): pass\n" + branch, encoding="utf-8")
     _git(project, "commit", "-am", "work")
     # A developer's own ignore file must hide nothing: a landing does not have it.
     (project / ".git" / "mine").write_text("left*\n", encoding="utf-8")
@@ -251,11 +250,13 @@ def test_a_bad_branch_is_refused_before_the_suite(
 @pytest.mark.parametrize(("branch", "ran"), [
     ("def test_new(): pass\n", "tests/test_new.py::test_new\n"),
     # Too long for a command line on Windows, so the file stands for its tests.
-    ("".join(f"def test_{'x' * 900}{n}(): pass\n" for n in range(40)), "-x tests/test_new.py\n"),
+    ("".join(f"def test_{'x' * 900}{n}(): pass\n" for n in range(40)), "tests/test_new.py\n"),
     ("class TestNone:\n    def __init__(self): pass\n    def test_no(self): assert 0\n",
-     "-x tests/test_new.py\n"),
-    ("def test_new(): assert ready\n", "-x tests/test_new.py\n"),
-], ids=("by name", "by file", "one that pytest does not collect", "one that needs another"))
+     "tests/test_new.py\n"),
+    ("def test_new():\n    try: open('ignored', 'x')\n"
+     "    except FileExistsError: return\n    assert 0\n",
+     "tests/test_new.py::test_new\n"),
+], ids=("by name", "by file", "one that pytest does not collect", "one that fails once"))
 def test_a_good_change_runs_its_tests_and_then_the_whole_suite(
     project: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
     branch: str, ran: str,
