@@ -88,16 +88,16 @@ def _long(seconds: float) -> str:
 def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool = False) -> str:
     read = datetime.now().astimezone()
     entries, takes, held, refs = _entries(repo, state, known)
-    target = next((entry.target for entry in reversed(entries) if entry.target), "refs/heads/main")
+    targets = [entry.target for entry in entries if entry.target]
+    target = "refs/heads/main" if "refs/heads/main" in refs or not targets else targets[-1]
     main = target.removeprefix("refs/heads/")
-    typed = next((entry.command for entry in reversed(entries) if entry.command), "COMMAND")
 
     def those(*which: str) -> dict[str, list[str]]:
         """Some branches, the newest first, each with its commit, date and subject."""
         lines = _fixed(repo, "for-each-ref", *which, "--sort=-committerdate", "--format=%(refname:"
                        "lstrip=2) %(objectname) %(committerdate:unix) %(contents:subject)",
                        "refs/heads", now=tuple(refs.items())) if target in refs else ""
-        return {line.split(" ")[0]: line.split(" ", 3)[1:] for line in lines.splitlines()}
+        return {line.split(" ")[0]: line.split(" ", 3)[1:] for line in lines.split("\n") if line}
 
     inside = those(f"--merged={target}")
     outside = those(*(f"--no-merged={ref}" for ref in (target, f"refs/constructicon/{main}")
@@ -111,6 +111,9 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
     for name, entry in (*sorted(newest.items(), key=lambda item: item[1].began, reverse=True),
                         *fresh[:NEWEST]):
         now, todo = entry.state, ""
+        # Of a run that did not finish, or met a conflict, nobody knows for which branch it was.
+        onto = entry.target.removeprefix("refs/heads/") or (
+            main if {*targets} <= {target} else "BRANCH")
         if now == "already landed":
             now = "landed, dropped" if name in outside else f"landed, waits for {main}"
         kind = next(kind for start, kind in _KINDS.items() if now.startswith(start))
@@ -120,11 +123,13 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
         elif now in ("interrupted", "not tried") or (now == "refused" and entry.command):
             todo = " ".join((  # With the commit in place of a name that a shell could run.
                 "constructicon-land", name if shlex.quote(name) == name else entry.commit[:12],
-                *["--why"] * (now == "refused"), *["--onto", shlex.quote(main)] * (main != "main"),
-                "--", entry.command or typed))
-        elif now == "refused" and entry.why.startswith("merge-conflict"):  # In the branch's folder.
-            waits = any(other.state == f"landed, waits for {main}" for other in entries)
-            todo = f"git merge {refs[f'refs/constructicon/{main}'] if waits else shlex.quote(main)}"
+                *["--why"] * (now == "refused"), *["--onto", shlex.quote(onto)] * (onto != "main"),
+                "--", entry.command or "COMMAND"))
+        elif now == "refused" and entry.why.startswith("merge-conflict") and (
+                shlex.quote(name) == name):
+            waits = any(other.state == f"landed, waits for {onto}" for other in entries)
+            todo = f"git switch {name} && git merge " + (
+                refs[f"refs/constructicon/{onto}"] if waits else shlex.quote(onto))
         named.setdefault(now, []).append(name)
         cards[kind].append(_item(
             f"card {kind}", name, now, entry.subject, entry.why, f"{entry.commit[:12]}, "
@@ -146,7 +151,7 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
         needs.append(f"{len(ends)} landing{' waits' if len(ends) == 1 else 's wait'} for you")
     first = _text(" and ".join(needs) or "Nothing needs you") + "."
     said = "".join(f"<p>{_text(line)}</p>" if line[0] != " " else f"<pre>{_text(line[4:])}</pre>"
-                   for text in takes for line in text.splitlines() if line)
+                   for text in takes for line in text.split("\n") if line)
     lane = "The lane is free." if held is None else "" if any(
         entry.state == "running" for entry in entries) else (
         f"A landing starts or ends, or a --why works, for {_long(read.timestamp() - held)}.")
