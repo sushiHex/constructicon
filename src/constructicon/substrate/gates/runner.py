@@ -131,6 +131,7 @@ class GateRunner:
                         "merge_environment": environment.RULE},
                 "changes_must_run": False,  # Runs from before the checkout have this digest.
                 **({"checkout": True} if self._checkout else {}),
+                **({"by_uv": 1} if any(map(self._by_uv, self._checks)) else {}),
                 "versions": versions,
                 "git": self._authority.environment.model_dump(mode="json"),
             },
@@ -168,6 +169,10 @@ class GateRunner:
 
     # -- the check run --------------------------------------------------------
 
+    def _by_uv(self, spec: CheckSpec) -> bool:
+        """Whether uv makes the environment of this check. It writes that into the project."""
+        return self._checkout and environment.by_uv(spec.argv)
+
     def _run_check(
         self, spec: CheckSpec, snapshot: ReadSnapshot, tmp_dir: str,
         environments: dict[Path, environment.GateEnvironment],
@@ -177,15 +182,20 @@ class GateRunner:
         # Windows would start a relative program from this process's folder.
         if os.path.dirname(argv[0]) and (own := Path(snapshot.path, argv[0])).is_file():
             argv[0] = str(own.absolute())
-        if (python := environment.python_of(tuple(argv))) is not None:
+        by_uv, merge = self._by_uv(spec), Path(snapshot.path).absolute()
+        python = None if by_uv else environment.python_of(tuple(argv))
+        if by_uv or python is not None:
             try:
-                if python not in environments:
-                    merge = Path(snapshot.path).absolute()
-                    environments[python] = environment.build(
-                        python, merge, merge.parent / f"env{len(environments)}",
-                        shares_history=self._authority.shares_history,
-                    )
-                argv, env = environments[python].start(tuple(argv), os.environ)
+                if python is None:
+                    env = environment.for_uv(tuple(argv), os.environ, merge,
+                                             shares_history=self._authority.shares_history)
+                else:
+                    if python not in environments:
+                        environments[python] = environment.build(
+                            python, merge, merge.parent / f"env{len(environments)}",
+                            shares_history=self._authority.shares_history,
+                        )
+                    argv, env = environments[python].start(tuple(argv), os.environ)
             except environment.OtherPackages as exc:
                 return CheckResult(name="packages", status="failed", detail=_bounded(str(exc)),
                                    elapsed_s=time.monotonic() - started)
@@ -343,9 +353,10 @@ class GateRunner:
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
                 for spec in self._checks:
                     checks.append(self._run_check(spec, snapshot, tmp_dir, environments))
-            if subject and self._checkout:
+            by_uv = any(map(self._by_uv, self._checks))
+            if subject and self._checkout and not by_uv:  # Nothing notes what ran with uv.
                 checks.append(self._changed_files(subject, snapshot, environments))
-            if changed := (snapshot.changed() if isinstance(snapshot, Checkout) else
+            if changed := (snapshot.changed(by_uv) if isinstance(snapshot, Checkout) else
                            {Path(name).as_posix() for name, _ in before ^ copy()}):
                 named = ", ".join(map(repr, sorted(changed)[:5])) + ", ..." * (len(changed) > 5)
                 checks.append(

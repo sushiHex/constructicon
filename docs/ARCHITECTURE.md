@@ -457,6 +457,26 @@ not seen running, and says when none was: the command may have tested another fo
 An audit hook in the gate's environment notes what ran. It is evidence for the reader,
 not a guard.
 
+When the command after the `--` starts with `uv run`, the gate makes no environment from
+the developer's. uv makes the merge's own in the checkout, as in a new clone, so also a
+second project of the merge gets its own. Of the developer's variables for uv only those
+stay that say how it reaches packages and Pythons, such as an index, and `PATH` has no
+folder of an environment (`for_uv` in `gates/environment.py`). uv's configuration file
+counts, and its options stay as they were typed, but a path into a working copy is refused
+as in any command.
+Any other command of uv is refused, because it works in the developer's environment.
+What uv makes in every clone may stay without a rule of the merge. It is known by its
+name (`_BY_UV` in `git/checkout.py`): the environment, a `.uv-cache` in the project, a
+`uv.lock` where there was none, and the folders `.egg-info`, `.pdm-build`, `build/lib`
+and `build/temp` of a build. So is `__pycache__`, which a Python without our variables
+writes. Any other new file is refused, also in a folder that ignores itself. There is no
+hook in that environment, so there is no note `changed-files`.
+
+With `--why` the command lands nothing and records nothing. It gives other merges to the same
+gate: of the branch and a part of the first-parent line of the target. It names a step of that
+line only when the refused merge fails twice, and passes without this step. No reference of the
+developer moves.
+
 ## Registry and release
 
 Registration appends an immutable exact-hash version and moves no pointer.

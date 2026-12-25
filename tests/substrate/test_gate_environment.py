@@ -86,13 +86,14 @@ class World:
             (info / "direct_url.json").write_text(json.dumps({
                 "url": self.checkout.as_uri(), "dir_info": {"editable": editable}}))
 
-    def runner(self, *argv: str) -> GateRunner:
+    def runner(self, *argv: str, checkout: bool = False) -> GateRunner:
         def mint(_lease: object, draft: object) -> SimpleNamespace:
             return SimpleNamespace(attestation_id="minted")
 
         journal: Any = SimpleNamespace(mint_attestation=mint)
         return GateRunner(journal=journal, authority=self.authority, target_ref="refs/heads/main",
-                          checks=(CheckSpec("check", argv or (self.python, "tests/check.py")),))
+                          checks=(CheckSpec("check", argv or (self.python, "tests/check.py")),),
+                          checkout=checkout)
 
     def checks(self, changes: dict[str, str], *argv: str) -> tuple[CheckResult, ...]:
         """Gate a merge that makes these changes. The checkout never sees them."""
@@ -489,3 +490,17 @@ def test_the_import_rule_is_part_of_the_check_set(
     assert world.runner(sys.executable, "-V").check_set_hash == before
     monkeypatch.setattr(environment, "RULE", environment.RULE + 1)
     assert world.runner(sys.executable, "-V").check_set_hash != before
+
+
+def test_only_a_check_that_uv_runs_has_a_check_set_of_its_own(
+    world: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def digests() -> list[str]:
+        return [world.runner(*argv, checkout=checkout).check_set_hash for argv, checkout in (
+            (("uv", "run", "pytest"), True), (("uv", "run", "pytest"), False),
+            ((sys.executable, "-V"), True))]
+
+    now = digests()
+    monkeypatch.setattr(environment, "by_uv", lambda argv: False)  # As before `uv run` counted.
+    before = digests()
+    assert now[0] != before[0] and now[1:] == before[1:]

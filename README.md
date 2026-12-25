@@ -87,6 +87,8 @@ For one branch, do that. This command helps when several branches are ready at o
   Here the second one waits, and is tested on top of the first.
 - The tests run in a new checkout of the merge, also when your project is installed in
   editable mode. In your own folder, a file that you never committed can make them pass.
+- The verdict itself is no better than that of the same tests in a new Git worktree with a new
+  environment. [We compared them](tests/e2e/traps/README.md#the-same-merges-without-constructicon-land).
 - A merge queue on your Git host does this for pull requests. For a team on several
   computers it is the better choice. This command needs no pull request and no server.
 
@@ -95,13 +97,25 @@ For one branch, do that. This command helps when several branches are ready at o
 | Your project | Command |
 | --- | --- |
 | Python, in an active environment | `constructicon-land my-branch -- pytest -q` |
-| Python, managed by uv | `uv run constructicon-land my-branch -- pytest -q` |
+| Python, managed by uv | `constructicon-land my-branch -- uv run pytest -q` |
 | Python, managed by Poetry | `poetry run -- constructicon-land my-branch -- pytest -q` |
 | Lands on another branch than `main` | `constructicon-land my-branch --onto develop -- pytest -q` |
 
-The tests run with the packages of your active Python environment. When none is active, that
-is the `.venv` in your project's folder, or else the `python` on your `PATH`, which the
-command names. Only your own project's files come from the merge. When a package is installed
+Does your project use uv? Then start your command with `uv run`. uv makes a new environment in
+the checkout, from the merge's own `pyproject.toml` and `uv.lock`, as in a new clone. The packages
+and programs of your own environment do not count. So a merge that forgot a package is refused.
+So is one whose `uv.lock` does not fit: run `uv lock` in the branch and commit the file. That
+writes nothing while `UV_FROZEN` is set. We tried 14 broken merges both ways: without `uv run` 5
+of them landed on Linux and 6 on Windows, and with it 1 on each.
+
+Of your variables for uv, only those count that say how it finds packages and Pythons, such as
+an index or a cache. Its own configuration file counts too. When one of them makes uv change
+`uv.lock`, as another index does, a good merge is refused. A program in another folder of your
+`PATH` still counts, such as one from `uv tool install`.
+
+Without `uv run`, the tests run with the packages of your active Python environment. When none is
+active, that is the `.venv` in your project's folder, or else the `python` on your `PATH`, which
+the command names. Only your own project's files come from the merge. When a package is installed
 there that the merge's `uv.lock`, `poetry.lock` or `pdm.lock` does not have in the same
 version, the command refuses, because the tests could pass only on your computer. Without one
 of these files it cannot know.
@@ -138,6 +152,14 @@ main has not moved. Its owner looks at what is new, and takes exactly that teste
 The two commands take all of them at once. They name the commit, so what lands while you look
 stays out, and is in the next list.
 
+When a branch is refused, `constructicon-land my-branch --why -- pytest -q` looks for the change
+that it fails with. It tests the branch with some of the others at a time. It names a change only
+when the whole merge fails twice, and passes without that change. It lands nothing. It runs your
+command at most 30 times, and no other landing in the repository can work meanwhile. The exit
+code is 1 when it names a change or the branch fails alone, 0 when the whole merge passes now,
+and 2 when nothing is proven. The answer is right only if your command always gives the same
+result.
+
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
 `constructicon-land --drop`, and land the others again. A branch that has merged it brings
@@ -154,6 +176,10 @@ An agent in another project of ours followed this README for
 [two repairs of its own](https://github.com/sushiHex/hardline-mcp/pull/152). Both landed,
 each tested with the whole suite of about 1,500 tests, the second on top of the first.
 
+The agents of this repository land their branches with it too, each with the whole suite of about
+14,000 tests. No two of these branches broke each other. The command refused one for a mistake of
+its own, a test that needed the Python of one computer, and others for gaps that `main` already had.
+
 ## What it does and does not do
 
 - The exit code is 0 when it landed, 1 when the merge was refused, and 2 when
@@ -168,7 +194,7 @@ each tested with the whole suite of about 1,500 tests, the second on top of the 
   give up the landings with `constructicon-land --drop`.
 - Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
 - It names the new or changed Python files that it did not see running. A file that ran is
-  not proof that its new behaviour is tested.
+  not proof that its new behaviour is tested. With `uv run` it cannot see which files ran.
 - It tests committed files only. A file that Git ignores, such as `.env` or a
   generated `_version.py`, is not in the merge. Your environment variables are there,
   so a test can get its settings, or the path of its data, from one.
@@ -179,22 +205,27 @@ each tested with the whole suite of about 1,500 tests, the second on top of the 
 - Your command may leave a new file in the project's folder, such as a `test.db`, only when a
   committed `.gitignore` names it. Any other new file is refused, and so is a changed or
   deleted file of the merge. The command looks at the end, so it does not see a file that was
-  changed and put back.
+  changed and put back. With `uv run`, these need no line in `.gitignore`: the environment, a
+  missing `uv.lock`, `__pycache__`, and the folders `.egg-info`, `.pdm-build`, `build/lib` and
+  `build/temp` of a build. Its other files do, such as a `.so`. When a build changes a committed
+  file, such as a `_version.py`, the merge is refused.
 - An ignored file that your command makes can come from outside the merge, such as from a
   cache on your computer. Then the tests can pass here and fail elsewhere.
 - Your command may test another folder than the checkout, such as one that a container has
   mounted. This tool cannot know. It only says when it saw none of the changed Python files run.
 - A test that skips itself proves nothing. A landing shows the last line of your command,
   where pytest and unittest say how many tests they skipped.
-- On Windows, a test that starts your project's own program by its name does not find it, and
-  a good branch is refused. Start it with `sys.executable -m` instead.
+- On Windows, a test that starts your project's own program by its name finds it only with
+  `uv run`. Without that a good branch is refused. Start it with `sys.executable -m` instead.
+- On Windows, uv cannot install into a path of more than 260 characters. The path of the checkout
+  is longer than that of most projects, so uv can fail there and a good branch is refused.
 - A landing is a merge commit without a signature. If your project wants a linear
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - It makes mistakes. On [our scoreboard](tests/e2e/traps/README.md),
-  it lands 5 of 14 broken merges on Linux and 6 of 14 on Windows, and refuses 1 of the 14
-  good ones on Linux and 2 on Windows. Most rows are there because of a known mistake. A test
-  keeps these numbers true.
+  it lands 5 of 20 broken merges on Linux and 6 of 20 on Windows, and refuses 1 of the 20
+  good ones on Linux and 2 on Windows. All of these mistakes are in the rows without `uv run`.
+  Most rows are there because of a known mistake. A test keeps these numbers true.
 - Submodules and shallow clones are not supported. Git LFS files stay pointers.
 - It keeps its state in `.constructicon/land` in your home folder, with your commands and
   their output, and the landed commits under `refs/constructicon/` in your repository. The

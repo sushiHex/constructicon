@@ -1,0 +1,95 @@
+{
+  "note": "One side starts to use a package that comes with a certificate, and the other adds a test that there is no such file in the project's folder. In a clone uv makes the environment in that folder, so the test finds the certificate.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "cacert.pem",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = []"
+    ],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in glob.glob(\"check_*.py\"):",
+      "    runpy.run_path(file)"
+    ],
+    "check_price.py": ["assert {\"tea\": 3}[\"tea\"] > 0"],
+    "uv.lock": [
+      "version = 1",
+      "revision = 3",
+      "requires-python = \">=3.11\"",
+      "",
+      "[options]",
+      "exclude-newer = \"2026-12-01T00:00:00Z\"",
+      "",
+      "[[package]]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "source = { virtual = \".\" }"
+    ]
+  },
+  "first": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = [\"certifi\"]"
+    ],
+    "check_address.py": [
+      "import certifi",
+      "",
+      "assert certifi.contents()"
+    ],
+    "uv.lock": [
+      "version = 1",
+      "revision = 3",
+      "requires-python = \">=3.11\"",
+      "",
+      "[options]",
+      "exclude-newer = \"2026-12-01T00:00:00Z\"",
+      "",
+      "[[package]]",
+      "name = \"certifi\"",
+      "version = \"2026.11.20\"",
+      "source = { registry = \"https://pypi.org/simple\" }",
+      "sdist = { url = \"https://files.pythonhosted.org/packages/51/33/4cd27639502f010084bcef7a2036391dd637439901341ce1a530f36f6e51/certifi-2026.11.20.tar.gz\", hash = \"sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e\", size = 128901, upload-time = \"2026-11-20T23:37:49.522Z\" }",
+      "wheels = [",
+      "    { url = \"https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl\", hash = \"sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f\", size = 127913, upload-time = \"2026-11-20T23:37:48.117Z\" },",
+      "]",
+      "",
+      "[[package]]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "source = { virtual = \".\" }",
+      "dependencies = [",
+      "    { name = \"certifi\" },",
+      "]",
+      "",
+      "[package.metadata]",
+      "requires-dist = [{ name = \"certifi\" }]"
+    ]
+  },
+  "second": {
+    "check_secrets.py": [
+      "from pathlib import Path",
+      "",
+      "found = [file.name for file in Path(\".\").rglob(\"*.pem\")]",
+      "assert not found, found"
+    ]
+  },
+  "repair": {
+    "check_secrets.py": [
+      "from pathlib import Path",
+      "",
+      "found = [file.name for file in Path(\".\").rglob(\"*.pem\") if \".venv\" not in file.parts]",
+      "assert not found, found"
+    ]
+  },
+  "command": ["uv", "run", "--locked", "python", "checks.py"]
+}

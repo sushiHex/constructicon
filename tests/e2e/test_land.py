@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -19,6 +20,7 @@ import pytest
 from constructicon.api import land
 from constructicon.api.land import Unready, _program
 from constructicon.core.errors import ContractViolation
+from constructicon.substrate.gates.environment import by_uv, for_uv
 from constructicon.substrate.gates.runner import _command
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -67,6 +69,8 @@ BASKET = {
     "test_basket.py": "from basket import total\n\n\ndef test_total():\n"
                       "    assert total(['tea', 'tea']) == 6\n",
 }
+UV_PROJECT = '[project]\nname = "shop"\nversion = "1.0"\nrequires-python = ">=3.11"\n'
+UV_RUN = ("uv", "run", "--locked", "python", "-c")
 # Holds the check open for as long as the named file exists.
 HELD = """import os
 import pathlib
@@ -125,11 +129,12 @@ class Shop:
             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
             timeout=240)
 
-    def typed(self, *argv: str, start: str = START) -> subprocess.CompletedProcess[str]:
+    def typed(self, *argv: str, start: str = START,
+              timeout: float = 240) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, "-B", "-c", start, *argv], cwd=self.repo, env=self.env, text=True,
             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
-            timeout=240)
+            timeout=timeout)
 
     def drop(self, start: str = START) -> subprocess.CompletedProcess[str]:
         return self.typed("--drop", start=start)
@@ -165,6 +170,19 @@ class Shop:
 @pytest.fixture
 def shop(tmp_path: Path) -> Shop:
     return Shop(tmp_path)
+
+
+def uv_project(shop: Shop, lock: bool = True) -> None:
+    """Make the shop a project of uv, for a developer who has no environment."""
+    (shop.repo / "pyproject.toml").write_text(UV_PROJECT, encoding="utf-8")
+    for name in [*shop.env]:
+        if name.startswith("UV_") or name in ("VIRTUAL_ENV", "CONDA_PREFIX"):
+            del shop.env[name]
+    # A test installs nothing on the computer, and the home folder of the shop has no Python.
+    shop.env.update(UV_PYTHON=sys._base_executable, UV_PYTHON_DOWNLOADS="never")
+    if lock:
+        subprocess.run(["uv", "lock", "-q"], cwd=shop.repo, env=shop.env, check=True)
+    shop.commit({})
 
 
 def test_the_second_of_two_branches_that_break_together_is_refused(shop: Shop) -> None:
@@ -685,6 +703,19 @@ def test_a_conflict_names_the_file_and_the_way_out(shop: Shop) -> None:
     assert f"merge {commit} into euros" in done.stdout
 
 
+def test_two_branches_can_add_to_one_list(shop: Shop) -> None:
+    # As "git merge" does in the developer's own folder, when the project asks for it.
+    if tuple(map(int, shop.git("version").split()[2].split(".")[:2])) < (2, 43):
+        pytest.skip("this Git cannot read attributes from a commit")
+    shop.commit({".gitattributes": "CHANGES.md merge=union\n", "CHANGES.md": "# Changes\n"})
+    for name in ("first", "second"):
+        shop.branch(name, {"CHANGES.md": f"# Changes\n- {name}\n"})
+        done = shop.land(name)
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert shop.git("show", "refs/constructicon/main:CHANGES.md") == (
+        "# Changes\n- first\n- second")
+
+
 def test_a_run_that_dies_before_it_starts_does_not_block_the_next(shop: Shop) -> None:
     died = shop.land("cents", start=DIE_AT.format(
         patch="import constructicon.runtime.walker as walker\n"
@@ -797,6 +828,7 @@ def test_a_refusal_does_not_advise_a_merge_that_brings_nothing(shop: Shop) -> No
     alone = shop.land("euros")  # The merge has exactly the files of the branch.
     assert alone.returncode == 1 and alone.stdout.splitlines()[-1] == (
         "To go on, fix what is named above, commit, and type the same command again."), alone.stdout
+    assert "--why" not in alone.stdout, alone.stdout
     shop.commit({"other.txt": "more work on main\n"})
     other = shop.land("euros")
     assert other.stdout.splitlines()[-1].startswith("To go on, merge main into euros, fix "), (
@@ -1037,6 +1069,151 @@ def test_a_link_counts_as_run_by_both_of_its_names(shop: Shop) -> None:
     assert folder.returncode == 0, folder.stdout + folder.stderr
 
 
+# Git has a shell everywhere. This one fails when the rule is true of the changes in the checkout.
+WHEN = ("alias.when=!on() {{ for name; do test -f $name.on || return 1; done; }}; "
+        "echo $(ls | grep on$) >> \"$RUNS\"; if {}; then echo why: they clash; exit 1; fi")
+
+
+def _when(rule: str) -> tuple[str, ...]:
+    return "git", "-c", WHEN.format(rule), "when"
+
+
+def _change(shop: Shop, name: str, *more: str, at: str = "main") -> None:
+    """A branch with one commit for each name."""
+    shop.git("switch", "-qc", name, at)
+    for each in (name, *more):
+        shop.commit({f"{each}.on": ""})
+        shop.git("commit", "-q", "--amend", "-m", f"Add {each}")
+    shop.git("switch", "-q", "main")
+
+
+def _why(shop: Shop, rule: str, branch: str = "mine",
+         runs: int = land.RUNS) -> tuple[int, str, int]:
+    """The exit code, what it said, and how often the command ran."""
+    noted, index = Path(shop.env["RUNS"]), shop.repo / ".git/index"
+    noted.write_text("")
+    before = shop.git("for-each-ref"), index.read_bytes()
+    done = shop.typed(branch, "--why", "--", *_when(rule),
+                      start=DIE_AT.format(patch=f"land.RUNS = {runs}"),
+                      timeout=1200)  # It runs the command many times.
+    assert (shop.git("for-each-ref"), index.read_bytes()) == before
+    return done.returncode, done.stdout + done.stderr, len(noted.read_text().splitlines())
+
+
+def test_a_refused_branch_learns_which_changes_it_fails_with(shop: Shop) -> None:
+    shop.env["COLUMNS"] = "200"
+    shop.git("config", "log.showSignature", "true")
+    _change(shop, "mine")
+    shop.commit({"squash.on": ""})  # Somebody picked a landing, so it has one parent.
+    shop.git("commit", "-q", "--amend", "-m", "constructicon: verified merge of squash")
+    _change(shop, "merged")
+    shop.git("merge", "-q", "--no-ff", "-m", "Merge merged", "merged")
+    _change(shop, "older")
+    assert shop.land("older", *_when("false")).returncode == 0
+    _change(shop, "newest", "second", "third", at="refs/constructicon/main")  # Built on the older.
+    assert shop.land("newest", *_when("false")).returncode == 0
+    refused = shop.land("mine", *_when("on mine older"))
+    assert refused.returncode == 1 and "type the same command with --why" in refused.stdout
+    listed, private = shop.listed(), shop.merges()
+
+    squash, older, newest = (
+        (1, "is in main      constructicon: verified merge of squash"),
+        (3, "waits for main  Add older"), (4, "waits for main  Add third"))
+    needs = "on newest && ! on older && echo why: no older && exit 1 || on mine "
+    for rule, found, runs, shown in (
+        # The other half of the pair is the oldest change.
+        ("on mine squash", [squash], 7, "failed mine with only change 1"),
+        # It is the newest, which does not work without an earlier one.
+        (needs + "newest", [newest], 7, "failed mine with only change 4"),
+        # Three that fail only together.
+        ("on mine newest squash", [squash, newest], 10, "failed mine with only changes 1, 4"),
+        # An early break that a later change repairs is not the reason.
+        ("on mine squash && ! on merged || on mine older", [older], 8,
+         "passed mine with only changes 1-2"),
+        # A later change needs the guilty one, so the merge fails without it too. That proves
+        # nothing, and then no change is named.
+        (needs + "older", [], 6, "failed the whole merge without change 3"),
+    ):
+        code, said, ran = _why(shop, rule)
+        listed_runs = re.sub(r"(?m)^  (\w+) +\d+ s  ", r"\1 ", said).splitlines()
+        assert shown in listed_runs and ran == runs, (ran, said)
+        rows = re.findall(r"^    change (\d)  (\w{12})  (.*)$", said, re.M)
+        assert [(int(k), row) for k, _, row in rows] == found and code == (1 if found else 2), said
+        assert ("No single change is proven to be the reason." in said) == (not found), said
+        assert ("To go on, " in said) == bool(found), said
+        for k, commit, row in rows:
+            assert row.endswith("  " + shop.git("log", "-1", "--no-show-signature", "--format=%s",
+                                                commit)), said
+            assert f"passed the whole merge without change {k}" in listed_runs or (
+                f"passed mine with only changes 1-{int(k) - 1}" in listed_runs), said
+        for size, *ends in re.findall(
+                r"the last of (\d) commits: git log (\w+)\.\.(\w+)$", said, re.M):
+            assert shop.git("rev-list", "--count", "..".join(ends)) == size, said
+        assert ("the last of 3 commits" in said) == (newest in found), said
+        assert ("\n    why: they clash\n" in said) == bool(found), said
+    assert (shop.listed(), shop.merges()) == (listed, private)
+
+    code, said, ran = _why(shop, "on mine merged", runs=6)
+    assert code == 2 and "proven to be the reason in 6 runs." in said and ran == 4, said
+    assert "at most 6 times in all" in said, said
+    assert f"at most {land.RUNS} times" in (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_a_search_says_what_it_cannot_know(shop: Shop) -> None:
+    _change(shop, "mine")
+    shop.git("switch", "-q", "mine")
+    shop.commit({"price.py": PRICE.format(300)})
+    shop.git("switch", "-q", "main")
+    shop.commit({"first.on": ""})
+    # A result that comes and goes: only the first run fails.
+    code, said, ran = _why(shop, "test $(wc -l < $RUNS) -eq 1")
+    assert code == 2 and "No single change is proven to be the reason." in said and ran == 4, said
+    assert "s  the whole merge again\n" in said and "    change " not in said, said
+    shop.commit({"price.py": PRICE.format(4), "second.on": ""})
+    shop.commit({"price.py": PRICE.format(3), "third.on": ""})
+    # With the second change the branch conflicts, unless the third is there too. And the command
+    # sees the history of the branch, as in a landing.
+    code, said, ran = _why(shop, "git log main..HEAD | grep -q 'Add mine' && on third")
+    assert code == 2 and "s  mine with only changes 1-2: these changes conflict\n" in said, said
+    assert "No single change is proven to be the reason." in said and ran == 4, said
+    code, said, ran = _why(shop, "on first")
+    assert code == 2 and "does not pass the command without mine either:" in said and ran == 2, said
+
+    _change(shop, "lands")
+    _change(shop, "inside", at="lands")
+    code, said, ran = _why(shop, "false", "lands")
+    assert code == 0 and "\nTo land it, type the same command" in said and ran == 1, said
+    assert "Nothing has landed here." in shop.listed()
+    assert shop.land("lands", *_when("false")).returncode == 0
+    code, said, ran = _why(shop, "false", "lands")
+    assert code == 0 and said.endswith("The whole merge passes now. This landed nothing.\n"), said
+    code, said, ran = _why(shop, "on inside lands && echo why: both", "inside")  # It has the other.
+    assert code == 1 and "inside alone, without the other changes, fails too:\n\n    why: " in said
+    assert "inside and 1 other change." in said and "To go on" not in said and ran == 3, said
+    shop.commit({"price.py": PRICE.format(5)})
+    code, said, ran = _why(shop, "true")
+    assert code == 2 and "same command without --why first" in said and ran == 0, said
+    assert "Dropped." in shop.drop().stdout
+    code, said, ran = _why(shop, "true")
+    assert code == 2 and "gave no answer on the whole merge" in said and ran == 0, said
+    for typed in ("--list", "--drop"):
+        assert shop.typed(typed, "--why").returncode == 2
+
+
+def test_a_change_that_is_taken_out_takes_its_attributes_with_it(shop: Shop) -> None:
+    _change(shop, "mine")
+    shop.git("switch", "-q", "mine")
+    shop.commit({"price.py": PRICE.format(300)})
+    shop.git("switch", "-q", "main")
+    shop.commit({"price.py": PRICE.format(4)})
+    shop.commit({"price.py": PRICE.format(5), "union.on": "",
+                 ".gitattributes": "price.py merge=union\n"})
+    # Without the second change nobody could merge the branch, so it is not proven to be the reason.
+    code, said, ran = _why(shop, "on mine union")
+    assert code == 2 and "s  mine with only change 1: these changes conflict\n" in said, said
+    assert "    change " not in said and ran == 3, said
+
+
 def test_the_first_screen_of_the_readme_does_what_it_says(tmp_path: Path) -> None:
     bash = shutil.which("bash", path=os.pathsep.join(
         (*(str(Path(git).parents[1] / "bin") for git in [shutil.which("git")] if git),
@@ -1115,14 +1292,109 @@ def test_a_command_that_names_the_working_folder_is_refused(shop: Shop) -> None:
     shop.branch("setting", {"setting.txt": "bad\n"})
     done = shop.land("setting", sys.executable, str(shop.repo / "test_price.py"))
     assert done.returncode == 2 and "names a working copy" in done.stdout, done.stdout
+    done = shop.land("setting", "uv", "run", f"--project={shop.repo}", "python", "-c", "")
+    assert done.returncode == 2 and "names a working copy" in done.stdout, done.stdout
     # The check never ran, so that it did not reach the changed files is no news.
     done = shop.land("cents", sys.executable, str(shop.repo / "test_price.py"))
     assert done.returncode == 2 and "changed-files" not in done.stdout, done.stdout
 
 
+def test_uv_takes_nothing_from_the_developer_or_another_project(shop: Shop) -> None:
+    """The scoreboard has the active environment. These are the other ways in."""
+    uv_project(shop)
+    theirs, other = shop.root / "theirs", shop.root / "other"
+    venv.create(theirs, with_pip=False)
+    packages = next(theirs.glob("**/site-packages"))
+    (packages / "only_there.py").write_text("")
+    programs = theirs / ("Scripts" if os.name == "nt" else "bin")
+    (programs / ("only-there.exe" if os.name == "nt" else "only-there")).touch(0o755)
+    other.mkdir()
+    (other / "pyproject.toml").write_text(UV_PROJECT)
+    (other / "env").write_text(f"ONLY_THERE=1\nPYTHONPATH='{packages.as_posix()}'\n")
+    ways = {
+        "UV_ENV_FILE": str(other / "env"), "UV_OF_NEXT_YEAR": "1",
+        **dict.fromkeys(("CONDA_PREFIX", "UV_PYTHON", "UV_PROJECT_ENVIRONMENT"), str(theirs)),
+        **dict.fromkeys(("UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"), str(other)),
+        **dict.fromkeys(("UV_NO_PROJECT", "UV_NO_SYNC", "UV_FROZEN", "UV_NO_DEV"), "1")}
+    shop.env.update(
+        ways, VIRTUAL_ENV=str(theirs), UV_HTTP_TIMEOUT="77",
+        PATH=os.pathsep.join((str(programs), shop.env["PATH"])),
+        PYTHONPATH=os.pathsep.join((shop.env["PYTHONPATH"], str(packages))))
+    done = shop.land("cents", *UV_RUN, "\n".join((
+        "import importlib.util, os, price, shutil, sys",
+        "assert os.path.samefile(sys.prefix, '.venv'), sys.prefix",
+        "assert os.path.samefile(os.environ['VIRTUAL_ENV'], '.venv')",
+        "assert not importlib.util.find_spec('only_there') and not shutil.which('only-there')",
+        f"left = os.environ.keys() & {{'PYTHONPATH', *{list(ways)}}}",
+        "assert not left and 'ONLY_THERE' not in os.environ, left",
+        "assert os.environ['UV_HTTP_TIMEOUT'] == '77'")))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "changed Python file" not in done.stdout, done.stdout  # Nobody has seen what ran.
+
+
+def test_uv_keeps_its_settings_without_the_folders_of_an_environment(tmp_path: Path) -> None:
+    conda = tmp_path / "conda"
+    (conda / "conda-meta").mkdir(parents=True)
+
+    def left(**given: str) -> dict[str, str]:
+        return for_uv(("uv", "run"), given, tmp_path / "merge", shares_history=lambda _: False)
+
+    settings = dict.fromkeys((
+        "HTTPS_PROXY", "UV_CACHE_DIR", "UV_CONFIG_FILE", "UV_EXCLUDE_NEWER", "UV_FIND_LINKS",
+        "UV_INDEX", "UV_INDEX_SHOP_PASSWORD", "UV_KEYRING_PROVIDER", "UV_NO_MANAGED_PYTHON",
+        "UV_OFFLINE", "UV_PYTHON_DOWNLOADS", "UV_PYTHON_INSTALL_MIRROR", "UV_SYSTEM_CERTS"), "x")
+    places = str(conda), str(conda / "Library/bin"), str(tmp_path / "kept"), str(conda / "bin")
+    assert left(PATH=os.pathsep.join(places), UV_PYTHON=str(conda / "bin/python"), **settings) == {
+        "PATH": str(tmp_path / "kept"), **settings}
+    assert left(UV_PYTHON="3.12", VIRTUAL_ENV="") == {"UV_PYTHON": "3.12"}
+    paths = os.pathsep.join(("src", str(tmp_path)))  # The first is a folder of the merge.
+    assert left(PYTHONPATH=paths) == {"PYTHONPATH": "src"}
+    for name in ("VIRTUAL_ENV", "CONDA_PREFIX"):  # An active one, whatever is in it.
+        assert left(**{name: str(tmp_path / "own"), "PATH": str(tmp_path / "own/bin")}) == {}
+    assert by_uv(("uv", "run")) and by_uv((str(tmp_path / "uv.exe"), "run", "pytest"))
+    assert not any(map(by_uv, (("tools/uv", "run"), ("uv", "tool", "run"), ("uvx", "run"))))
+
+
+def test_a_lock_file_that_does_not_fit_is_refused_with_the_reason_of_uv(shop: Shop) -> None:
+    uv_project(shop)
+    shop.branch("newer", {"pyproject.toml": UV_PROJECT.replace("3.11", "3.11.1")})
+    done = shop.land("newer", *UV_RUN, "import price")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "`uv.lock` needs to be updated" in done.stdout, done.stdout
+    assert "Not landed" in done.stdout and "fix what is named above" in done.stdout, done.stdout
+    # Without --locked uv repairs the file. With this setting it only used the old one, and a
+    # merge that forgot a package landed.
+    shop.env["UV_FROZEN"] = "1"
+    done = shop.land("newer", "uv", "run", "python", "-c", "import price")
+    assert done.returncode == 1 and "the tree it tested: 'uv.lock'\n" in done.stdout, done.stdout
+    assert done.stdout.endswith("\nTo go on, run uv lock in the folder of uv.lock, commit, and "
+                                "type the same command again.\n"), done.stdout
+
+
+def test_only_what_uv_makes_needs_no_line_in_gitignore(shop: Shop) -> None:
+    uv_project(shop, lock=False)
+    shop.env["UV_CACHE_DIR"] = ".uv-cache"
+    run = ("uv", "run", "python", "-c")
+    make = ("import os, pathlib\nfor file in map(pathlib.Path, {!r}.split()):\n"
+            "    file.parent.mkdir(parents=True, exist_ok=True)\n    file.write_text('*')\n"
+            "assert {{'.venv', '.uv-cache', 'uv.lock'}} <= {{*os.listdir()}}")
+    made = shop.land("cents", *run, make.format(
+        "hid/.gitignore hid/extra.py build/library/made.txt"))
+    assert made.returncode == 1, made.stdout + made.stderr
+    new = "'build/library/made.txt', 'hid/.gitignore', 'hid/extra.py'"
+    assert f"the tree it tested: {new}\n" in made.stdout, made.stdout
+    done = shop.land("cents", *run, make.format(
+        "build/lib/shop.py src/shop.egg-info/PKG-INFO .pdm-build/.gitignore __pycache__/price.pyc"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    # But the lock file of the merge must fit it, or it is a change like any other.
+    shop.branch("locked", {"uv.lock": "version = 1\nrequires-python = '>=3.12'\n"})
+    done = shop.land("locked", *run, "import price")
+    assert done.returncode == 1 and "the tree it tested: 'uv.lock'\n" in done.stdout, done.stdout
+
+
 def test_the_reason_is_plain_when_nothing_can_be_decided(shop: Shop) -> None:
     for argv, reason in (
-        (("cents", "uv", "run", "pytest"), "start with the program itself, as in: -- pytest -q"),
+        (("cents", "uv", "tool", "run", "pytest"), "start with uv run or with the program itself"),
         (("nowhere",), "no branch 'nowhere'"),
         (("cents", "no-such-program"), "no program 'no-such-program'"),
     ):

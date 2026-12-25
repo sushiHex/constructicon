@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -119,6 +120,34 @@ def test_plain_verify_never_reports_a_shard_from_pytest_addopts_as_the_suite(
     assert refused.value.code == 1 and "verify OK" not in out
     assert "verify FAILED: pytest (returncode=4)" in out
     assert "refused while PYTEST_ADDOPTS is set" in err
+
+
+@pytest.mark.parametrize(("name", "text", "said"), [
+    ("tests/test_a.py", "def test_case(): pass\n",
+     "verify OK: lint, types, layer contract, tests\n"),
+    ("tests/test_b.py", "from pathlib import Path\nfirst = Path(__file__ + '.ran')\n"
+     "def test_case():\n    if not first.exists():\n        first.touch()\n        assert 0\n",
+     "verify OK, but shard 3/4 only alone: lint, types, layer contract, tests"),
+    ("tests/test_c.py", "def test_case(): assert 6 == 600\n", "assert 6 == 600"),
+    ("tests/conftest.py", "import os\ndef pytest_runtest_logfinish():\n    os._exit(0)\n",
+     "The shards do not prove that they ran the whole suite."),
+], ids=("passes", "passes alone", "fails", "stops early with exit code 0"))
+def test_shards_side_by_side_are_the_whole_suite(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
+    name: str, text: str, said: str,
+) -> None:
+    (project / name).write_text(text, encoding="utf-8")
+    monkeypatch.setattr(_verify, "STEPS", (("pytest", (*PYTEST, "-q")),))
+    monkeypatch.setattr(sys, "argv", ["verify", "--at-once", "1"])
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PYTHONPATH", str(project / "src"))
+    monkeypatch.setenv("PYTEST_ADDOPTS", "")
+    passes = said.startswith("verify OK")
+    with contextlib.nullcontext() if passes else pytest.raises(SystemExit):
+        _verify.main()
+    out = capfd.readouterr().out
+    assert said in out and out.count("\n-- shard ") == 4, out
+    assert ("verify FAILED: pytest (returncode=1)\n" in out) is not passes, out
 
 
 @pytest.mark.parametrize("fault", FAULTS)
