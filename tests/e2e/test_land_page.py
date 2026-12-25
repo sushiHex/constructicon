@@ -96,9 +96,9 @@ def test_the_page_says_the_same_as_the_list(shop: Shop, tmp_path: Path) -> None:
             assert subject == SCRIPT and why.endswith(f": failed: why: {SCRIPT}")
             assert todo.startswith("constructicon-land basket --why -- "), todo
             waits = shop.git("rev-parse", "refs/constructicon/main")
-            assert cards(page)["clash"][-1] == f"git merge {waits}", page
+            assert cards(page)["clash"][-1] == f"git switch clash && git merge {waits}", page
             odd = shop.git("rev-parse", f"refs/heads/{ODD}")[:12]  # A shell would read the name.
-            assert cards(page)[ODD][-1].startswith(f"constructicon-land {odd} -- "), page
+            assert cards(page)[ODD][-1] == f"constructicon-land {odd} -- COMMAND", page
             assert " hidden>Nobody rewrites this page" in page
 
             late.kill()
@@ -116,6 +116,24 @@ def test_the_page_says_the_same_as_the_list(shop: Shop, tmp_path: Path) -> None:
     done = shop.typed("--drop")  # The next command removes what the dead one left.
     assert done.returncode == 0, done.stderr
     assert [*tmp_path.glob(".constructicon/land/*/waiting/*")] == []
+
+
+def test_a_command_on_the_page_has_only_what_is_known_of_its_own_branch(
+        shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setitem(os.environ, "GIT_CONFIG_GLOBAL", os.devnull)
+    shop.git("branch", "develop", "main")
+    shop.branch("late", {"late.txt": "late"})
+
+    def todo(name: str) -> str:
+        state, = shop.root.glob(".constructicon/land/*")
+        return cards(land_page._page(shop.repo, state, {}))[name][-1]
+
+    assert shop.land("cents", sys.executable, "-c", "").returncode == 0
+    assert todo("late") == "constructicon-land late -- COMMAND"  # Not that of another branch.
+    assert shop.typed("basket", "--onto", "develop", "--", sys.executable, "-c",
+                      "raise SystemExit(3)").returncode == 1
+    assert todo("basket").startswith("constructicon-land basket --why --onto develop -- ")
+    assert todo("late") == "constructicon-land late --onto BRANCH -- COMMAND"
 
 
 def test_the_page_replaces_no_other_file(shop: Shop, tmp_path: Path) -> None:  # noqa: F811
