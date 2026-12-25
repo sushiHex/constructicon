@@ -69,6 +69,15 @@ contains the original freeze cited in the revision-unit decision.
   conflict is in the way, or when the command names a test file that only the branch has.
 - "Alone" is an old state. If the command needs a file that came later, the branch fails alone for
   that reason, and only the output shows it.
+## A plain worktree gives the same verdict (#662)
+
+- `tests/e2e/traps/README.md` compares `constructicon-land` with the cheap ways, on the 20 rows of
+  the scoreboard. A new worktree with a new environment has no wrong answer there. With `uv run`
+  a worktree lands 2 broken merges and refuses 1 good one, and the command lands 1 and refuses 1.
+- So the command is not sold as a better test. It adds the order of several branches, and the
+  exact commit that passed. New work on the verdict should first show a case that a new clone
+  gets right and the command gets wrong.
+- Only Linux was measured with all 20 rows. No test repeats the comparison.
 
 ## With `uv run`, a landing is tested with the packages of the merge (#670, #662)
 
