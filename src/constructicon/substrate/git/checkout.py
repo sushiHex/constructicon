@@ -31,6 +31,8 @@ TAGS = "%(objectname) %(refname)"  # The format of one line in a list of tags.
 # What uv makes in every clone, the folders of a build by setuptools or pdm, and Python's cache.
 _BY_UV = re.compile(r"(.*/)?(uv\.lock$|(\.venv|\.uv[-_]cache|__pycache__|"
                     r"\.pdm-build|[^/]+\.egg-info|build/(lib|temp)(\.[^/]*)?)/)")
+# What the usual tools leave and nobody commits. The others put their own .gitignore there.
+_LEFT = "__pycache__/\n*.pyc\n*.egg-info/\n.coverage\n.hypothesis/\nuv.lock\n"
 
 
 @dataclass(frozen=True)
@@ -52,11 +54,11 @@ class Checkout(ReadSnapshot):
                 if name not in now or (now[name], _content(place / name)) != was
                 } | (new - self._ignored(new))
 
-    def tree(self, changed: set[str]) -> GitSha:
-        """The tree of the commit with these files as they are now, for the authority. The Git
-        data of the checkout is not asked. The authority's has attributes for exports, which
-        would keep the line ends that Git writes in a checkout. So this uses new Git data."""
-        place = Path(self.path)
+    def tree(self) -> GitSha:
+        """The tree of a commit of all files as they are now, for the authority. The Git data of
+        the checkout is not asked. The authority's has attributes for exports, which would keep
+        the line ends that Git writes in a checkout. So this uses new Git data."""
+        place, now = Path(self.path), _names(Path(self.path))
         with tempfile.TemporaryDirectory(dir=place.parent) as own:
             git = functools.partial(
                 _git, self.authority, place, GIT_DIR=os.path.abspath(own),
@@ -65,9 +67,15 @@ class Checkout(ReadSnapshot):
             git("init", "-q", "--template=",
                 f"--object-format={self.authority.environment.object_format}")
             git("config", "core.longpaths", "true")
+            Path(own, "left").write_text(_LEFT)
+            git("config", "core.excludesFile", os.path.abspath(Path(own, "left")))
             git("read-tree", self.commit)
-            git("update-index", "--add", "--remove", "--replace", "-z", "--stdin",
-                given=b"".join(os.fsencode(name) + b"\0" for name in sorted(changed)))
+            # Git would convert the line ends of these too, where the commit has others than its
+            # attributes ask for.
+            git("update-index", "--assume-unchanged", "-z", "--stdin", given=b"".join(
+                os.fsencode(name) + b"\0" for name, (kind, content) in self.files.items()
+                if now.get(name) == kind and _content(place / name) == content))
+            git("add", "-A")
             return GitSha(git("write-tree").decode().strip())
 
     def _ignored(self, names: set[str]) -> set[str]:

@@ -63,7 +63,8 @@ def crews(shop: Shop) -> str:
 
 
 def test_a_crew_repairs_what_two_branches_break_together(shop: Shop) -> None:
-    assert shop.land("cents").returncode == 0
+    assert shop.land("cents").returncode == 0 and not (shop.repo / ".gitignore").exists()
+    shop.env["PWD"] = str(shop.repo)
     shop.git("branch", "-f", "cents", "main")  # Only the landing has it now.
     before = shop.git("for-each-ref", "refs/heads")
     said = repair(shop, "basket", """
@@ -71,7 +72,9 @@ assert 'assert 600 == 6' in said and 'You need not' in said, said
 assert 'return sum(map(price, items))' in pathlib.Path('basket.py').read_text()
 assert '300' in pathlib.Path('price.py').read_text()
 assert 'price.py' not in git('diff', '--name-only', 'main...HEAD').split()
-subprocess.run([sys.executable, '-m', 'pytest', '-q'])  # It leaves nothing that counts.
+subprocess.run([sys.executable, '-m', 'pytest', '-q'])
+assert pathlib.Path('.pytest_cache').exists() and pathlib.Path('__pycache__').exists()
+assert os.environ.get('PWD', os.getcwd()) == os.getcwd() or os.name == 'nt'
 write('basket.py', pathlib.Path('basket.py').read_text().replace('items))', 'items)) // 100'))
 print('Prices are in cents now.')
 """, sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", exits=0)
@@ -108,11 +111,13 @@ write('mine.py', '')
     ("write('test_mine.py', '')\nwrite('mine.toml', '')\nwrite('fits.py', '')", (
         "test_mine.py looks like a test or a setting", "mine.toml is not program code",
         "fits.py is named by your command")),
-    ("write('other.py', '')", ("the crew changed lines that came from main",)),
+    ("write('new.py', '')\nwrite('.gitignore', 'new.py')", (".gitignore is not program code",)),
+    ("write('other.py', '')", ("the crew changed what others wrote",)),
     # Git finds no conflict in this one: the branch still has what the crew brought back.
     ("write('price.py', git('show', 'HEAD^2:price.py'))", (
-        "the crew changed lines that came from main",)),
-], ids=["a test, a setting and a check", "a new file of others", "a line of others is undone"])
+        "the crew changed what others wrote",)),
+], ids=["a test, a setting and a check", "what Git ignores", "a new file of others",
+        "a line of others is undone"])
 def test_a_person_looks_at_a_change_that_can_decide(
     shop: Shop, does: str, whys: tuple[str, ...],
 ) -> None:
@@ -144,11 +149,20 @@ write('mine.py', '' if {wrong} == 1 and 'bad again' in said else f"'bad again{{l
 
 
 def test_what_a_crew_does_to_its_git_data_does_not_count(shop: Shop) -> None:
-    shop.commit({".gitattributes": "*.py text eol=crlf\n", ".gitignore": "*.log\n",
-                 "a/b.py": "1\n", "c.py": "1\n"})
+    shop.git("config", "core.autocrlf", "false")  # Git for Windows has another default.
+    # The attributes of old.bat come later, so Git would convert it in the next commit. Its date
+    # is old, so that Git here sees no reason to.
+    (shop.repo / "old.bat").write_bytes(b"1\r\n")
+    os.utime(shop.repo / "old.bat", (10 ** 9, 10 ** 9))
+    shop.commit({"a/b.py": "1\n", "c.py": "1\n"})
+    shop.commit({".gitattributes": "*.py text eol=crlf\n*.bat text\n", ".gitignore": "*.log\n"})
+    assert shop.git("ls-files", "--eol", "old.bat").startswith("i/crlf")
+    ignored = shop.root / ".config/git/ignore"  # What this developer ignores everywhere.
+    ignored.parent.mkdir(parents=True)
+    ignored.write_text("d.py\n")
     for branch, last in (("mine", "git('switch', '-q', 'main')\n"
                                   "write('.git/info/attributes', '* -text')"),
-                         ("second", "shutil.rmtree('.git', onexc=lambda _, name, why: "
+                         ("second", "shutil.rmtree('.git', onerror=lambda _, name, why: "
                                     "(os.chmod(name, 0o700), os.unlink(name)))")):
         shop.branch(branch, {f"{branch}.py": "'bad'\n"})
         said = repair(shop, branch, f"""
@@ -157,7 +171,6 @@ write('made.log', '')
 git('add', '-A')
 git('-c', 'user.name=c', '-c', 'user.email=c@test.invalid', 'commit', '-qm', 'mine')
 git('config', 'core.autocrlf', 'false')
-git('init', '-q', 'sub')
 {last}
 write('{branch}.py', "'good'\\r\\n")
 shutil.rmtree('a')
