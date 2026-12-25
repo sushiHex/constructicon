@@ -337,7 +337,9 @@ def _why(world: GitWorld, onto: str, branch: str, base: str, candidate: GitSha, 
             common = git("commit-tree", f"{old}^{{tree}}", given="old")
             ours, theirs = (git("commit-tree", f"{side}^{{tree}}", "-p", common, given="new")
                             for side in (ours, theirs))
-        done = authority._run("merge-tree", "--write-tree", ours, theirs, check=False)
+        # With the attributes that are left, which can lack those of a change that is taken out.
+        done = authority._run("-c", f"attr.tree={ours}", "merge-tree", "--write-tree", ours, theirs,
+                              check=False)
         if done.returncode:
             raise ContractViolation(done.stderr.strip()[-500:] or "these changes conflict")
         return GitSha(git("commit-tree", done.stdout.split("\n")[0], *(

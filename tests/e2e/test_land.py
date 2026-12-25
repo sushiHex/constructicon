@@ -1185,6 +1185,20 @@ def test_a_search_says_what_it_cannot_know(shop: Shop) -> None:
         assert shop.typed(typed, "--why").returncode == 2
 
 
+def test_a_change_that_is_taken_out_takes_its_attributes_with_it(shop: Shop) -> None:
+    _change(shop, "mine")
+    shop.git("switch", "-q", "mine")
+    shop.commit({"price.py": PRICE.format(300)})
+    shop.git("switch", "-q", "main")
+    shop.commit({"price.py": PRICE.format(4)})
+    shop.commit({"price.py": PRICE.format(5), "union.on": "",
+                 ".gitattributes": "price.py merge=union\n"})
+    # Without the second change nobody could merge the branch, so it is not proven to be the reason.
+    code, said, ran = _why(shop, "on mine union")
+    assert code == 2 and "s  mine with only change 1: these changes conflict\n" in said, said
+    assert "    change " not in said and ran == 3, said
+
+
 def test_the_first_screen_of_the_readme_does_what_it_says(tmp_path: Path) -> None:
     bash = shutil.which("bash", path=os.pathsep.join(
         (*(str(Path(git).parents[1] / "bin") for git in [shutil.which("git")] if git),
