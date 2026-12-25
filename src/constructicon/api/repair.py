@@ -231,10 +231,9 @@ def _crew(work: Work, checkout: Checkout) -> tuple[Work, str]:
         try:  # Windows can interrupt a sleep, and not a wait for a process.
             while (code := process.poll()) is None and time.monotonic() - began < CREW_TIMEOUT_S:
                 time.sleep(0.1)
-        finally:
-            if process.poll() is None:
-                with_suppress_kill(process.pid)
-                process.wait()
+        finally:  # Also what the crew leaves at work, before anybody reads what it did.
+            with_suppress_kill(process.pid)
+            process.wait()
         seconds = time.monotonic() - began
         out.seek(0)
         printed = _bounded(_text(out.read()))

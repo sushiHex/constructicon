@@ -416,6 +416,8 @@ def _command(argv: list[str], path: str | None = None) -> list[str] | str:
 
 
 def with_suppress_kill(pid: int) -> None:
+    """Stop the group that this process began, also when only its helpers are left. On Windows
+    nothing finds those once the process itself has ended."""
     if os.name == "nt":
         with contextlib.suppress(OSError):
             subprocess.run(
@@ -424,11 +426,10 @@ def with_suppress_kill(pid: int) -> None:
                 check=False,
             )
         return
-    getpgid = cast(Callable[[int], int], os.__dict__["getpgid"])
     killpg = cast(Callable[[int, int], None], os.__dict__["killpg"])
     sigkill = cast(int, signal.__dict__["SIGKILL"])
     with contextlib.suppress(ProcessLookupError, PermissionError):
-        killpg(getpgid(pid), sigkill)
+        killpg(pid, sigkill)
 
 
 def _text(output: bytes | None) -> str:

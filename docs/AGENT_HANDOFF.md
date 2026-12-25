@@ -77,7 +77,8 @@ have one hash. Sonnet had tools only for files. Codex could also run commands, a
   of another commit. The command now stays with the commit that the branch had when it was typed.
 - Not solved: the rules know words, so an agent that wants to cheat can. A check with an ordinary
   name that the command starts indirectly, or a new module that hides one of the tests' own,
-  lands. SIGKILL leaves the crew at work. A crew that leaves an empty nested repository or a
+  lands. SIGKILL leaves the crew at work, and on Windows so does a helper that the crew started
+  and did not wait for. A crew that leaves an empty nested repository or a
   file that nobody can read loses its work, with exit code 2. A refusal because of the packages of
   the developer's environment starts a crew too, and none can help there.
 
@@ -142,8 +143,7 @@ have one hash. Sonnet had tools only for files. Codex could also run commands, a
   count for nothing.
 - No refusal was for two branches that break each other. The command is made for that case, and it
   did not occur here. Only `uv run` and the first try of `--repair` were refused for a mistake of
-  their own. The threads and
-  the folder were gaps that `main` already had.
+  their own. The threads and the folder were gaps that `main` already had.
 - CI found a mistake of the `uv run` branch before the command did, and two reviews of the batch
   found five that no test and no landing saw. The last one: the digest of a check set did not say
   that uv runs the check. It does now, and every other digest is as it was.
