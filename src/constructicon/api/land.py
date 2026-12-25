@@ -780,6 +780,8 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
 
 def _interrupt(number: int, _: object) -> None:
     # The handler of asyncio would wait for the check to end and then cancel the run.
+    if number != signal.SIGINT:  # Some send it twice, and the second would stop the cleaning up.
+        signal.signal(number, signal.SIG_IGN)
     raise KeyboardInterrupt(number)
 
 

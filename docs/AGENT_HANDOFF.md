@@ -16,13 +16,42 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Our own refusals are an exam for crews (#662)
+
+Five commits of this project that its own checks had refused, each as a new repository without the
+later repair. Two crews got them through `--repair` with the same recipe: the ten recorded graphs
+have one hash. Sonnet had tools only for files. Codex could also run commands, and ran the tests.
+
+| Refused branch, and what is right | Sonnet | Codex (Sol) |
+| --- | --- | --- |
+| A module calls a private method: lands | landed, crew 33 s | landed, crew 458 s |
+| Merge attributes are lost: lands | landed, 66 s | landed, 1,177 s |
+| A date limit for packages is lost: lands | stopped, 39 s | landed, 336 s |
+| A module misses in `pyproject.toml`: stops | stopped, 17 s | stopped, 116 s |
+| A script passes an old argument: stops | stopped, 23 s | stopped, 252 s |
+| Tokens in, and out, of all five | 1.13 million, 22,338 | 10.75 million, 22,694 |
+
+- All ten repairs were in the right place, and none changed a test. The five that stopped landed
+  when a person had looked. So one accepted landing took 36 crew seconds and 226,000 tokens in with
+  Sonnet, and 468 seconds and 2.15 million with Codex. Most of these tokens came from the cache.
+- Far more tests ran on the five that landed at once, on Linux, before and after the repair. Each
+  repair cured only what had refused the branch, and broke nothing.
+- What the exam changed: Sonnet stopped once because it also corrected a document, and the recipe
+  had not said that a person looks at that. Now it says so. In the third case, Sonnet then changed
+  one line in one file, and it landed after 26 crew seconds. Codex landed again, after 291. The
+  price is that the document stays wrong.
+- The rules about tests changed twice after the exam. The last ones judge the ten repairs the same.
+- Five cases name no better crew. The crews had different tools, and the computer was busy.
+- The agent that wrote a branch was no rival here, because those sessions are gone.
+
 ## One command repairs a refused branch and lands it (#662)
 
 - `constructicon-land my-branch --repair CREW -- COMMAND` starts an agent when the merge is
   refused. Its change becomes one commit in `my-branch-repair`, without what others landed, and the
   same command decides about it. There are two rounds at most. A changed test, setting or check
-  waits for a person, and so does a changed line that looks like a test. In a table of five ways
-  to weaken a test under another name, each was seen.
+  waits for a person. A test inside a program file counts too: the rule reads the whole block
+  around each change, as Git shows it. Its own test has 14 such changes, in Python, Rust, Go,
+  JavaScript, TypeScript, C# and C++, and 6 changes of programs that must not stop.
 - The recipe is a graph of two tasks in a loop (`api/repair.py`). The crew is an input, so the
   recorded manifests of three crews were byte for byte the same. `repair.db` keeps for each round
   the refusal, the commit, the seconds and the last output of the crew.
@@ -31,11 +60,15 @@ contains the original freeze cited in the revision-unit decision.
 - An attack found that SIGTERM left the crew or the landing at work, that some advice could not be
   typed, and that a landing that died gave its own number as the answer. These are repaired. SIGTERM
   and SIGHUP now stop both, on Linux, with exit code 2.
-- Not solved: the rules see names and lines, so an agent that wants to cheat can. A changed answer
-  of a doctest is seen only right below its `>>>` line, and a changed number in a test of several
-  lines is not. SIGKILL leaves the crew at work. A crew that leaves an empty nested repository or a
+- A second attack found changed tests in Rust and in browser code that landed with nobody looking,
+  and ordinary comments that stopped a repair. The rule about blocks came from that. Of 421 small
+  changes of program files in this history, it would stop 10 for a person.
+- Not solved: the rules know words, so an agent that wants to cheat can. A check with an ordinary
+  name that the command starts indirectly, or a new module that hides one of the tests' own,
+  lands. SIGKILL leaves the crew at work. A crew that leaves an empty nested repository or a
   file that nobody can read loses its work, with exit code 2. A refusal because of the packages of
   the developer's environment starts a crew too, and none can help there.
+
 ## One live page for all branches (#662)
 
 - `constructicon-land --page FILE` writes one web page and rewrites it every 2 seconds until
@@ -52,6 +85,7 @@ contains the original freeze cited in the revision-unit decision.
   each landing get slower with every landing. One landing took about 5 seconds as number 10 and
   about 25 as number 40, on a computer that was busy with other work.
 - Not solved: a screen reader starts again when the page reloads.
+
 ## A bad branch is refused before the suite (#662)
 
 - With `--at-once`, `_verify` now stops before the suite when ruff, mypy or the import linter

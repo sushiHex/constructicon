@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from constructicon.api.repair import CREW_TIMEOUT_S, _judges
+from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, _judges
 from constructicon.api.system import Constructicon
 from constructicon.substrate.journal.sqlite import SqliteJournal
 from tests.e2e.test_land import PRICE, REPO_ROOT, START, Shop
@@ -136,7 +136,7 @@ write('mine.py', '')
         "fits.py is named by your command")),
     ("write('new.py', '')\nwrite('.gitignore', 'new.py')", (".gitignore is not program code",)),
     ("write('doc.py', pathlib.Path('doc.py').read_text().replace('    1', '    2'))", (
-        "doc.py has changed lines that look like a test",)),
+        "doc.py has a change that looks like one of a test",)),
     ("write('other.py', '')", ("the crew changed what others wrote",)),
     # Git finds no conflict in this one: the branch still has what the crew brought back.
     ("write('price.py', git('show', 'HEAD^2:price.py'))", (
@@ -331,22 +331,58 @@ def test_what_decides_is_known_by_its_name() -> None:
     assert {said.split()[0] for said in _judges(program | decides, check, lambda _: "")} == decides
 
 
-def test_a_changed_line_that_looks_like_a_test_is_known() -> None:
-    looks = {
-        "src/lib.rs": "-#[cfg(test)]\n-mod t {\n",
-        "src/price.py": "@@ -3,3 +3,3 @@ def tea():\n     >>> tea()\n-    3\n+    300\n     x\n",
-        "checks/check_tea.py": "-def test_tea(): same(tea, 3)\n+def test_tea(): pass\n",
-        "qa/price.py": "-assert price('tea') == 3\n+assert price('tea') == 300\n",
-        "asserts.py": "-def same(a, b): assert a == b\n+def same(a, b): pass\n",
-        "a.py": "+    >>> tea()\n", "a.ts": "+  expect(tea).toBe(300)\n", "a.cs": "-  [Test]\n",
-        "a.cc": "-  ASSERT_EQ(tea, 3);\n"}
+RUST = """pub fn tea() -> u32 {
+    let n = "3".parse().expect("no test here");
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[should_panic]
+    fn costs() {
+        assert_eq!(
+            tea(),
+            300,
+        );
+    }
+}
+"""
+
+
+def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
+    looks = {  # The text, and what becomes what in it.
+        "number.rs": (RUST, "300", "4"), "panic.rs": (RUST, "    #[should_panic]\n", ""),
+        "ignore.rs": (RUST, "    fn", "    #[ignore]\n    fn"),
+        "price.js": ("describe('tea', () => {\n  it('costs', () => {\n    cy.get('b')\n"
+                     "      .should('eq', 3)\n  })\n})\n", "3", "4"),
+        "skip.ts": ("it('costs', () => {})\n", "it", "it.skip"),
+        "top.mjs": ("assert.equal(\n  tea(),\n  3)\n", "3", "4"),
+        "expect.ts": ("function same(a) {\n  expect(a).toBe(3)\n}\n", "3", "4"),
+        "helper.go": ("func same(t *testing.T, a int) {\n\tif a != 3 {\n\t\tt.Fail()\n\t}\n}\n",
+                      "\t\tt.Fail()\n", ""),
+        "doc.py": ("def tea():\n    '''\n    >>> 1, tea()\n    1\n    3\n    '''\n", "3", "4"),
+        "check_tea.py": ("def test_tea():\n    x = 1\n    same(tea, 3)\n", "3", "4"),
+        "raises.py": ("def no(f):\n    with pytest.raises(E):\n        f()\n",
+                      "    with pytest.raises(E):\n        f()\n", "    f()\n"),
+        "qa/price.py": ("x = 1\nassert price('tea') == 3\n", "3", "4"),
+        "a.cs": ("class A {\n  [Test]\n  void Tea() {\n    Same(3);\n  }\n}\n", "3", "4"),
+        "a.cc": ("TEST_F(Shop, Tea) {\n  same(tea, 3);\n}\n", "3", "4")}
     program = {
-        "b.py": "@@ -9 +9 @@ def test_tea():\n     assert tea\n-latest = contest(tea)\n"
-                "+expected = split(tea, test_size=0.2)\n     assert tea\n",
-        "b.js": "-if (/^\\d+$/.test(tea)) n = tea >>> 0\n+n = tea\n",
-        "b.rs": "-let n = tea.expect(\"a number\");\n+let n = 1;\n"}
-    assert [*_judges(looks | program, ("make", "check"), (looks | program).__getitem__)] == [
-        f"{name} has changed lines that look like a test" for name in sorted(looks)]
+        "nested.py": ("def tea():\n    def test():\n        return 3\n    x()\n", "3", "4"),
+        "next.rs": (RUST, "no test here", "a test"),
+        "words.py": ("# What the test wants.\nlatest = contest(3)\ntest = load(3)\n", "3", "4"),
+        "above.py": ("def tea():\n    assert ok\n    return 3\n\n\ndef test_it():\n    x()\n",
+                     "3", "4"),
+        "shift.js": ("function n(a) {\n  // Test for 3.\n  return /3/.test(a) && a >>> 3\n}\n",
+                     "3", "4"),
+        "a.tsx": ("const a = () =>\n  <b data-test=\"3\">tea</b>\n", "3", "4")}
+    both = looks | program
+    shop.commit({name: text for name, (text, _, _) in both.items()})
+    shop.commit({name: text.replace(old, new) for name, (text, old, new) in both.items()})
+    assert [*_judges(both, ("make", "check"), lambda name: shop.git(
+        *BLOCK, "HEAD~", "HEAD", "--", name))] == [
+        f"{name} has a change that looks like one of a test" for name in sorted(looks)]
 
 
 def test_the_readme_names_the_time_of_a_crew() -> None:

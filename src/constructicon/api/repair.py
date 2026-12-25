@@ -57,11 +57,15 @@ JUDGE = re.compile(
     r"mocks?|stubs?|fakes?|setup|teardown)(?![a-z])|(?<![A-Za-z])(?i:e2e|scripts?|tools?|ci|build|"
     r"conf|configs?|settings?|(nox|gulp|grunt|fab|mage|jake)file|(site|user)customize|cypress|"
     r"playwright)(?![A-Za-z])")
-# A changed line with a word of a test, or the answer right below a line of a doctest. In
-# JavaScript and Rust, ordinary programs call .test( and .expect( too.
+# Git shows a change with the whole block that it is in, such as a function or a module of tests.
+BLOCK = "diff-tree", "-p", "-a", "-W", "-U0"
+# A changed line that checks something, or any line of the block that says it is a test. The last
+# line can be an attribute of the next block. Ordinary programs call .test( and .expect( too.
 TESTED = re.compile(
-    r"(?m)^[-+](.*((?i:assert|(?<![\w.])(expect\(|test\b))|\bdef test)|[^\w\n]*>>>)"
-    r"|^ [^\w\n]*>>>.*\n[-+]")
+    r"(?m)^[-+].*((?i:assert)|(?<![\w.])expect\(|\bpytest\b)|^[-+ ](assert|expect\()|"
+    r"^[-+ ][ \t]*((describe|it|test|TEST\w*)(\.\w+)*\s*[(\"'`]|[^\w\n]*>>>|"
+    r"(async )?def test[_A-Z]|#\[([\w:]*test|cfg\(test|should_panic|ignore).*\n[-+ ]|"
+    r"[\[@](\w*Test|Fact|Theory)\b|func .*\btesting\.[TBF]\b)")
 # How a landing speaks of itself, at the end of a line.
 SAME = re.compile(r"(?i)(type|with) the same command( with --why after the branch)?( again)?\.?$")
 
@@ -155,7 +159,7 @@ async def mend(
         commit, looks = _on_top(authority, work, merge, base, tree)
         names = authority._run("diff-tree", "-r", "--name-only", "-z", merge, tree).stdout
         looks += _judges(names.split("\0")[:-1], work.check, lambda name: authority._run(
-            "diff-tree", "-p", "-a", "-U1", merge, tree, "--", f":(literal){name}").stdout)
+            *BLOCK, merge, tree, "--", f":(literal){name}").stdout)
         repo, ref = Path(work.repo), f"refs/heads/{work.name}"
         land._git(repo, "-c", "protocol.version=2", "fetch", "-q", "--no-tags",
                   "--no-write-fetch-head", authority.repository_id, commit)
@@ -247,7 +251,7 @@ def _on_top(authority: git.GitAuthority, work: Work, merge: GitSha, base: GitSha
     the same change, the commit has the base too, and a person looks at it."""
 
     def commit(tree: str, *parents: str) -> GitSha:
-        now = f"{time.time():.0f} +0000"  # The authority's own commits all have the same date.
+        now = f"{int(time.time())} +0000"  # The authority's own commits all have the same date.
         return GitSha(_git(
             authority, Path(authority.repository_id), "commit-tree", tree,
             *(word for parent in parents for word in ("-p", parent)),
@@ -282,7 +286,7 @@ def _judges(changed: Iterable[str], check: tuple[str, ...],
         if why := ("is not program code" if not PROGRAM.fullmatch(path.suffix) else
                    "looks like a test or a setting" if any(map(JUDGE.search, path.parts)) else
                    "is named by your command" if set() < _words(module) <= words else
-                   "has changed lines that look like a test" if TESTED.search(lines(str(path)))
+                   "has a change that looks like one of a test" if TESTED.search(lines(str(path)))
                    else ""):
             yield f"{path} {why}"
 
@@ -320,7 +324,8 @@ def run(branch: str, onto: str, check: tuple[str, ...], crew: str) -> int:
                 raise land.Unready(
                     f"the repair needs the name {work.name}, and it is taken. If nobody needs what "
                     f"is there, type: {land._typed('git', 'branch', '-D', *names)}")
-            land._git(repo, "branch", "-D", *names)  # The others have it all.
+            # The others have it all. Git names the commits, for one who drops a landing later.
+            print("\n" + land._git(repo, "branch", "-D", *names))
         ours = True  # From here on, only this command makes that branch.
         system = Constructicon(journal=SqliteJournal(state / "repair.db"))
         result = asyncio.run(system._start_direct(recipe(system), {

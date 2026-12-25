@@ -160,6 +160,12 @@ def test_a_repair_that_waits_is_what_needs_the_person(
         assert f"<h1>{headline}</h1>" in page
         assert cards(page)["mine"][0] == "repaired in mine-repair" and "--why" not in page
         shop.git("merge", "-q", "--ff-only", "refs/constructicon/main")
+    shop.git("branch", "develop", "main~")
+    shop.git("reset", "-q", "--hard", "main~")  # As if main had not taken it.
+    assert shop.typed("mine", "--onto", "develop", "--", *FITS).returncode == 1
+    page = land_page._page(shop.repo, state, {})
+    assert "<h1>mine was refused and 1 landing waits for you.</h1>" in page, page
+    assert cards(page)["mine"][0] == "refused"  # That repair landed for main.
 
 
 def test_the_page_replaces_no_other_file(shop: Shop, tmp_path: Path) -> None:  # noqa: F811

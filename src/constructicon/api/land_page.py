@@ -140,8 +140,9 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
                 refs[f"refs/constructicon/{onto}"] if waits else shlex.quote(onto))
         if entry.state == "refused" and (repair := repairs.get(f"{name}-repair")) and _has(
                 repo, repair.commit, entry.commit):
-            if repair.state.startswith(("landed, in", "landed, waits")) or (
-                    repair.state == "already landed" and f"{name}-repair" not in outside):
+            if repair.target in ("", entry.target) and (  # It can be refused for another one.
+                    repair.state.startswith(("landed, in", "landed, waits")) or (
+                    repair.state == "already landed" and f"{name}-repair" not in outside)):
                 now, kind = f"repaired in {name}-repair", "done"
             todo = "" if kind == "done" or repair.state == _LOOK else todo
         named.setdefault(now, []).append(name)

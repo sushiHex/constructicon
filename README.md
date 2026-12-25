@@ -174,11 +174,11 @@ The crew gets the refusal on its standard input and works in a checkout of the m
 command passes on it. If that is refused, a second crew tries, and no third. Your branches and
 folder stay as they are. Only an old `my-branch-repair` goes away, if your branch, `main` or a
 landing has all of it. A conflict starts no crew. When the crew changed a test, a setting or
-another file that is not program code, or a line that looks like a test, nothing lands until a
-person has looked at it. These rules see names and lines. They catch mistakes, and not an agent that
-wants to cheat. `main` does not move until its owner takes the landing. A pass does not prove that
-the tests cover the repair. The crew runs as you, **with no sandbox**. It stops when you stop the
-command.
+another file that is not program code, or a test inside a program file, nothing lands until a person
+has looked at it. These rules know tests by common names and words. They catch mistakes, and not an
+agent that wants to cheat. `main` does not move until its owner takes the landing. A pass does not
+prove that the tests cover the repair. The crew runs as you, **with no sandbox**. It stops when you
+stop the command.
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
