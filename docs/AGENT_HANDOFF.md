@@ -59,11 +59,13 @@ contains the original freeze cited in the revision-unit decision.
 - It then runs the test functions that `git diff main...HEAD` added or modified, in one process.
   When they fail, the suite does not start. When they pass, the whole suite runs as before.
 - The two refusals of the `uv run` branch in the table below were repeated with the same command.
-  The same tests refused it, after 49 seconds in place of 1,675, and after 112 in place of 2,030.
+  The same tests refused it, each time after 115 seconds, in place of 1,675 and 2,030.
   Both times the suite did not start. On the second it had found 6 changed tests.
-- When a changed test fails alone, or pytest does not know it, its whole file runs, and that answer
-  counts. An attack found that one unlucky failure, or a test that needs another of its file, had
-  refused a branch that the suite accepts.
+- A changed test that fails gets a second try, as in the suite. An attack found that one unlucky
+  failure had refused a branch that the suite accepts. When pytest does not know a test by its
+  name, its whole file runs.
+- A choice: a changed test that passes only beside another one of its file is refused. To run the
+  whole file as the second try was measured too: the refusals took 807 and 1,121 seconds.
 - Not solved: a change to a helper, a fixture or a list of test cases does not count as a changed
   test, and neither does a deleted line. The suite still finds those.
 - Not solved: in a landing onto a branch other than `main` it finds no changed tests, and the suite

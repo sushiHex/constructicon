@@ -105,18 +105,19 @@ def _refuse_early(pytest: tuple[str, ...], failures: list[str], before: set[str]
         tests = _changed_tests(_git("diff", "-U0", "--relative", "--no-color", "--no-ext-diff",
                                     "--src-prefix=a/", "--dst-prefix=b/", "main...HEAD",
                                     "--", "tests") or "")
-        code = 0
-        # Pytest may not know one by its name, and one may need others of its file. The suite also
-        # gives everything a second try.
-        for named in tests, ["-x", *dict.fromkeys(test.split("::")[0] for test in tests)]:
-            command = (*pytest, *named)
-            if tests and len(subprocess.list2cmdline(command)) < 30_000:  # Windows takes 32,000.
-                print(f"== changed tests: {' '.join(command)}", flush=True)
-                code = subprocess.run(command, check=False).returncode
-                if code in (0, 5):  # 5: the project's settings left none of them to run.
-                    return
-        if not code:
+        if not tests:
             return
+        by_name = (*pytest, *tests)
+        by_file = (*pytest, *dict.fromkeys(test.split("::")[0] for test in tests))
+        # Windows takes about 32,000 characters.
+        command = by_name if len(subprocess.list2cmdline(by_name)) < 30_000 else by_file
+        for _ in range(2):  # The suite gives everything a second try too.
+            print(f"== changed tests: {' '.join(command)}", flush=True)
+            code = subprocess.run(command, check=False).returncode
+            if code in (0, 5):  # 5: the project's settings left none of them to run.
+                return
+            if code == 4:  # Pytest finds no test by one of these names.
+                command = by_file
         said = f"changed tests (returncode={code})"
     print(f"verify FAILED: {said}. The suite did not start.")
     sys.exit(1)
