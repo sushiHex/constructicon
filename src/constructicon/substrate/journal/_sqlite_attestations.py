@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
@@ -334,6 +334,7 @@ def _validate_attestation_creator_worlds(
     """
 
     from constructicon.substrate.journal._sqlite_runs import (
+        manifests_by_key,
         validated_creator_identity,
         validated_run_world,
     )
@@ -354,15 +355,16 @@ def _validate_attestation_creator_worlds(
     # Nested canonical projectors register SQL functions; no outer cursor may
     # remain active while they do so. No proof cache outlives this snapshot.
     retained = None
-    for row in rows:
-        if retain_creator is not None and row["creator_id"] == retain_creator:
-            world = validated_run_world(connection, row)
-            creator_id = world.run_id
-            retained = (row, world)
-        else:
-            creator_id, _ = validated_creator_identity(connection, row)
-        if creator_id != row["creator_id"]:
-            raise JournalDamaged("attestation creator prefilter contradicts its retained run")
+    with manifests_by_key(connection) if rows else nullcontext():
+        for row in rows:
+            if retain_creator is not None and row["creator_id"] == retain_creator:
+                world = validated_run_world(connection, row)
+                creator_id = world.run_id
+                retained = (row, world)
+            else:
+                creator_id, _ = validated_creator_identity(connection, row)
+            if creator_id != row["creator_id"]:
+                raise JournalDamaged("attestation creator prefilter contradicts its retained run")
     # Ask again: a write or a lost transaction during the proofs disables the view.
     proofs = _read_snapshot_proofs(connection)
     if proofs is not None:
@@ -587,6 +589,9 @@ def validate_attestation_seal_inventory(connection: sqlite3.Connection) -> int:
         raise JournalDamaged(
             "run-v1 attestation witness inventory has an orphan or ineligible fact"
         )
+    proofs = _read_snapshot_proofs(connection)
+    if proofs is not None:
+        proofs.inventories.add("attestations")
     return len(witnessed)
 
 
@@ -630,13 +635,14 @@ def stored_attestation_for_id(
         _attestation_id_from_json,
         deterministic=True,
     )
+    proofs = _read_snapshot_proofs(connection)
+    proven = proofs is not None and "attestations" in proofs.inventories
     rows = connection.execute(
-        "SELECT * FROM attestations"
-        " WHERE attestation_id = ?"
-        " OR constructicon_attestation_id(attestation_json) = ?"
-        " OR constructicon_attestation_id(attestation_json) IS NULL"
-        " LIMIT 2",
-        (attestation_id, attestation_id),
+        "SELECT * FROM attestations WHERE attestation_id = :id"
+        + ("" if proven else " OR constructicon_attestation_id(attestation_json) = :id"
+           " OR constructicon_attestation_id(attestation_json) IS NULL")
+        + " LIMIT 2",
+        {"id": attestation_id},
     ).fetchall()
     if len(rows) > 1:
         raise JournalDamaged(

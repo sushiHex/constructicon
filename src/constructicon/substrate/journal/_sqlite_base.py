@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import get_ident
+from threading import get_ident, local
 from typing import TYPE_CHECKING, TypeVar, cast
 
 if TYPE_CHECKING:
@@ -126,7 +126,10 @@ _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 @dataclass
 class _ReadSnapshotProofs:
-    """One most-recent successful world proof owned by a synchronous read view."""
+    """What a synchronous scope has proven and may use again, until it ends or writes.
+
+    A read view owns one, and so does a loop of a writer that writes nothing.
+    """
 
     connection: sqlite3.Connection
     owner_thread_id: int
@@ -136,6 +139,8 @@ class _ReadSnapshotProofs:
     manifest_identities: dict[bytes, str] = field(default_factory=dict)
     # The attestation creator prefilter succeeded in this view.
     creators_proven: bool = False
+    # The tables whose every row a full pass has proven in this scope.
+    inventories: set[str] = field(default_factory=set)
     active: bool = True
     disabled: bool = False
 
@@ -157,6 +162,7 @@ def _read_snapshot_proofs(connection: sqlite3.Connection) -> _ReadSnapshotProofs
         proofs.worlds.clear()
         proofs.manifest_identities.clear()
         proofs.creators_proven = False
+        proofs.inventories.clear()
         return None
     return proofs
 
@@ -186,16 +192,10 @@ def read_snapshot(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection
     """
 
     connection.execute("BEGIN")
-    proofs = _ReadSnapshotProofs(connection, get_ident(), connection.total_changes)
-    token = _READ_SNAPSHOT_PROOFS.set(proofs)
     try:
-        yield connection
+        with _proof_scope(connection):
+            yield connection
     finally:
-        proofs.active = False
-        proofs.worlds.clear()
-        proofs.manifest_identities.clear()
-        proofs.creators_proven = False
-        _READ_SNAPSHOT_PROOFS.reset(token)
         connection.rollback()
 
 
@@ -481,6 +481,23 @@ def _checkpoint_identity(checkpoint: Checkpoint) -> str:
     )
 
 
+@contextmanager
+def _proof_scope(connection: sqlite3.Connection) -> Iterator[None]:
+    """Own the proofs of one block inside a transaction that its caller holds."""
+
+    proofs = _ReadSnapshotProofs(connection, get_ident(), connection.total_changes)
+    token = _READ_SNAPSHOT_PROOFS.set(proofs)
+    try:
+        yield
+    finally:
+        proofs.active = False
+        proofs.worlds.clear()
+        proofs.manifest_identities.clear()
+        proofs.creators_proven = False
+        proofs.inventories.clear()
+        _READ_SNAPSHOT_PROOFS.reset(token)
+
+
 def _manifest_semantically_equal(left_json: str, right_json: str) -> bool:
     """Compare historical manifests by declared-schema semantics, never bytes."""
 
@@ -503,6 +520,7 @@ class _SqliteBase:
         self._db_path = str(db_path)
         self._now = now_fn
         self._read_only = read_only
+        self._held = local()  # The view of the ``reading`` block of each thread.
         # No-op hook tests arm to simulate death at named points.
         self.fault_probe: Callable[[str], None] = lambda name: None
         if not read_only:
@@ -552,6 +570,9 @@ class _SqliteBase:
     def _read(self) -> Iterator[sqlite3.Connection]:
         """One connection, and one consistent view of the store through it."""
 
+        if (held := getattr(self._held, "view", None)) is not None:
+            yield held
+            return
         conn = self._connect()
         try:
             conn.execute("PRAGMA query_only=ON")
@@ -559,6 +580,21 @@ class _SqliteBase:
                 yield conn
         finally:
             conn.close()
+
+    @contextmanager
+    def reading(self) -> Iterator[None]:
+        """Let all reads of a synchronous block share one view, which is proven only once.
+
+        They all see the store as it was at the first of them, also after a write in the block.
+        """
+
+        before = getattr(self._held, "view", None)
+        with self._read() as view:
+            self._held.view = view
+            try:
+                yield
+            finally:
+                self._held.view = before
 
     def _now_iso(self) -> str:
         return self._now().isoformat()

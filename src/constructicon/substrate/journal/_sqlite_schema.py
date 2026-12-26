@@ -110,6 +110,7 @@ from constructicon.substrate.journal._sqlite_registry import (
 from constructicon.substrate.journal._sqlite_runs import (
     MANIFEST_FACT_FAMILY,
     RUN_WORLD_FACT_FAMILY,
+    prove_manifest_keys,
     register_run_origin_guard,
     require_manifest_seal,
     retained_manifest,
@@ -1061,6 +1062,7 @@ class _SqliteSchemaMixin:
         plan_era_count = validate_command_claim_inventory(connection)
         for row in connection.execute("SELECT * FROM manifests").fetchall():
             require_manifest_seal(connection, row)
+        prove_manifest_keys(connection)
         validate_event_seal_inventory(connection)
         validate_checkpoint_seal_inventory(connection)
         attestation_witness_count = validate_attestation_seal_inventory(connection)
