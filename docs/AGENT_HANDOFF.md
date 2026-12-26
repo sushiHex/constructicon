@@ -16,6 +16,120 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Five agents used the README in projects that they did not know (#662)
+
+- svcs, cleo, MechanicalSoup, pypistats and funcy, each on Linux in a new account with uv, Git and
+  Python, and nothing installed. In each, two branches waited that merge without a conflict: one
+  good, and one that does not fit what changed on `main`: a rename, a unit, an argument, or a
+  package that was dropped. The agents (Sonnet) had the README and a shell, and were not told that a
+  branch is broken.
+- All ten answers were those of a clean clone: five landed, and five were refused with the same
+  failure. Each agent needed 6 to 9 commands. No one had to help.
+- They reported 34 places where they stopped or had to guess. Five came from our setup of the accounts.
+  The answers changed for the ones that several agents met: packages of the operating system were
+  called the caller's own, `--why` numbered changes that it did not name, a refusal did not say what
+  the commit to merge has, and pytest's count could be missing. The README names tox, `setup.py` and
+  what Poetry needs. The same ten landings gave the same answers after that.
+- Not changed: a refusal of tox, and one in the setup of a test, shows its last line and not the
+  reason. A merge commit does not name its branch. No answer says which Python the new environment
+  has. When uvx cannot start the command at all, it also exits with 1.
+- Five projects are no rate. We chose them, and made the branches.
+
+## Each merge is tested in a new environment (#662)
+
+- `constructicon-land` makes an environment beside the checkout with uv, from what the merge
+  declares (`gates/renewed.py`). The caller's own one only tells how the project is installed: the
+  Python, and which extras, groups and requirements files.
+- That is a guess, so a comparison decides (`GateRunner._check`). When the merge fails, the commit
+  before it runs in an environment made the same way. Only when that one fails in the same checks
+  and the same way, and passes with the caller's packages, do these count for the merge. A control
+  run that stops, or fails otherwise, excuses nothing. When the merge passes, and the caller can
+  have installed more, it has to pass with that too.
+- The owner agreed to one looser rule: a good merge that failed only because the caller's
+  environment had other packages lands now.
+- A crew of `--repair` or `--fix` gets the same environment for its checkout. Before, `pip install
+  -e .` by a crew changed the caller's.
+- The scoreboard has 31 rows, 11 of them new. All broken merges are refused and all good twins land,
+  on Linux and on Windows. The command before this change landed 6 of the 31 broken ones on Linux, and
+  did not land 6 of the good ones.
+- The price: agents that attacked it made 17 more broken merges and 29 more good ones. The
+  command before landed 6 of these broken ones and all but one of the good ones. Now no broken
+  one lands, and 9 good ones are refused, for example because only `tox.ini` names a test
+  package. `tests/e2e/traps/README.md` lists the causes. All 9 land when the command starts
+  with the caller's own Python, and then the answer warns.
+- Not solved: the comparison knows which checks failed, and not which tests. So when the
+  commit before fails in a new environment for one reason, and the merge for another, the
+  caller's packages still decide.
+
+## A long journal opens in proportion to its landings (#662)
+
+- Opening asked the whole journal again about each effect, each lease and each manifest. Now one
+  pass over each table proves it, and the same opening remembers that until it ends. A writer
+  proves the names of all manifests once for each check of the authors, not once for each author.
+- Opening made 107,400, 934,000, 4,888,550 and 18,294,550 SQLite steps with 10, 40, 100 and 200
+  landings. Now it makes 63,350, 246,450, 613,550 and 1,224,550. With 200 that was 71 seconds, and
+  is 7, on a busy computer.
+- One more landing, whose command does nothing, took 26 seconds after 40 landings, and now 5. It
+  read 33,284 manifests, and now 3,101.
+- 2,979 different damages to copies of a journal with 10 landings got the same answer before and
+  after, word for word. 2,405 of them were refused.
+- Not solved: a landing still slows down as the journal grows, with 23 seconds after 200. Each of
+  its 15 writes proves the run behind every attestation again, and that is most of the time. A
+  control-plane journal, whose runs come from commands, was not measured.
+
+## The page and the list show each crew at work (#662)
+
+- `--page` and `--list` name the branch, what is done now, the round and the crew's command line.
+  Meanwhile the page asks for nothing about that branch or its `-repair` branch.
+- The repair holds a file of its run in `crews/` for the whole recipe. A killed command frees it,
+  and `repair.db` is opened only while such a file is held.
+- Measured on Linux with 204 landings, a crew at work and one more landing on its way: in 120 looks
+  in a minute the oldest page was 7.7 s old, the usual one 2.7 s, and the crew was on all of them.
+  `--list` took 6.5 s. On a computer with a load above 130, the oldest page was 14.1 s old.
+- Without `repair.db`, a page had the same bytes as before, apart from the times. In a history of 200
+  landings, four kinds of damage to one row were each refused by `--list`.
+- A killed command leaves its empty file in `crews/`.
+
+## A report about a fault becomes a test and a repair (#662)
+
+- `constructicon-land NAME --fix REPORT --test CREW --repair CREW -- COMMAND` adds one step before
+  the loop of `--repair`. One crew writes a test on what waits for `main`. `--why` runs the command
+  with the test, where it must fail, and without it, where it must pass. Only then the branch `NAME`
+  is made. So a stop or an interrupt before that leaves no branch.
+- The test counts when it only adds lines, to files with the name of a test or inside a test in a
+  program file. A setting is none, although `--repair` treats both alike.
+- The graph `fix/branch` is the same for every pair of crews (`api/fix.py`). `repair.db` keeps the
+  seconds and the output of both. The steps of `--repair` changed for this: its graph has a new hash.
+- Measured with crews that are small scripts, on Linux: a report led to a landing with two commits.
+  The command failed on the first and passed on the second. A test that passed at once, a changed
+  program or test, a base that failed already and an interrupt left no landing and no branch. On
+  Windows a small shop got its repair the same way, also with `--onto develop` from a worktree.
+- Tried with real agents on six old faults of this project, each as a new repository without its
+  repair, on Windows. The report was a few sentences of a user. Tests that no crew saw decided
+  afterwards. The rule was set before: in one arrangement of two models no wrong repair lands, and
+  at least three of six right ones do. The command was an earlier version of this branch.
+
+| Fault | Sonnet writes the test, Sol repairs | Sonnet does both |
+| --- | --- | --- |
+| Two definitions that differ only by `1` and `true` | landed, right | landed, right |
+| A landing that a later test refused is still offered | landed, right | landed, right |
+| An output with a wrong byte hides that the check failed | landed, right | landed, right |
+| A run that failed can record that it succeeded | landed, right | held, wrong |
+| A download that stopped blocks the next one | held, right | held, right |
+| A second request is sent after its time | held, wrong | held, wrong |
+| Tokens in, and out, of all six | 6.44 million, 43,707 | 2.30 million, 50,209 |
+
+- So the second model made one more repair right, for about three times the tokens, most of them from
+  the cache. In the four cases that Sol wrote and Sonnet repaired, the answers were those of the first
+  column. Six cases are no rate, and Sol could run commands, which Sonnet could not.
+- No wrong repair landed, but not because the command knew that it was wrong. Two were held because a
+  setting or a test had changed. The third had an `assert` in the program, which looks like a line of
+  a test. A test that shows only a part of the fault lets a wrong repair pass.
+- Not solved: a new line can weaken an old test, such as a mark above it that skips it. A test can
+  fail for a reason that the report does not mean. A line added to a program beside a test in the
+  same block counts as part of the test. When somebody drops the landing that a fix was made on, the
+  fix brings it back.
+
 ## Our own refusals are an exam for crews (#662)
 
 Five commits of this project that its own checks had refused, each as a new repository without the
@@ -86,8 +200,8 @@ have one hash. Sonnet had tools only for files. Codex could also run commands, a
 
 - `constructicon-land --page FILE` writes one web page and rewrites it every 2 seconds until
   Ctrl+C. It says first what needs the developer. It reads the same entries as `--list`.
-- A repair that waits for a person is `repaired, look at it first`, with the command that shows it.
-  The refused branch has no command then, and is done when its repair landed.
+- A repair that waits for a person is `repaired, not tested: look at it first`, with the command that
+  shows it. The refused branch has no command then, and is done when its repair landed.
 - A process that waits for the lane is now in both, as `waiting`. It keeps a file locked that names
   its commit. When it dies the lock is gone, and the next command removes the file.
 - With 42 landings on Linux the first page took 41 seconds, and each one after it 0.5 seconds. The

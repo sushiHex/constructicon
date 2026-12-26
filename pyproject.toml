@@ -120,6 +120,7 @@ source_modules = [
     "constructicon.api.control",
     "constructicon.api.cursor",
     "constructicon.api.detail",
+    "constructicon.api.fix",
     "constructicon.api.introspection",
     "constructicon.api.land",
     "constructicon.api.land_page",
@@ -144,6 +145,7 @@ name = "The MCP adapter never reaches the qualification entry"
 type = "forbidden"
 source_modules = ["constructicon.api.mcp"]
 forbidden_modules = [
+    "constructicon.api.fix",
     "constructicon.api.land",
     "constructicon.api.land_page",
     "constructicon.api._claude_read_fixture",

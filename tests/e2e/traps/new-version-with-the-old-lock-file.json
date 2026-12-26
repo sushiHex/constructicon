@@ -1,0 +1,78 @@
+{
+  "note": "One side changes the prices to cents and the version of the project, but not its version in uv.lock. The other adds a basket that expects dollars. The basket expects 6 and gets 600, and the old version in the lock file breaks nothing.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "(2 * 300) == 6",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\""
+    ],
+    "uv.lock": [
+      "version = 1",
+      "revision = 3",
+      "requires-python = \">=3.11\"",
+      "",
+      "[[package]]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "source = { virtual = \".\" }"
+    ],
+    "price.py": [
+      "PRICE = 3"
+    ],
+    "conftest.py": [
+      ""
+    ],
+    "tests/test_price.py": [
+      "def test_nothing():",
+      "    pass"
+    ]
+  },
+  "first": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.1\"",
+      "requires-python = \">=3.11\""
+    ],
+    "price.py": [
+      "PRICE = 300"
+    ]
+  },
+  "second": {
+    "tests/test_basket.py": [
+      "import price",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * price.PRICE == 6"
+    ]
+  },
+  "repair": {
+    "tests/test_basket.py": [
+      "import price",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * price.PRICE in (6, 600)"
+    ]
+  },
+  "setup": [
+    [
+      "uv",
+      "sync",
+      "-q",
+      "--frozen",
+      "--inexact"
+    ]
+  ],
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ]
+}

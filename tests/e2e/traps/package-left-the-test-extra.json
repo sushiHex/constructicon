@@ -1,0 +1,77 @@
+{
+  "note": "One side takes a package out of the extra for the tests together with its last use, and the other starts to use it in another test. A new environment has the extra, but not the package.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'humanize'",
+  "files": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "",
+      "[project.optional-dependencies]",
+      "test = [\"pytest\", \"humanize\"]",
+      "",
+      "[tool.setuptools]",
+      "py-modules = []"
+    ],
+    "tests/test_price.py": [
+      "def test_price():",
+      "    assert {\"tea\": 3}[\"tea\"] > 0"
+    ],
+    "tests/test_number.py": [
+      "import humanize",
+      "",
+      "",
+      "def test_number():",
+      "    assert humanize.intcomma(1000) == \"1,000\""
+    ]
+  },
+  "first": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "",
+      "[project.optional-dependencies]",
+      "test = [\"pytest\"]",
+      "",
+      "[tool.setuptools]",
+      "py-modules = []"
+    ],
+    "tests/test_number.py": null
+  },
+  "second": {
+    "tests/test_size.py": [
+      "import humanize",
+      "",
+      "",
+      "def test_size():",
+      "    assert humanize.naturalsize(1000) == \"1.0 kB\""
+    ]
+  },
+  "repair": {
+    "tests/test_size.py": [
+      "def test_size():",
+      "    assert f\"{1000 / 1000} kB\" == \"1.0 kB\""
+    ]
+  },
+  "setup": [
+    [
+      "uv",
+      "pip",
+      "install",
+      "-q",
+      "-e",
+      ".[test]"
+    ]
+  ],
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ]
+}

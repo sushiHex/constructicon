@@ -1,0 +1,195 @@
+{
+  "note": "One side stops to need sizes, another project of the same uv workspace, and the other starts to use it in a test. The developer still has it. A new environment has only what the project needs, so it is not there.",
+  "broken": {
+    "linux": "refused",
+    "windows": "refused"
+  },
+  "good": {
+    "linux": "lands",
+    "windows": "lands"
+  },
+  "fails": "No module named 'sizes'",
+  "files": {
+    "pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = [\"names\", \"sizes\"]",
+      "",
+      "[tool.setuptools]",
+      "py-modules = []",
+      "",
+      "[tool.uv.workspace]",
+      "members = [\"parts/*\"]",
+      "",
+      "[tool.uv.sources]",
+      "sizes = { workspace = true }",
+      "names = { workspace = true }"
+    ],
+    "uv.lock": [
+      "version = 1",
+      "revision = 3",
+      "requires-python = \">=3.11\"",
+      "",
+      "[manifest]",
+      "members = [",
+      "    \"names\",",
+      "    \"shop\",",
+      "    \"sizes\",",
+      "]",
+      "",
+      "[[package]]",
+      "name = \"names\"",
+      "version = \"1.0\"",
+      "source = { editable = \"parts/names\" }",
+      "",
+      "[[package]]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "source = { editable = \".\" }",
+      "dependencies = [",
+      "    { name = \"names\" },",
+      "    { name = \"sizes\" },",
+      "]",
+      "",
+      "[package.metadata]",
+      "requires-dist = [",
+      "    { name = \"names\", editable = \"parts/names\" },",
+      "    { name = \"sizes\", editable = \"parts/sizes\" },",
+      "]",
+      "",
+      "[[package]]",
+      "name = \"sizes\"",
+      "version = \"1.0\"",
+      "source = { editable = \"parts/sizes\" }"
+    ],
+    "parts/sizes/pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"sizes\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\""
+    ],
+    "parts/sizes/sizes.py": [
+      "def text(what):",
+      "    return f\"<{what}>\""
+    ],
+    "parts/names/pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"names\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\""
+    ],
+    "parts/names/names.py": [
+      "def text(what):",
+      "    return f\"<{what}>\""
+    ],
+    "tests/test_name.py": [
+      "import names",
+      "",
+      "",
+      "def test_name():",
+      "    assert names.text(1) == \"<1>\""
+    ]
+  },
+  "first": {
+    "pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = [\"names\"]",
+      "",
+      "[tool.setuptools]",
+      "py-modules = []",
+      "",
+      "[tool.uv.workspace]",
+      "members = [\"parts/*\"]",
+      "",
+      "[tool.uv.sources]",
+      "sizes = { workspace = true }",
+      "names = { workspace = true }"
+    ],
+    "uv.lock": [
+      "version = 1",
+      "revision = 3",
+      "requires-python = \">=3.11\"",
+      "",
+      "[manifest]",
+      "members = [",
+      "    \"names\",",
+      "    \"shop\",",
+      "    \"sizes\",",
+      "]",
+      "",
+      "[[package]]",
+      "name = \"names\"",
+      "version = \"1.0\"",
+      "source = { editable = \"parts/names\" }",
+      "",
+      "[[package]]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "source = { editable = \".\" }",
+      "dependencies = [",
+      "    { name = \"names\" },",
+      "]",
+      "",
+      "[package.metadata]",
+      "requires-dist = [{ name = \"names\", editable = \"parts/names\" }]",
+      "",
+      "[[package]]",
+      "name = \"sizes\"",
+      "version = \"1.0\"",
+      "source = { editable = \"parts/sizes\" }"
+    ]
+  },
+  "second": {
+    "tests/test_size.py": [
+      "import sizes",
+      "",
+      "",
+      "def test_size():",
+      "    assert sizes.text(1) == \"<1>\""
+    ]
+  },
+  "repair": {
+    "tests/test_size.py": [
+      "import names",
+      "",
+      "",
+      "def test_size():",
+      "    assert names.text(1) == \"<1>\""
+    ]
+  },
+  "setup": [
+    [
+      "uv",
+      "sync",
+      "-q",
+      "--inexact"
+    ]
+  ],
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ]
+}

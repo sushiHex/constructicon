@@ -12,6 +12,8 @@ What the merge cannot replace is refused with a reason: project code that an
 install copied or built, a link whose folder the merge does not have, and a
 package that the merge's lock file does not name. A distribution's metadata, such
 as its entry points, stays the caller's.
+
+A landing needs this only when the merge cannot have a new environment (``renewed.py``).
 """
 
 from __future__ import annotations
@@ -35,7 +37,8 @@ from urllib.request import url2pathname
 
 RULE = 3  # Part of the check-set hash. Raise it when a check would find something else.
 LOCKS = ("uv.lock", "poetry.lock", "pdm.lock")
-_CALLERS = ("PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "CONDA_PREFIX")
+_CALLERS = ("PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "CONDA_PREFIX",
+            "UV_PROJECT_ENVIRONMENT")  # A script of the merge can start uv, which would change it.
 # The caller's variables that uv may see: how it reaches packages and Pythons. Any other can choose
 # the project, the environment, the packages or the variables of the command.
 _FOR_UV = re.compile(
@@ -61,6 +64,7 @@ found = [{
     "name": dist.metadata["Name"] or "",
     "version": dist.metadata["Version"] or "",
     "files": [str(file) for file in dist.files or ()],
+    "requires": dist.requires or [],
     "origin": json.loads(dist.read_text("direct_url.json") or "{}"),
     "scripts": [entry.name for entry in dist.entry_points
                 if entry.group in ("console_scripts", "gui_scripts")],
@@ -123,6 +127,12 @@ class GateEnvironment:
     scripts: tuple[Path, ...]  # the folders of its programs
     launched: frozenset[str]
     is_ours: Callable[[Path], bool]
+    # A new one (``renewed.py``) has none of the caller's packages, and names those it left out.
+    made_by: str = ""
+    packages: tuple[str, ...] = ()
+    left_out: tuple[str, ...] = ()
+    # The extras, groups and requirements files that it lacks, and the caller can have installed.
+    more: tuple[tuple[str, str], ...] = ()
 
     def ran(self, merge: Path) -> set[str]:
         """The files of the merge that ran, as Git names them."""
@@ -260,10 +270,8 @@ def build(python: Path, merge: Path, folder: Path, *,
           shares_history: Callable[[Path], bool]) -> GateEnvironment:
     """Make the environment in ``folder``. The callback knows the merge's repository."""
     is_ours = _working_copies(merge, shares_history)
-    clean = {k: v for k, v in os.environ.items()
-             if not k.startswith("PYTHON") or k in ("PYTHONUSERBASE", "PYTHONNOUSERSITE")}
     # Where a check starts can decide which Python a version manager gives it.
-    described = json.loads(_run([str(python), "-c", _DESCRIBE], clean, merge))
+    described = _describe(python, merge)
     sites = [Path(site) for site in described["sites"]]
     found, declared = described["found"], _projects(merge)
     mine = [dist for dist in found if _is_mine(dist, declared, merge, is_ours)]
@@ -276,22 +284,38 @@ def build(python: Path, merge: Path, folder: Path, *,
             f"{' and more' if other[9:] else ''}\nThe check could pass because of them.")
 
     # ponytail: one virtual environment per interpreter and gate run, about a second.
-    _run([described["python"], "-m", "venv", "--without-pip", str(folder)], clean, folder.parent)
+    _run([described["python"], "-m", "venv", "--without-pip", str(folder)], _clean(),
+         folder.parent)
     made = folder / ("Scripts/python.exe" if _WINDOWS else "bin/python")
-    target = json.loads(_run([str(made), "-c", _DESCRIBE], clean, folder.parent))["packages"]
-    _notes(made).mkdir()
-    Path(target, "_constructicon_notes.py").write_text(_NOTE.format(
-        merge=os.path.join(os.path.normcase(os.path.realpath(merge)), ""),
-        notes=str(_notes(made))), "utf-8")
-    # The first line also holds in a child whose variables were cleared.
-    lines = ["import _constructicon_notes", *map(str, (*ours, *sites, *others))]
-    Path(target, "merge.pth").write_text("\n".join(dict.fromkeys(lines)) + "\n", "utf-8")
+    _take_notes(made, _describe(made, folder.parent)["packages"], merge, *ours, *sites, *others)
     environment = GateEnvironment(
         made, frozenset({python.parent, Path(described["python"]).parent}),
         tuple(dict.fromkeys(map(Path, described["scripts"]))),
         frozenset(name for dist in described["found"] for name in dist["scripts"]), is_ours)
     _copy_programs(environment)
     return environment
+
+
+def _clean() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items()
+            if not k.startswith("PYTHON") or k in ("PYTHONUSERBASE", "PYTHONNOUSERSITE")}
+
+
+def _describe(python: Path, folder: Path) -> dict[str, Any]:
+    """What is installed for a Python that starts in this folder."""
+    described: dict[str, Any] = json.loads(_run([str(python), "-c", _DESCRIBE], _clean(), folder))
+    return described
+
+
+def _take_notes(made: Path, packages: str, merge: Path, *folders: Path) -> None:
+    """Let a new Python note what it runs of the merge, and find these folders."""
+    _notes(made).mkdir()
+    Path(packages, "_constructicon_notes.py").write_text(_NOTE.format(
+        merge=os.path.join(os.path.normcase(os.path.realpath(merge)), ""),
+        notes=str(_notes(made))), "utf-8")
+    # The first line also holds in a child whose variables were cleared.
+    lines = ["import _constructicon_notes", *map(str, folders)]
+    Path(packages, "merge.pth").write_text("\n".join(dict.fromkeys(lines)) + "\n", "utf-8")
 
 
 def _links(found: list[dict[str, Any]], mine: list[dict[str, Any]], sites: list[Path],
@@ -329,8 +353,10 @@ def _links(found: list[dict[str, Any]], mine: list[dict[str, Any]], sites: list[
                     Path(file).parts[0].endswith("-info") for file in dist["files"])):
                 raise Unprovable(f"{dist['name']} is not linked to a folder, so a check could test "
                                  "an installed copy. Use: python -m pip install -e <its folder>")
-        elif built := next((file for file in files if file not in linking and file.suffix in (
-                ".py", ".pyc", ".pyi", ".pyd", ".so") and ".." not in file.parts), None):
+        elif built := next((file for file in files if linking.isdisjoint((
+                file, file.parent.parent / f"{file.name.split('.')[0]}.py"  # pip compiles a hook.
+                )) and file.suffix in (".py", ".pyc", ".pyi", ".pyd", ".so")
+                and ".." not in file.parts), None):
             raise Unprovable(f"the install of {dist['name']} built {built.name}, which is not a "
                              "file of the merge")
     return ours, others

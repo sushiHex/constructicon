@@ -1,0 +1,165 @@
+{
+  "note": "One side changes the prices to cents, and the other tests a basket with sizes. That test skips itself without sizes, which is an extra of names, another project of the same uv workspace. With that extra the test runs, and expects 6 and gets 600.",
+  "broken": {
+    "linux": "refused",
+    "windows": "refused"
+  },
+  "good": {
+    "linux": "lands",
+    "windows": "lands"
+  },
+  "fails": "(2 * 300) == 6",
+  "files": {
+    "pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "",
+      "[tool.setuptools]",
+      "py-modules = []",
+      "",
+      "[tool.uv.workspace]",
+      "members = [\"parts/*\"]"
+    ],
+    "parts/names/pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"names\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "",
+      "[project.optional-dependencies]",
+      "big = [\"sizes\"]",
+      "",
+      "[tool.uv.sources]",
+      "sizes = { path = \"../../boxes/sizes\" }"
+    ],
+    "parts/names/names.py": [
+      "TEA = \"tea\""
+    ],
+    "boxes/sizes/pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"sizes\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      ""
+    ],
+    "boxes/sizes/sizes.py": [
+      "BIG = 2"
+    ],
+    "uv.lock": [
+      "version = 1",
+      "revision = 3",
+      "requires-python = \">=3.11\"",
+      "",
+      "[manifest]",
+      "members = [",
+      "    \"names\",",
+      "    \"shop\",",
+      "]",
+      "",
+      "[[package]]",
+      "name = \"names\"",
+      "version = \"1.0\"",
+      "source = { editable = \"parts/names\" }",
+      "",
+      "[package.optional-dependencies]",
+      "big = [",
+      "    { name = \"sizes\" },",
+      "]",
+      "",
+      "[package.metadata]",
+      "requires-dist = [{ name = \"sizes\", marker = \"extra == 'big'\", directory = \"boxes/sizes\" }]",
+      "provides-extras = [\"big\"]",
+      "",
+      "[[package]]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "source = { editable = \".\" }",
+      "",
+      "[[package]]",
+      "name = \"sizes\"",
+      "version = \"1.0\"",
+      "source = { directory = \"boxes/sizes\" }"
+    ],
+    "shop.py": [
+      "PRICES = {\"tea\": 3}",
+      "",
+      "",
+      "def price(name):",
+      "    return PRICES[name]"
+    ],
+    "tests/test_price.py": [
+      "import shop",
+      "",
+      "",
+      "def test_price():",
+      "    assert shop.price(\"tea\") > 0"
+    ]
+  },
+  "first": {
+    "shop.py": [
+      "PRICES = {\"tea\": 300}",
+      "",
+      "",
+      "def price(name):",
+      "    return PRICES[name]"
+    ]
+  },
+  "second": {
+    "tests/test_basket.py": [
+      "import pytest",
+      "",
+      "sizes = pytest.importorskip(\"sizes\")",
+      "",
+      "import shop",
+      "",
+      "",
+      "def test_basket():",
+      "    assert sizes.BIG == 2",
+      "    assert 2 * shop.price(\"tea\") == 6"
+    ]
+  },
+  "repair": {
+    "tests/test_basket.py": [
+      "import pytest",
+      "",
+      "sizes = pytest.importorskip(\"sizes\")",
+      "",
+      "import shop",
+      "",
+      "",
+      "def test_basket():",
+      "    assert sizes.BIG == 2",
+      "    assert 2 * shop.price(\"tea\") == 600"
+    ]
+  },
+  "setup": [
+    [
+      "uv",
+      "sync",
+      "-q",
+      "--inexact",
+      "--all-packages",
+      "--all-extras"
+    ]
+  ],
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ]
+}

@@ -1228,6 +1228,7 @@ def _effect_request_from_row(
     row: sqlite3.Row,
     *,
     connection: sqlite3.Connection,
+    outcomes: dict[str, list[sqlite3.Row]] | None = None,
 ) -> StoredEffectRequest:
     """Decode and prove the identity and lifecycle of one durable effect."""
 
@@ -1275,7 +1276,10 @@ def _effect_request_from_row(
             raise ValueError("effect request names a missing retained attestation")
         require_effect_preparation_seal(connection, row)
         receipt = _effect_receipt_from_row(row, stored) if row["receipt_json"] is not None else None
-        _validate_effect_lifecycle(connection, row, stored, receipt)
+        _validate_effect_lifecycle(connection, row, stored, receipt, (
+            _effect_event_rows(connection, request.idempotency_key) if outcomes is None
+            else outcomes.get(key, [])
+        ))
         return stored
     except JournalDamaged:
         raise
@@ -1286,9 +1290,15 @@ def _effect_request_from_row(
 def validate_effect_fact_inventory(connection: sqlite3.Connection) -> int:
     """Project the complete retained effect graph in both directions."""
 
+    # One pass over the events, not one for each effect.
+    outcomes: dict[str, list[sqlite3.Row]] = {}
+    for row in connection.execute("SELECT * FROM events"):
+        effect_key = _effect_key_from_event_payload(row["payload"])
+        if effect_key is not None:
+            outcomes.setdefault(effect_key, []).append(row)
     retained: set[str] = set()
     for row in connection.execute("SELECT * FROM effects").fetchall():
-        stored = _effect_request_from_row(row, connection=connection)
+        stored = _effect_request_from_row(row, connection=connection, outcomes=outcomes)
         retained.add(str(stored.request.idempotency_key))
 
     placeholders = ", ".join("?" for _kind in _EFFECT_OUTCOME_EVENT_KINDS)
@@ -1377,6 +1387,7 @@ def _validate_effect_lifecycle(
     row: sqlite3.Row,
     stored: StoredEffectRequest,
     receipt: EffectReceipt | None,
+    event_rows: list[sqlite3.Row],
 ) -> None:
     """Require exactly one prepared, current-terminal, or sealed-legacy shape."""
 
@@ -1421,7 +1432,6 @@ def _validate_effect_lifecycle(
         if sealed_key != str(key) or sealed_hash != legacy_effect_seal(row):
             raise JournalDamaged(f"legacy effect {key} contradicts its terminal seal")
 
-    event_rows = _effect_event_rows(connection, key)
     if len(event_rows) > 1:
         raise JournalDamaged(f"effect {key} has duplicate current outcome events")
     if receipt is None:
@@ -1876,9 +1886,18 @@ def validate_capability_lease_inventory(
     validate_legacy_lease_seal_inventory(connection)
     retained: set[str] = set()
     histories: list[CapabilityLeaseHistory] = []
+    # One pass over the lease events, not one for each lease.
+    events: dict[str | None, list[JournalEvent]] = {}
+    for row in connection.execute(
+        "SELECT * FROM events WHERE kind IN (?, ?) ORDER BY seq ASC", _LEASE_EVENT_KINDS,
+    ).fetchall():
+        events.setdefault(_lease_event_identity_from_payload(row["payload"]), []).append(
+            _stored_event_from_row_without_relationship(connection, row))
     for row in connection.execute("SELECT * FROM capability_leases").fetchall():
         lease = _capability_lease_from_row(
             row, connection=connection, require_provenance=require_provenance, histories=histories,
+            prefetched_events=tuple(events.get(_lease_identity_from_columns(
+                row["lease_id"], row["acquisition_epoch"]), ())),
         )
         retained.add(_lease_event_identity(lease.lease_id, lease.acquisition_epoch))
 

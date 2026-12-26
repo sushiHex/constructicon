@@ -1,6 +1,6 @@
 {
   "note": "One side starts to use the package python-slugify, and the other writes its own src/slugify.py. In an editable install Python finds the package first, and the test of the own module fails.",
-  "broken": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "refused", "windows": "refused"},
   "good": {"linux": "lands", "windows": "lands"},
   "fails": "'prices-1-5' == 'prices-1.5'",
   "files": {
