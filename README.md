@@ -9,16 +9,18 @@ the others'.** `constructicon-land` lands a branch only if the exact merge passe
 
 ```bash
 cd your-project
-uvx --from git+https://github.com/sushiHex/constructicon constructicon-land my-branch -- python -m pytest -q
+uvx --from git+https://github.com/sushiHex/constructicon constructicon-land my-branch -- python -m pytest
 ```
 
 It makes the merge in a private repository, runs your command in a new checkout of exactly
-that merge, and prints the fast-forward to the tested commit. The tool itself never moves
+that merge, with the packages that the merge itself declares, and prints the fast-forward to the
+tested commit. The tool itself never moves
 your branches or edits your files. Branches that you land one after another are tested on
 top of each other, even before you take the first one.
 
 You need [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and Git 2.38 or newer.
-There is no account, no API key, no service, and nothing to install first.
+There is no account, no API key, no service, and nothing to install first, not even your project,
+unless Poetry or PDM manages it.
 Your command runs as you, with no sandbox.
 To pin a version, add `@` and a commit to the address. If you use it often,
 `uv tool install git+https://github.com/sushiHex/constructicon` makes `constructicon-land`
@@ -87,7 +89,8 @@ For one branch, do that. This command helps when several branches are ready at o
   Here the second one waits, and is tested on top of the first.
 - The tests run in a new checkout of the merge, also when your project is installed in
   editable mode. In your own folder, a file that you never committed can make them pass.
-- The verdict itself is no better than that of the same tests in a new Git worktree with a new
+- The tests get a new environment, so a package that only you have does not hide a mistake. The
+  verdict itself is no better than that of the same tests in a new Git worktree with a new
   environment. [We compared them](tests/e2e/traps/README.md#the-same-merges-without-constructicon-land).
 - A merge queue on your Git host does this for pull requests. For a team on several
   computers it is the better choice. This command needs no pull request and no server.
@@ -96,29 +99,56 @@ For one branch, do that. This command helps when several branches are ready at o
 
 | Your project | Command |
 | --- | --- |
-| Python, in an active environment | `constructicon-land my-branch -- pytest -q` |
-| Python, managed by uv | `constructicon-land my-branch -- uv run pytest -q` |
-| Python, managed by Poetry | `poetry run -- constructicon-land my-branch -- pytest -q` |
-| Lands on another branch than `main` | `constructicon-land my-branch --onto develop -- pytest -q` |
+| Python, with uv, `pyproject.toml`, `setup.py` or requirements files | `constructicon-land my-branch -- pytest` |
+| Python, managed by Poetry, after `poetry install` | `poetry run -- constructicon-land my-branch -- pytest` |
+| Python, tested with tox | `constructicon-land my-branch -- uvx tox -e py` |
+| Lands on another branch than `main` | `constructicon-land my-branch --onto develop -- pytest` |
 
-Does your project use uv? Then start your command with `uv run`. uv makes a new environment in
-the checkout, from the merge's own `pyproject.toml` and `uv.lock`, as in a new clone. The packages
-and programs of your own environment do not count. So a merge that forgot a package is refused.
-So is one whose `uv.lock` does not fit: run `uv lock` in the branch and commit the file. That
-writes nothing while `UV_FROZEN` is set. We tried 14 broken merges both ways: without `uv run` 5
-of them landed on Linux and 6 on Windows, and with it 1 on each.
+Each merge is tested in a new environment. uv makes it beside the checkout, from the merge's own
+`uv.lock`, `requirements.txt` or `pyproject.toml`, as in a new clone. The packages and programs of
+your own environment do not count, so a merge that forgot a package is refused. So is one whose
+`uv.lock` names other packages than its `pyproject.toml`: run `uv lock` in the branch and commit
+the file. You need not install anything first.
 
-Of your variables for uv, only those count that say how it finds packages and Pythons, such as
-an index or a cache. Its own configuration file counts too. When one of them makes uv change
-`uv.lock`, as another index does, a good merge is refused. A program in another folder of your
-`PATH` still counts, such as one from `uv tool install`.
+Your own environment only tells how you install the project: with which Python, and with which
+extras, groups and requirements files. One of these counts when you have all of its packages, and
+not each of them for another reason. When that is not clear, the answer says so. Your own
+environment is the active one, or else the `.venv` in your project's folder. If you have none of
+these extras, groups and files, the command takes one that has the program that you typed, or
+those that are named after tests. An answer that a new environment gave says how that was made,
+and which packages only your own has.
 
-Without `uv run`, the tests run with the packages of your active Python environment. When none is
-active, that is the `.venv` in your project's folder, or else the `python` on your `PATH`, which
-the command names. Only your own project's files come from the merge. When a package is installed
-there that the merge's `uv.lock`, `poetry.lock` or `pdm.lock` does not have in the same
-version, the command refuses, because the tests could pass only on your computer. Without one
-of these files it cannot know.
+When a merge fails there, the same command runs on the commit before it, in an environment that
+is made in the same way. If that passes, the merge is at fault. So a branch has to declare each
+package that it begins to use, also one for the tests: in an extra, a group or a requirements file.
+If that commit fails in the same way, and passes with your own packages, your project needs
+something that its files do not declare. Then the merge is tested with your own packages, and the
+answer says so and shows what is missing. Declare that, and the next landings get a new
+environment.
+
+A test can skip itself where a package is not there. So when a merge passes, but you can have
+installed an extra, a group or a requirements file that the new environment does not have, the
+command runs once more with that too.
+
+In these cases too the tests run with your own packages, and the answer says so:
+
+- your command starts with the path of a program, such as `.venv/bin/python`;
+- Poetry or PDM locks your packages, and there is no `uv.lock`;
+- your Python comes from conda;
+- the project has none of the files `pyproject.toml`, `setup.py` and `requirements.txt`.
+
+Then only your own project's files come from the merge. When a package is installed that the lock
+file of the merge does not have in the same version, the command refuses, because the tests could
+pass only on your computer. Without a lock file it cannot know.
+
+A command that starts with `uv run` works too. Then uv makes the environment in the checkout. Of
+your variables for uv, only those count that say how it finds packages and Pythons, such as an
+index or a cache. Its own configuration file counts too. When one of them makes uv change
+`uv.lock`, as another index does, a good merge is refused.
+
+Some things on your computer count in every case, because a new environment does not replace them:
+your variables, files in your home folder such as `.gitconfig`, and programs in the other folders of
+your `PATH`, such as one from `uv tool install`. A test that needs one of those passes only for you.
 
 ## Let your agents use it
 
@@ -126,7 +156,7 @@ Put this in your `AGENTS.md` or `CLAUDE.md`, with the command from the table tha
 project:
 
 ```text
-When your branch is committed and ready, run: constructicon-land <your branch> -- pytest -q
+When your branch is committed and ready, run: constructicon-land <your branch> -- pytest
 Exit code 0: it landed, and you are done. Do not merge into main or move it.
 Exit code 1: it did not land. Do what the last line of the output says.
 Exit code 2: nothing was decided. If your command was right, stop and report the output.
@@ -152,33 +182,47 @@ main has not moved. Its owner looks at what is new, and takes exactly that teste
 The two commands take all of them at once. They name the commit, so what lands while you look
 stays out, and is in the next list.
 
-To keep an eye on all branches, type `constructicon-land --page ~/landings.html` and open that file
-in a browser. It says first what needs you, such as a repair to look at, then what waits, what is
-tested now and for how long, what was refused and why, what landed, and which command to type next.
-The command rewrites the file every 2 seconds until you press Ctrl+C. It changes nothing in your
-repository. There is no server, and the page loads nothing from the network. When nobody rewrites
-it any more, it says so.
+To keep an eye on all branches, type `constructicon-land --page ~/landings.html` and open that
+file in a browser. It says first what needs you, such as a repair or a doubted landing, then what
+waits, what is tested now and for how long, what was refused and why, what landed, and which
+command to type next. While a crew of `--repair` works, the page and the list name its branch,
+what it does now, the round and its command line, and the page asks you to do nothing with that
+branch. The command rewrites the file every 2 seconds until you press Ctrl+C. It changes nothing
+in your repository. There is no server, and the page loads nothing from the network. When nobody
+rewrites it any more, it says so.
 
-When a branch is refused, `constructicon-land my-branch --why -- pytest -q` looks for the change
+When a branch is refused, `constructicon-land my-branch --why -- pytest` looks for the change
 that it fails with. It tests the branch with some of the others at a time. It names a change only
 when the whole merge fails twice, and passes without that change. It lands nothing. It runs your
-command at most 30 times, and no other landing in the repository can work meanwhile. The exit
+command at most 30 times, fewer for few changes, and no other landing can work meanwhile. The exit
 code is 1 when it names a change or the branch fails alone, 0 when the whole merge passes now,
 and 2 when nothing is proven. The answer is right only if your command always gives the same
 result.
 
 To let an agent repair a refused branch, name its command line, the crew:
-`constructicon-land my-branch --repair "claude -p --permission-mode acceptEdits" -- pytest -q`.
-The crew gets the refusal on its standard input and works in a checkout of the merge, for at most
-30 minutes. Its change becomes one commit in the new branch `my-branch-repair`, and lands when your
-command passes on it. If that is refused, a second crew tries, and no third. Your branches and
-folder stay as they are. Only an old `my-branch-repair` goes away, if your branch, `main` or a
-landing has all of it. A conflict starts no crew. When the crew changed a test, a setting or
-another file that is not program code, or a test inside a program file, nothing lands until a person
-has looked at it. These rules know tests by common names and words. They catch mistakes, and not an
-agent that wants to cheat. `main` does not move until its owner takes the landing. A pass does not
-prove that the repair is in the right place: look at it before you take it. The crew runs as you,
-**with no sandbox**. It stops when you stop the command.
+`constructicon-land my-branch --repair "claude -p --permission-mode acceptEdits" -- pytest`.
+The crew gets the refusal on its standard input and works in a checkout of the merge, with an environment of its
+own, for at most 30 minutes. Its change becomes one commit in the new branch `my-branch-repair`,
+and lands when your command passes on it. If that is refused, a second crew tries, and no third.
+Your branches, folder and environment stay as they are. Only an old `my-branch-repair` goes away,
+if your branch, `main` or a landing has all of it. A conflict starts no crew. When the crew
+changed a test, a setting or another file that is not program code, or a test inside a program
+file, nothing lands until a person has looked at it. These rules know tests by common names and
+words. They catch mistakes, and not an agent that wants to cheat. `main` does not move until its
+owner takes the landing. A pass does not prove that the repair is in the right place: look at it
+before you take it. The crew runs as you, **with no sandbox**. It stops when you stop the command
+with Ctrl+C. If the command is killed, stop the crew yourself.
+
+To get a tested repair from a report about a fault, name a new branch, the text file and two crews:
+`constructicon-land fix-tea --fix report.txt --test CREW --repair CREW -- pytest`. The first crew
+writes a test, on top of what has landed. It may only add lines, only to tests, and not to a
+setting such as `conftest.py`, which can switch other tests off. Then your command must fail with
+this test and pass without it. If not, nothing lands and no branch is made.
+The second crew repairs the program as above, and `fix-tea-repair` lands. It has one commit for the
+test, which is also in `fix-tea`, and one for each round of the repair. If this crew changes the
+test, a person looks first. All this proves that your command failed with the test and passes now,
+not that the test shows the fault you meant: read it before you take it. Both crews do what the
+report says, so read one from a stranger first.
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
@@ -214,7 +258,7 @@ its own, a test that needed the Python of one computer, and others for gaps that
   give up the landings with `constructicon-land --drop`.
 - Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
 - It names the new or changed Python files that it did not see running. A file that ran is
-  not proof that its new behaviour is tested. With `uv run` it cannot see which files ran.
+  not proof that its new behaviour is tested. With `uv run` or tox it cannot see which files ran.
 - It tests committed files only. A file that Git ignores, such as `.env` or a
   generated `_version.py`, is not in the merge. Your environment variables are there,
   so a test can get its settings, or the path of its data, from one.
@@ -226,27 +270,25 @@ its own, a test that needed the Python of one computer, and others for gaps that
 - Your command may leave a new file in the project's folder, such as a `test.db`, only when a
   committed `.gitignore` names it. Any other new file is refused, and so is a changed or
   deleted file of the merge. The command looks at the end, so it does not see a file that was
-  changed and put back. With `uv run`, these need no line in `.gitignore`: the environment, a
-  missing `uv.lock`, `__pycache__`, and the folders `.egg-info`, `.pdm-build`, `build/lib` and
-  `build/temp` of a build. Its other files do, such as a `.so`. When a build changes a committed
-  file, such as a `_version.py`, the merge is refused.
+  changed and put back. With `uv run` or in a new environment, these need no line in `.gitignore`:
+  `.venv`, a missing `uv.lock`, `__pycache__`, and the folders `.egg-info`, `.pdm-build`,
+  `build/lib` and `build/temp` of a build. Its other files do, such as a `.so`. When a build
+  changes a committed file, such as a `_version.py`, the merge is refused.
 - An ignored file that your command makes can come from outside the merge, such as from a
   cache on your computer. Then the tests can pass here and fail elsewhere.
 - Your command may test another folder than the checkout, such as one that a container has
   mounted. This tool cannot know. It only says when it saw none of the changed Python files run.
 - A test that skips itself proves nothing. A landing shows the last line of your command,
   where pytest and unittest say how many tests they skipped.
-- On Windows, a test that starts your project's own program by its name finds it only with
-  `uv run`. Without that a good branch is refused. Start it with `sys.executable -m` instead.
 - On Windows, uv cannot install into a path of more than 260 characters. The path of the checkout
   is longer than that of most projects, so uv can fail there and a good branch is refused.
 - A landing is a merge commit without a signature. If your project wants a linear
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
-- It makes mistakes. On [our scoreboard](tests/e2e/traps/README.md),
-  it lands 5 of 20 broken merges on Linux and 6 of 20 on Windows, and refuses 1 of the 20
-  good ones on Linux and 2 on Windows. All of these mistakes are in the rows without `uv run`.
-  Most rows are there because of a known mistake. A test keeps these numbers true.
+- It has made mistakes, and [our scoreboard](tests/e2e/traps/README.md) has a row for each that we
+  know: it lands 0 of 31 broken merges on Linux and 0 of 31 on Windows, and refuses 0 of the 31
+  good ones on Linux and 0 on Windows. A test keeps these numbers true. Other causes can still
+  fool it. If you find one, please tell us.
 - Submodules and shallow clones are not supported. Git LFS files stay pointers.
 - It keeps its state in `.constructicon/land` in your home folder, with your commands and
   their output, and the landed commits under `refs/constructicon/` in your repository. The

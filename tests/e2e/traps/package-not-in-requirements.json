@@ -1,6 +1,6 @@
 {
   "note": "One side takes a package out of requirements.txt together with its last use, and the other starts to use it somewhere else. A new environment does not have the package, but the developer still has it, and there is no lock file.",
-  "broken": {"linux": "lands", "windows": "lands"},
+  "broken": {"linux": "refused", "windows": "refused"},
   "good": {"linux": "lands", "windows": "lands"},
   "fails": "No module named 'humanize'",
   "files": {

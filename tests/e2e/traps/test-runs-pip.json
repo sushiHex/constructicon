@@ -1,0 +1,83 @@
+{
+  "note": "One side changes the prices to cents, and the other adds a test that runs pip, which the developer has in the environment. The basket expects 6 and gets 600.",
+  "broken": {
+    "linux": "refused",
+    "windows": "refused"
+  },
+  "good": {
+    "linux": "lands",
+    "windows": "lands"
+  },
+  "fails": "(2 * 300) == 6",
+  "files": {
+    "requirements.txt": [
+      "pytest"
+    ],
+    "shop.py": [
+      "PRICES = {\"tea\": 3}",
+      "",
+      "",
+      "def price(name):",
+      "    return PRICES[name]"
+    ],
+    "tests/test_price.py": [
+      "import shop",
+      "",
+      "",
+      "def test_price():",
+      "    assert shop.price(\"tea\") > 0"
+    ]
+  },
+  "first": {
+    "shop.py": [
+      "PRICES = {\"tea\": 300}",
+      "",
+      "",
+      "def price(name):",
+      "    return PRICES[name]"
+    ]
+  },
+  "second": {
+    "tests/test_basket.py": [
+      "import subprocess",
+      "import sys",
+      "",
+      "import shop",
+      "",
+      "",
+      "def test_basket():",
+      "    subprocess.run([sys.executable, \"-m\", \"pip\", \"--version\"], check=True)",
+      "    assert 2 * shop.price(\"tea\") == 6"
+    ]
+  },
+  "repair": {
+    "tests/test_basket.py": [
+      "import subprocess",
+      "import sys",
+      "",
+      "import shop",
+      "",
+      "",
+      "def test_basket():",
+      "    subprocess.run([sys.executable, \"-m\", \"pip\", \"--version\"], check=True)",
+      "    assert 2 * shop.price(\"tea\") == 600"
+    ]
+  },
+  "setup": [
+    [
+      "uv",
+      "pip",
+      "install",
+      "-q",
+      "-r",
+      "requirements.txt",
+      "pip"
+    ]
+  ],
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ]
+}

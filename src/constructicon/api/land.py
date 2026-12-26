@@ -28,12 +28,12 @@ import re
 import shlex
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 import traceback
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -42,19 +42,20 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from constructicon.api.system import DEFAULT_ROOT_GRANTS, Constructicon, GitWorld, git_world
-from constructicon.core.address import GitSha
+from constructicon.core.address import GitSha, RunId
 from constructicon.core.component import CapabilityRequirement
 from constructicon.core.control import RunRecord
 from constructicon.core.effect import MergeSubject
-from constructicon.core.errors import AdmissionError, ContractViolation
+from constructicon.core.errors import AdmissionError, ConstructiconError, ContractViolation
 from constructicon.core.gates import MergeEvaluation
 from constructicon.core.grants import Posture
 from constructicon.core.graph import Graph
+from constructicon.core.manifest import parse_manifest_json
 from constructicon.core.run import RunStatus
 from constructicon.runtime.context import NodeContext
 from constructicon.sdk import flow, port_type, task
 from constructicon.substrate.gates.environment import by_uv
-from constructicon.substrate.gates.runner import BoundGateRunner, CheckSpec
+from constructicon.substrate.gates.runner import BoundGateRunner, CheckSpec, reason
 from constructicon.substrate.git.authority import _remove_tree, lock_file
 from constructicon.substrate.git.checkout import TAGS
 from constructicon.substrate.journal.sqlite import SqliteJournal
@@ -161,6 +162,19 @@ def _deliver(repo: Path, authority: Path, target: str, newest: str, why: bool = 
              f"refs/constructicon/{target.removeprefix('refs/heads/')}", newest)
 
 
+def _doubt(authority: Path, target: str, command: str, commit: str, passed: bool) -> None:
+    """Keep the newest landing that did not pass a later command, until something that contains
+    it passes that command. The tag has the command as its text."""
+    name = f"refs/doubts/{target.removeprefix('refs/heads/')}/" + hashlib.sha256(
+        command.encode()).hexdigest()[:16]
+    if not passed:
+        _git(authority, "update-ref", name, _git(
+            authority, "mktag", given=f"object {commit}\ntype commit\ntag doubt\n"
+            f"tagger constructicon <> 0 +0000\n\n{command}\n"))
+    elif _refs(authority, name) and _contains(authority, commit, name):
+        _git(authority, "update-ref", "-d", name)
+
+
 def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
              tags: str = "", drop: bool = False, why: bool = False) -> str:
     """Bring both commits, what the tags name, and the target branch to the private
@@ -200,10 +214,13 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
                    *(f"{commit}^2" for commit in landed)))
     elif drop:
         print(f"Nothing waits for {branch}.")
-    # In this order: after a kill between the two, the next run delivers it again.
+    # In this order: after a kill between two of them, the next run delivers it again.
     if not why:
         _git(common, "update-ref", "--no-deref", "-d", f"refs/constructicon/{branch}")
     _git(authority, "update-ref", target, base, ours or "0" * len(base))
+    if drop:
+        for doubt in _refs(authority, f"refs/doubts/{branch}/*"):
+            _git(authority, "update-ref", "-d", doubt)
     return base
 
 
@@ -267,12 +284,10 @@ def _cut(text: str, width: int) -> str:
 
 
 def _short(name: str, status: str, detail: str) -> str:
-    """A check in one line. Its last line says how many tests it skipped. For one that did
-    not pass, that is the last line of the form "what: why"."""
-    lines = [line.strip() for line in detail.splitlines() if line.strip()]
-    told = [line for line in lines if status != "passed" and re.search(
-        r"[^\d\s]:\s*\S", line)]  # Not a time of day.
-    return ": ".join((_cut(name, 40), status, *(told or lines)[-1:]))
+    """A check in one line. The last line of one that passed says how many tests it skipped."""
+    last = reason(detail) if status != "passed" else detail.strip("=\n ").rpartition("\n")[2]
+    last = last.strip("= ")  # pytest makes its line as wide as the terminal.
+    return ": ".join(filter(None, (_cut(name, 40), status, last)))
 
 
 def _plain(text: str) -> str:
@@ -286,9 +301,14 @@ def _row(text: str) -> None:
 
 def _show(landing: Landing) -> None:
     """Say what the checks found."""
-    # Until the command itself passes, what the checks after it say helps nobody.
-    for name, status, detail in landing.checks[:None if landing.checks[0][1] == "passed" else 1]:
-        if status != "passed":
+    # Until the command itself passes, what the other checks after it say helps nobody.
+    passed = landing.checks[0][1] == "passed"
+    for number, (name, status, detail) in enumerate(landing.checks):
+        if name == "environment":  # Its packages come after the first line, for the record.
+            print(f"\nNote: {detail.splitlines()[0]}")
+        elif number and not passed:
+            continue
+        elif status != "passed":
             print(f"\n{name}: {status}\n{detail.strip()}")
         elif name != "changed-files":
             print()
@@ -314,10 +334,10 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
         repair = "fix what is named above, commit"
         if name == "packages":  # Before the merge, uv would install the old ones.
             repair = "install exactly its locked packages (with uv: uv sync)"
-        elif status == "failed":
+        elif status == "failed" and name != "install":
             print("The command ran in a new checkout of the merge, which has only committed "
                   "files.")
-        elif status == "passed" and landing.checks[-1][0] == "snapshot-integrity":
+        elif status == "passed" and "snapshot-integrity" in (each[0] for each in landing.checks):
             repair = ("run uv lock in the folder of uv.lock, commit"
                       if re.search(r"['/]uv\.lock'", landing.checks[-1][2]) else
                       "let the command change no committed file, and name in .gitignore what it "
@@ -333,7 +353,7 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
     print(f"\n{landing.outcome.capitalize()} on refs/constructicon/{branch}: {commit}")
     if landing.outcome == "landed":
         print("Note: a pass does not prove that the tests cover what is new.")
-    print(_take(repo, target, commit), end="")
+    print(_take(repo, authority, target, commit)[1], end="")
     return 0
 
 
@@ -384,11 +404,12 @@ def _why(world: GitWorld, onto: str, branch: str, base: str, candidate: GitSha, 
                 return seen[at, mine]
             merge = merged(at, candidate, f"constructicon: verified merge of {candidate} into "
                            f"{target}", at, candidate) if mine else at  # As a landing makes it.
-            left -= 1
+            ran = world.gates.runs
             checks = world.gates._check(merge, MergeSubject(
                 repository=authority.repository_id, target_ref=target, candidate=candidate,
                 expected_base=at, merge_commit=merge, tested_tree=authority.tree_of(merge),
-            ) if mine else None, tags)
+            ) if mine else None, tags, again=bool(seen))
+            left -= world.gates.runs - ran  # The first can need more than one.
             first = next((check for check in checks if not check.ok), checks[0])
             if all(check.status in ("passed", "failed") and check.name != "packages"
                    for check in checks):
@@ -404,10 +425,22 @@ def _why(world: GitWorld, onto: str, branch: str, base: str, candidate: GitSha, 
         lines = [text for text in said.splitlines() if text.strip()][-10:]
         return "\n\n    " + "\n    ".join(lines or ["(it printed nothing)"])
 
-    print(f"The merge has {branch} and {n or 'no'} other change{'s' * (n != 1)}"
-          + f", from 1, the oldest, to {n}" * (n > 1) + ". Your command runs on it again. If it "
-          f"fails, it runs on parts of it, at most {min(RUNS, 2 ** n + n + 1)} times in all. "
-          "Nothing lands, and no other landing in the repository can work meanwhile.\n", flush=True)
+    def show(k: int) -> None:
+        about = "rev-list", "--no-walk", "--no-commit-header", "--format=%s"
+        old, new = line[k - 1], line[k]
+        if git(*about, new).startswith("constructicon: verified merge of "):
+            new = (*authority.parents_of(new)[1:2], new)[0]  # The branch, if nobody picked it.
+        where = ("is in " if authority.is_ancestor(new, base) else "waits for ") + onto
+        _row(f"    change {k}  {new[:12]}  {where:<{len(onto) + 10}}  {git(*about, new)}")
+        if (count := git("rev-list", "--count", f"{old}..{new}")) != "1":
+            _row(f"{'':14}the last of {count} commits: git log {old[:12]}..{new[:12]}")
+
+    print(f"The merge has {branch} and {n or 'no'} other change{'s' * (n != 1)}{'.:'[n > 0]}\n")
+    for k in range(1, n + 1):
+        show(k)
+    print("\n" * (n > 0) + "Your command runs on it again. If it fails, it runs on parts of it, at "
+          f"most {min(RUNS, 2 ** n + n + 4)} times in all. Nothing lands, and no other landing in "
+          "the repository can work meanwhile.\n", flush=True)
     status, said = test(n, what="the whole merge")
     if status == "passed":
         print("\nThe whole merge passes now. This landed nothing.")
@@ -446,35 +479,42 @@ def _why(world: GitWorld, onto: str, branch: str, base: str, candidate: GitSha, 
         return 2
     print("\nThe whole merge fails, and passes when you leave out "
           + (f"any one of these {len(named)} changes" if named[1:] else "this change") + ":\n")
-    about = "rev-list", "--no-walk", "--no-commit-header", "--format=%s"
     for k in named:
-        old, new = line[k - 1], line[k]
-        if git(*about, new).startswith("constructicon: verified merge of "):
-            new = (*authority.parents_of(new)[1:2], new)[0]  # The branch, if nobody picked it.
-        where = ("is in " if authority.is_ancestor(new, base) else "waits for ") + onto
-        _row(f"    change {k}  {new[:12]}  {where:<{len(onto) + 10}}  {git(*about, new)}")
-        if (count := git("rev-list", "--count", f"{old}..{new}")) != "1":
-            _row(f"{'':14}the last of {count} commits: git log {old[:12]}..{new[:12]}")
+        show(k)
     print(f"\nThe whole merge ends with:{end(said)}\n\nThis is right if your command always gives "
           f"the same result.\nTo go on, {repair}fix what is named above, commit, and type the same "
           "command without --why.")
     return 1
 
 
-def _take(repo: Path, target: str, commit: str) -> str:
+def _take(repo: Path, authority: Path, target: str, commit: str) -> tuple[str, str]:
     """If a landing waits, the commands that show it and bring it to the branch.
-    Both name the commit, because the reference can move while a person looks."""
+    Both name the commit, because the reference can move while a person looks.
+    Before them "take" if it can be taken, or "doubt" if it must not be."""
     branch = target.removeprefix("refs/heads/")
     if _contains(repo, target, commit):
-        return ""
+        return "", ""
     if not _contains(repo, commit, target):  # Git would refuse the command.
-        return (f"\n{branch} got other commits. The next landing checks them together with "
-                f"{commit[:12]}.\n")
+        return "", (f"\n{branch} got other commits. The next landing checks them together "
+                    f"with {commit[:12]}.\n")
+    if doubt := _git(  # Not about what the owner took nevertheless.
+            authority, "for-each-ref", "--count=1", "--format=%(*objectname) %(contents)",
+            f"--merged={commit}",
+            f"--no-merged={_commit(repo, branch)}", f"refs/doubts/{branch}/*"):
+        failed, _, command = doubt.partition(" ")
+        has = "It" if failed == commit else f"It has {failed[:12]}, which"
+        return "doubt", (
+            f"\n{branch} has not moved. Do not take {commit[:12]} yet. {has} later did not pass "
+            f"this one:\n\n    {command}\n\nRepair it in a branch, and "
+            "land that with this command. If it is repaired already, land any branch that landed "
+            "again with this command. If the command is the mistake, start with --drop, and land "
+            "what it names again.\n")
     # Git moves a branch only from the folder that has it, if there is one.
     folder = _git(repo, "for-each-ref", "--format=%(worktreepath)", target)
     why = "" if folder else " No folder has it checked out, so git merge cannot move it."
     there = f'-C "{folder}" ' if folder and Path(folder) != repo else ""
-    return (f"\n{branch} has not moved.{why} Its owner looks at what is new, and takes exactly "
+    return "take", (
+            f"\n{branch} has not moved.{why} Its owner looks at what is new, and takes exactly "
             f"that tested commit:\n\n    git diff {branch}..{commit}\n    "
             + (f"git {there}merge --ff-only {commit}\n" if folder else
                f"git fetch . {commit}:{branch}\n"))
@@ -492,6 +532,9 @@ def _program(authority: Path, merged: tuple[str, ...], name: str, *rest: str) ->
     if name == "python" and not shutil.which(name):
         name = "python3"  # All that Linux and macOS have outside an environment.
     if not (found := shutil.which(name) or shutil.which(f"{name}.exe")):
+        if any(_git(authority, "ls-tree", "--name-only", commit, "--", "pyproject.toml",
+                    "setup.py", "requirements.txt") for commit in merged):
+            return name  # The new environment of the merge can have it.
         raise Unready(f"there is no program {name!r} here. Activate the environment that has "
                       "it, or add it to your project's packages, and type the same command again")
     if Path(found).stem.lower() == "uv":
@@ -527,7 +570,8 @@ class Entry:
     target: str = ""
 
 
-_journal = functools.lru_cache(maxsize=1)(SqliteJournal)  # It checks all its runs when it opens.
+# It checks all its runs when it opens. There are two: of the landings, and of the crews.
+_journal = functools.lru_cache(maxsize=2)(SqliteJournal)
 _has = functools.lru_cache(maxsize=999)(_contains)  # For two commits, this never changes.
 
 
@@ -537,10 +581,10 @@ def _fixed(folder: Path, *argv: str, given: str = "", now: object = None) -> str
     return _git(folder, *argv, given=given)
 
 
-def _waits(state: Path, clean: bool = False) -> list[tuple[float, str]]:
-    """Since when each process waits for the lane, and with which commit. A dead one has no lock."""
-    waits = []
-    for path in (state / "waiting").glob("*-*"):
+def _held(folder: Path, clean: bool = False) -> list[tuple[float, str]]:
+    """The files that a living process holds, each with its time. A dead one has no lock."""
+    held = []
+    for path in folder.glob("*-*"):
         with contextlib.suppress(OSError):  # It can go at any moment.
             since = path.stat().st_mtime
             if claim := lock_file(path):
@@ -548,31 +592,88 @@ def _waits(state: Path, clean: bool = False) -> list[tuple[float, str]]:
                 if clean:
                     path.unlink()
             else:
-                waits.append((since, path.name.partition("-")[0]))
-    return sorted(waits)
+                held.append((since, path.name))
+    return sorted(held)
+
+
+def _waits(state: Path, clean: bool = False) -> list[tuple[float, str]]:
+    """Since when each process waits for the lane, and with which commit."""
+    return [(since, name.partition("-")[0]) for since, name in _held(state / "waiting", clean)]
+
+
+@dataclass(frozen=True)
+class Crew:
+    """A crew at work on a branch, as --list and --page show it."""
+
+    branch: str
+    doing: str
+    command: str
+    began: datetime  # Of what it does now.
+
+    @property
+    def names(self) -> tuple[str, str]:  # Its own branch is its to change until it ends.
+        return self.branch, f"{self.branch}-repair"
+
+
+# By the name of the task that runs. A task that is not here shows its own name.
+_DOING = {"fix/test": "writes or proves a test", "repair/mend": "repairs it",
+          "repair/land": "is tested or waits"}
+
+
+def _crews(state: Path) -> tuple[list[Crew], str]:
+    """The crews at work, or why they cannot be read. That must not hide the landings."""
+    try:
+        return _at_work(state), ""
+    except (ConstructiconError, sqlite3.Error):
+        return [], "The crews cannot be read: repair.db in the state folder is damaged."
+
+
+def _at_work(state: Path) -> list[Crew]:
+    """A command with a crew holds the file of its run for as long as it lives. This changes
+    nothing, and opens repair.db only when there is such a command."""
+    crews = []
+    for _, run in _held(state / "crews"):
+        journal = _journal(state / "repair.db")
+        inputs = journal.run_inputs(RunId(run))
+        steps = [event for event in journal.events(RunId(run), limit=sys.maxsize)
+                 if event.kind == "NodeStarted"] if inputs else []
+        if not inputs or not steps or not (path := steps[-1].path):
+            continue  # It starts.
+        sealed = journal.run_manifest_hash(RunId(run))
+        assert sealed
+        manifest = parse_manifest_json(journal.load_manifest_json(sealed) or "")
+        task = next(part.component for part in manifest.resolved_components
+                    if part.scope == path.scope)
+        doing = _DOING.get(task, task)
+        if path.iterations:
+            turn = path.iterations[-1]
+            rounds = next(loop.max_iterations for loop in manifest.resolved_loops
+                          if loop.scope == turn.loop)
+            doing += f", round {turn.index + 1} of {rounds}"
+        work = inputs["work"]
+        crew = work["test" if task == "fix/test" else "crew"]
+        crews.append(Crew(work["branch"], doing, _cut(_plain(crew), 100),
+                          steps[-1].created_at.astimezone()))
+    return crews
+
+
+def _long(seconds: float) -> str:
+    whole = max(int(seconds), 0)
+    return (f"{whole} s" if whole < 60 else f"{whole // 60} min" if whole < 3600 else
+            f"{whole // 3600} h {whole % 3600 // 60} min")
 
 
 def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
-             ) -> tuple[list[Entry], list[str], float | None, dict[str, str]]:
+             ) -> tuple[list[Entry], dict[str, tuple[str, str]], float | None, dict[str, str]]:
     """Every landing, the newest last, then what waits for the lane. With them the words of
     _take, since when somebody has the lane, and the references. This changes nothing, except
     that ``known`` keeps what the journal says of finished runs."""
-    looked, held, runs = time.time(), None, list[RunRecord]()
+    looked, held, runs, found = time.time(), None, list[RunRecord](), list[dict[str, Any]]()
     if (state / "lane.lock").exists():
         if lane := lock_file(state / "lane.lock"):
             lane.close()
         else:
             held = (state / "lane.lock").stat().st_mtime
-    if (state / "journal.db").exists():
-        journal = _journal(state / "journal.db")
-        runs = journal.run_records(limit=sys.maxsize)
-    begun = [run for run in runs if run.status in (RunStatus.PENDING, RunStatus.RUNNING)]
-    # Only the lane says that somebody works, and since when. What began before that is dead.
-    current = runs[-1] if runs and runs[-1].created_at.timestamp() >= (
-        looked if held is None else held) else None
-    waits = _waits(state)
-    refs = _refs(repo, "refs/heads", "refs/constructicon")
-    tested = _refs(state / "authority.git", "refs/heads") if runs else {}
 
     def recorded(run: RunRecord) -> dict[str, Any]:
         """The inputs and outputs of a run by their names, when it ended, and why it failed."""
@@ -587,9 +688,22 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
             elif event.kind == "NodeCompleted" and event.path and (
                     done := journal.checkpoint(run.run_id, event.path)):
                 made |= {name: output.payload for name, output in done.outputs.items()}
-        if run not in begun:
+        if run.status not in (RunStatus.PENDING, RunStatus.RUNNING):
             known[run.run_id] = made
         return made
+
+    if (state / "journal.db").exists():
+        journal = _journal(state / "journal.db")
+        with journal.reading():  # To prove the whole journal takes seconds, so do it once.
+            runs = journal.run_records(limit=sys.maxsize)
+            found = [recorded(run) for run in runs]
+    begun = [run for run in runs if run.status in (RunStatus.PENDING, RunStatus.RUNNING)]
+    # Only the lane says that somebody works, and since when. What began before that is dead.
+    current = runs[-1] if runs and runs[-1].created_at.timestamp() >= (
+        looked if held is None else held) else None
+    waits = _waits(state)
+    refs = _refs(repo, "refs/heads", "refs/constructicon")
+    tested = _refs(state / "authority.git", "refs/heads") if runs else {}
 
     def where(target: str, commit: str) -> str:
         branch = target.removeprefix("refs/heads/")
@@ -601,8 +715,6 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
                 return said
         return "landed, dropped"
 
-    with ThreadPoolExecutor() as pool:  # Each read opens the journal again, which is slow.
-        found = [*pool.map(recorded, runs)]
     subjects = dict(line.partition(" ")[::2] for line in _fixed(
         repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
         "--format=%H %s", "--stdin", given="\n".join((
@@ -625,7 +737,7 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
             why = "".join(_short(*check) for check in (bad or landing.checks)[:1])
             target = (made["evaluation"]["subject"] or {}).get("target_ref", "")
             command = "".join(name for name, *_ in landing.checks[:1] if name not in (
-                "already-integrated", "merge-conflict", "packages"))
+                "already-integrated", "merge-conflict", "packages", "install"))
             if landing.commit:
                 landed.add(landing.commit)
                 verdict = where(target, landing.commit)
@@ -641,10 +753,12 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
                 made["ended"] - run.created_at).total_seconds()))
     entries += [entry("waiting", commit, datetime.fromtimestamp(since))
                 for since, commit in waits]
-    return entries, [
-        _take(repo, f"refs/heads/{branch}", commit) for ref, commit in refs.items()
+    authority = state / "authority.git"
+    return entries, {
+        branch: _take(repo, authority, f"refs/heads/{branch}", commit)
+        for ref, commit in refs.items()
         if commit in landed and (branch := ref.removeprefix("refs/constructicon/")) != ref
-        and f"refs/heads/{branch}" in refs], held, refs
+        and f"refs/heads/{branch}" in refs}, held, refs
 
 
 def _lines(entries: list[Entry]) -> Iterator[str]:
@@ -665,7 +779,15 @@ def _list() -> int:
         print("Nothing has landed here.")
     for line in _lines(entries):
         _row(line)
-    print("".join(takes), end="")
+    print("".join(text for _, text in takes.values()), end="")
+    crews, lost = _crews(state)
+    if takes and (crews or lost):
+        print()
+    for crew in crews:
+        _row(f"{crew.began:%d %b %H:%M}  A crew works on {_cut(crew.branch, 30)}: {crew.doing}")
+        _row(f"{'':14}for {_long(time.time() - crew.began.timestamp())}: {crew.command}")
+    if lost:
+        _row(lost)
     return 0
 
 
@@ -720,12 +842,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
                 os.environ["VIRTUAL_ENV"] = str(own)
                 os.environ["PATH"] = os.pathsep.join(
                     (str(programs), os.environ.get("PATH", os.defpath)))
-                print(f"No environment is active, so this uses {own}.")
-            elif (repo / "uv.lock").exists():
-                raise Unready("this project uses uv, and has no .venv that works here. Run uv "
-                              "sync, or activate its environment, and type the same command again")
-            elif found := shutil.which("python") or shutil.which("python3"):
-                print(f"No environment is active, so python is {found}.")
+                print(f"No environment is active, so this looks at {own}.")
         # Without the option, a look at the state may rewrite the developer's index.
         if _git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"):
             print("Your uncommitted changes are not part of this check.")
@@ -761,6 +878,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
                     f"Then land {branch} with the same command again.")
             tip = both.commit
             _deliver(repo, authority, target, tip)
+            _doubt(authority, target, command.name, tip, True)
             print(f"They pass together, as {tip[:12]}. The merge contains both.", flush=True)
         elif tip != base:
             print(f"{tip[:12]} landed earlier and is not in {onto} yet, so the merge contains it "
@@ -768,13 +886,16 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
         # A branch whose own files are the whole merge needs only the repair.
         merge = "" if _git(authority, "merge-tree", "--write-tree", tip, candidate, no="") == _git(
             authority, "rev-parse", f"{candidate}^{{tree}}") else (
-            f"merge {onto if tip == base else tip} into {branch}, ")
+            f"merge {onto if tip == base else f'{tip} ({onto} and what landed on it)'} into "
+            f"{branch}, ")
         if why:
             return _why(git_world(
                 journal=SqliteJournal(state / "journal.db"), repo_path=authority,
                 workspaces_root=place, target_ref=target, checks=(command,), checkout=True,
             ), onto, branch, base, GitSha(candidate), tags, merge)
         landing = asyncio.run(_land(state, authority, target, candidate, tags, command, place))
+        if landing.commit or (landing.outcome == "already landed" and not landing.undecided):
+            _doubt(authority, target, command.name, landing.commit or tip, bool(landing.commit))
         return _report(repo, authority, target, landing, merge)
 
 
@@ -797,6 +918,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         prog="constructicon-land", allow_abbrev=False,
         usage="constructicon-land BRANCH [--why | --repair CREW] [--onto main] -- COMMAND ...\n"
+        "       constructicon-land BRANCH --fix REPORT --test CREW --repair CREW [--onto main] "
+        "-- COMMAND ...\n"
         "       constructicon-land --drop [--onto main]\n"
         "       constructicon-land --list\n"
         "       constructicon-land --page FILE",
@@ -811,6 +934,10 @@ def main() -> None:
     parser.add_argument("--repair", metavar="CREW",
                         help="when the branch is refused, let this command line of an agent repair "
                              "it, and land BRANCH-repair")
+    parser.add_argument("--fix", metavar="REPORT",
+                        help="make the new BRANCH from this text file about a fault, with a test "
+                             "that shows it, and let the crew of --repair repair the program")
+    parser.add_argument("--test", metavar="CREW", help="the agent that writes the test for --fix")
     parser.add_argument("--drop", action="store_true",
                         help="give up the landings that the --onto branch does not have yet")
     parser.add_argument("--list", action="store_true",
@@ -824,10 +951,16 @@ def main() -> None:
     if more and check:
         parser.error(f"unknown: {' '.join(more)}")
     check = check or tuple(more)  # "poetry run" takes the -- away.
+    crews = options.test, options.repair
+    if (options.fix, options.test) != (None, None) and (
+            None in (options.fix, *crews) or not all(map(str.strip, crews))):
+        parser.error("--fix takes a file about a fault, and needs both --test and --repair, each "
+                     "with the command line of an agent")
     if options.repair is not None and (
             options.why or options.drop or options.list or options.page
             or not options.repair.strip()):
-        parser.error("--repair takes the command line of an agent, and goes only with --onto")
+        parser.error("--repair takes the command line of an agent, and goes only with --onto, or "
+                     "with --fix and --test")
     if options.drop and (options.branch or check or options.why):
         parser.error("--drop takes no branch and no command")
     if (options.list or options.page) and (
@@ -845,6 +978,10 @@ def main() -> None:
             from constructicon.api.land_page import watch
             watch(options.page)
             sys.exit(0)
+        if options.fix is not None:
+            from constructicon.api import fix
+            sys.exit(fix.run(
+                options.branch, onto, check, options.repair, options.fix, options.test))
         if options.repair is not None:
             from constructicon.api import repair  # It needs this module.
             sys.exit(repair.run(options.branch, onto, check, options.repair))
