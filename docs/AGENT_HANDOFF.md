@@ -52,9 +52,14 @@ contains the original freeze cited in the revision-unit decision.
 - The scoreboard has 31 rows, 11 of them new. All broken merges are refused and all good twins land,
   on Linux and on Windows. The command before this change landed 6 of the 31 broken ones on Linux, and
   did not land 6 of the good ones.
-- Not solved: some good merges are refused, listed in `tests/e2e/traps/README.md`. The
-  comparison knows which checks failed, and not which tests. So when the commit before fails in a
-  new environment for one reason, and the merge for another, the caller's packages still decide.
+- The price: agents that attacked it made 17 more broken merges and 29 more good ones. The
+  command before landed 6 of these broken ones and all but one of the good ones. Now no broken
+  one lands, and 9 good ones are refused, for example because only `tox.ini` names a test
+  package. `tests/e2e/traps/README.md` lists the causes. All 9 land when the command starts
+  with the caller's own Python, and then the answer warns.
+- Not solved: the comparison knows which checks failed, and not which tests. So when the
+  commit before fails in a new environment for one reason, and the merge for another, the
+  caller's packages still decide.
 
 ## A long journal opens in proportion to its landings (#662)
 

@@ -94,7 +94,9 @@ What this list does not say:
   projects, so the numbers are not a rate.
 - When Poetry or PDM locks your packages, and yours are others, the command refuses before any
   test runs. Then it refuses a good merge too. No row shows that yet.
-- These good merges are refused too, each with its reason, and no row shows them yet:
+- These good merges are refused too, each with its reason, and no row shows them yet. We
+  tried nine such merges, and all land when the command starts with the path of your own Python,
+  as in `.venv/bin/python -m pytest`:
   - A branch begins to use a package for its tests, and names it only in `tox.ini`, in the README or
     in no file. Name it in an extra, a group or a requirements file.
   - A branch adds the first extra or requirements file that has a package, and it is not clear if
@@ -102,8 +104,12 @@ What this list does not say:
   - A branch asks for a newer Python than yours, or your project needs a package index that only
     your own environment was made with.
   - `pyproject.toml` names a version that only your old environment still has.
-  - Your PATH has a folder of a tool that Git cloned without its history, as `bin` of pyenv, and the
-    project has a folder with that name too. The refusal says how to complete the clone.
+  - You install with a constraints file or in several steps, and the files do not say so.
+  - A branch adds a second folder at the top of a project whose `pyproject.toml` does not name its
+    packages. Then setuptools cannot install it, also not in a new clone.
+- When your PATH has a folder of a tool that Git cloned without its history, as `bin` of pyenv, and
+  the project has a folder with that name too, the command refuses. It says how to complete the
+  clone.
 
 ## Add one
 

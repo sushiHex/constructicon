@@ -121,6 +121,8 @@ and which packages only your own has.
 When a merge fails there, the same command runs on the commit before it, in an environment that
 is made in the same way. If that passes, the merge is at fault. So a branch has to declare each
 package that it begins to use, also one for the tests: in an extra, a group or a requirements file.
+When you do not want that, start the command with the path of your own Python, as in
+`.venv/bin/python -m pytest`. Then your packages count, and the answer warns you.
 If that commit fails in the same way, and passes with your own packages, your project needs
 something that its files do not declare. Then the merge is tested with your own packages, and the
 answer says so and shows what is missing. Declare that, and the next landings get a new
