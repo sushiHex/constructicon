@@ -102,6 +102,8 @@ What this list does not say:
   - A branch asks for a newer Python than yours, or your project needs a package index that only
     your own environment was made with.
   - `pyproject.toml` names a version that only your old environment still has.
+  - Your PATH has a folder of a tool that Git cloned without its history, as `bin` of pyenv, and the
+    project has a folder with that name too. The refusal says how to complete the clone.
 
 ## Add one
 

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import venv
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -655,9 +656,42 @@ def test_a_developer_without_an_environment_can_land(shop: Shop) -> None:
     assert "in a new environment, from: uv sync" in done.stdout, done.stdout
 
 
+def test_a_program_that_the_project_names_need_not_be_installed(shop: Shop) -> None:
+    uv_project(shop, lock=False)
+    packages = shop.root / "packages"
+    packages.mkdir()
+    with zipfile.ZipFile(packages / "shout-1.0-py3-none-any.whl", "w") as wheel:
+        info = "shout-1.0.dist-info"
+        for name, words in {
+            "shout.py": "def main():\n    open('price.py').close()\n",
+            f"{info}/METADATA": "Metadata-Version: 2.1\nName: shout\nVersion: 1.0\n",
+            f"{info}/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+            f"{info}/entry_points.txt": "[console_scripts]\nshout = shout:main\n",
+            f"{info}/RECORD": "",
+        }.items():
+            wheel.writestr(name, words)
+    shop.env.update(UV_FIND_LINKS=str(packages), UV_NO_INDEX="1")
+    groups = UV_PROJECT + "[dependency-groups]\nlint = ['shout']\n"
+    shop.branch("words", {"pyproject.toml": groups, "note.txt": "words\n"})
+    done = shop.land("words", "shout")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "--group lint" in done.stdout, done.stdout
+    # One that nobody names is not looked for in the package index.
+    done = shop.land("cents", "shouted")
+    assert done.returncode != 0 and "uv pip install shouted" not in done.stdout, done.stdout
+
+
 def test_a_program_of_the_project_on_path_is_the_merges(shop: Shop) -> None:
     """Some developers have the folder of the project's scripts on PATH. It has their branch."""
-    shop.env["PATH"] = os.pathsep.join((str(shop.repo / "bin"), shop.env["PATH"]))
+    tool = shop.root / "tool"  # As nvm and pyenv install themselves: a clone without its history.
+    shop.git("switch", "-qc", "tool")
+    for text in ("one", "two"):
+        shop.commit({"tools/tool.txt": text})
+    shop.git("clone", "-q", "--depth=1", "--branch=tool", shop.repo.as_uri(), str(tool))
+    shop.git("switch", "-q", "main")
+    shop.git("branch", "-qD", "tool")
+    shop.env["PATH"] = os.pathsep.join(
+        (str(shop.repo / "bin"), str(tool / "tools"), shop.env["PATH"]))
     (shop.repo / "bin").mkdir()
     for branch, code in (("main", 3), ("right", 0)):
         shop.git("switch", "-qC", branch)

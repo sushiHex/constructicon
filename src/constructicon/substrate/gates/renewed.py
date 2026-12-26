@@ -201,9 +201,9 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     def chosen(offered: Places) -> list[Place]:
         """What to install for the tests, with one place that has each program."""
         places = [place for place in extra if place in offered]
-        for program in programs:
+        for program in {**programs, _normal(typed): ""}:  # The developer may not have it.
             if not any(_has(offered.get(place, ()), program) for place in (*usual, *places)):
-                places += _having(program, offered, named=new_clone)
+                places += _having(program, offered, named=new_clone and program in programs)
         return [*dict.fromkeys((*places, *(place for place in more if place in offered)))]
 
     if not chosen_python:  # As "python -m venv" does it, unless the project needs a newer one.
@@ -281,8 +281,10 @@ def path_of(merge: Path, path: str, shares_history: Callable[[Path], bool]) -> s
     """PATH with the merge's own folder for each of a working copy of the same repository."""
     places = path.split(os.pathsep)
     for at, place in enumerate(places):
-        if place and (top := _repository(Path(place))) and shares_history(top) and (
-                own := merge / os.path.relpath(place, top)).is_dir():
+        # Many tools are clones too, some without their history. Only one that could be a working
+        # copy is asked.
+        if place and (top := _repository(Path(place))) and (
+                own := merge / os.path.relpath(place, top)).is_dir() and shares_history(top):
             places[at] = str(own)
     return os.pathsep.join(places)
 
