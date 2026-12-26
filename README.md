@@ -228,9 +228,10 @@ report says, so read one from a stranger first.
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
-`constructicon-land --drop`, and land the others again. A branch that has merged it brings
-it back. Use `--drop` also after you removed work from `main`. A landing that has this work,
-or is itself what you removed, counts as one that you have not taken yet, and brings it back.
+`constructicon-land --drop`, and land the others again. A branch that has merged it does not land
+then, also not a repair that a crew made on top of it. The answer names the work that would come
+back. Use `--drop` also after you removed work from `main`. A landing that has this work, or is
+itself what you removed, counts as one that you have not taken yet, and brings it back.
 
 We tried this with three agents at once on a small shop. One changed prices from
 dollars to cents. The others added a discount and a receipt, in dollars, with tests that

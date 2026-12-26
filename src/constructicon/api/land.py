@@ -175,6 +175,14 @@ def _doubt(authority: Path, target: str, command: str, commit: str, passed: bool
         _git(authority, "update-ref", "-d", name)
 
 
+def _landed(authority: Path, target: str, new: str, old: str) -> list[str]:
+    """The landings on this very branch that ``new`` has and ``old`` does not."""
+    return [line.split()[0] for line in _git(
+        authority, "for-each-ref", "--format=%(objectname) %(contents:subject)",
+        f"--merged={new}", f"--no-merged={old}", "refs/constructicon/effects",
+    ).splitlines() if line.endswith(f" into {target}")]
+
+
 def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
              tags: str = "", drop: bool = False, why: bool = False) -> str:
     """Bring both commits, what the tags name, and the target branch to the private
@@ -198,12 +206,9 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
          given="\n".join((base, candidate, *(
              line.partition(" ")[0] for line in tags.split("\n") if line))))
     ours = _git(authority, "rev-parse", "--verify", "--quiet", target, no="")
-    # The landings on this very branch that the developer's own does not have. They wait only when
-    # the newest is our target. Else it followed a branch that had them and was changed since.
-    landed = [line.split()[0] for line in _git(
-        authority, "for-each-ref", "--format=%(objectname) %(contents:subject)",
-        f"--merged={ours}", f"--no-merged={base}", "refs/constructicon/effects",
-    ).splitlines() if line.endswith(f" into {target}")] if ours else []
+    # They wait only when the newest is our target. Else it followed a branch that had them and
+    # was changed since.
+    landed = _landed(authority, target, ours, base) if ours else []
     if ours in landed and not drop:
         _deliver(common, authority, target, ours, why)
         return ours
@@ -883,6 +888,14 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
         elif tip != base:
             print(f"{tip[:12]} landed earlier and is not in {onto} yet, so the merge contains it "
                   "too.", flush=True)
+        # A branch can have merged a landing, and somebody took that back since.
+        if gone := [f"{landing}^2" for landing in _landed(authority, target, candidate, tip)
+                    if not _contains(authority, tip, f"{landing}^2")]:
+            raise Unready(
+                f"{branch} has work that landed and was dropped, or taken out of {onto}. It would "
+                "bring this back:\n" + _git(
+                    authority, "log", "--no-walk", "--format=    %h %s", *gone)
+                + f"\nTo have that too, land it first. If not, take it out of {branch}.")
         # A branch whose own files are the whole merge needs only the repair.
         merge = "" if _git(authority, "merge-tree", "--write-tree", tip, candidate, no="") == _git(
             authority, "rev-parse", f"{candidate}^{{tree}}") else (

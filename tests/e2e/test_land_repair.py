@@ -173,6 +173,26 @@ write('mine.py', '')
     assert {"mine.py", "second.py"} < {*names} and "other.py" not in names
 
 
+def test_dropped_work_does_not_come_back(shop: Shop) -> None:
+    shop.branch("other", {"other.py": "'good'\n"})
+    assert shop.land("other", *FITS).returncode == 0
+    shop.git("switch", "-qc", "later", "refs/constructicon/main")  # As the answers advise it.
+    shop.commit({"later.py": "'good'\n"})
+    shop.git("switch", "-q", "main")
+    said = "\n".join(fix(shop, "coffee", SHOWS, f"land('--drop')\n{PAYS}", exits=2))
+    gone = "    " + shop.git("log", "-1", "--format=%h %s", "other")
+    assert f"coffee-repair has work that landed and was dropped, or taken out of main. It would " \
+        f"bring this back:\n{gone}\n" in said, said
+    assert shop.merges() == [] and shop.git("for-each-ref", "refs/constructicon") == ""
+    done = shop.land("later", *FITS)
+    assert done.returncode == 2 and gone in done.stderr, done.stdout + done.stderr
+    assert shop.merges() == []
+    # Who wants it lands it, and then the others may have it too.
+    for branch in ("other", "coffee-repair", "later"):
+        done = shop.land(branch, *FITS)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+
 def test_a_branch_that_moves_while_it_waits_is_repaired_as_it_was(shop: Shop) -> None:
     shop.branch("mine", {"mine.py": "'bad'\n"})
     asked = shop.git("rev-parse", "mine")
