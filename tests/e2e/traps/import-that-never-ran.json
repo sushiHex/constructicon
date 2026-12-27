@@ -1,0 +1,35 @@
+{
+  "note": "A test file of main needs a package that no file declares, and imports certifi in a helper that nothing calls. One side takes certifi out of requirements.txt, and the other adds a test that calls the helper. A new environment does not have certifi, but the developer still has it.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'certifi'",
+  "files": {
+    "requirements.txt": ["certifi", "", "# tests", "pytest"],
+    "test_amount.py": [
+      "import humanize",
+      "",
+      "",
+      "def test_amount():",
+      "    assert humanize.intcomma(1000) == \"1,000\"",
+      "",
+      "",
+      "def certificates():",
+      "    import certifi",
+      "",
+      "    return certifi.where()"
+    ]
+  },
+  "first": {"requirements.txt": ["", "# tests", "pytest"]},
+  "second": {
+    "test_web.py": [
+      "from test_amount import certificates",
+      "",
+      "",
+      "def test_web():",
+      "    assert certificates()"
+    ]
+  },
+  "repair": {"requirements.txt": ["certifi", "", "# tests", "pytest", "certifi"]},
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "humanize"]],
+  "command": ["python", "-m", "pytest", "-q"]
+}

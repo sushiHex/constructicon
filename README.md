@@ -115,8 +115,9 @@ extras, groups and requirements files. One of these counts when you have all of 
 not each of them for another reason. When that is not clear, the answer says so. Your own
 environment is the active one, or else the `.venv` in your project's folder. If you have none of
 these extras, groups and files, the command takes one that has the program that you typed, or
-those that are named after tests. An answer that a new environment gave says how that was made,
-and which packages only your own has.
+pytest if you have that. In a clone where nothing is installed yet, it takes those that are named
+after tests. An answer that a new environment gave says how that was made, and which packages only
+your own has.
 
 When a merge fails there, the same command runs on the commit before it, in an environment that
 is made in the same way. If that passes, the merge is at fault. So a branch has to declare each
@@ -126,8 +127,9 @@ When you do not want that, start the command with the path of your own Python, a
 
 If that commit fails too, and passes with your own packages, your project can need something that
 its files do not declare. Then the command runs on it a few more times, to find the fewest of your
-packages that it needs. The merge gets these and no others, and the answer names them. When the
-merge still fails, it is refused. Declare them, and a new clone has them too.
+packages that it needs. The merge gets these, with what they need themselves, and no others. The
+answer names them. When the merge still fails, it is refused. Declare them, and a new clone has
+them too.
 
 A test can skip itself where a package is not there. So when a merge passes, but you can have
 installed an extra, a group or a requirements file that the new environment does not have, the
@@ -311,7 +313,7 @@ can push to your repository can write one.
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - It has made mistakes, and [our scoreboard](tests/e2e/traps/README.md) has a row for each that we
-  know: it lands 0 of 51 broken merges on Linux and 0 of 51 on Windows, and refuses 6 of the 51
+  know: it lands 0 of 57 broken merges on Linux and 0 of 57 on Windows, and refuses 6 of the 57
   good ones on Linux and 6 on Windows. A test keeps these numbers true. Other causes can still
   fool it. If you find one, please tell us.
 - Submodules and shallow clones are not supported. Git LFS files stay pointers.

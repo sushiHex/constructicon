@@ -506,18 +506,18 @@ NOT_MISSING = f"{NOT_NAMED}, base loaded+named failed, base loaded+named+old"
     # The fewest of the developer's packages that the commit before needs are all that the merge
     # gets of them.
     (f"{HAD}, base named passed, merge named passed", "merge named",
-     "base needs named==1 too, and has it only from"),
+     "base needs named==1 too, and has it only from your own environment. Declare"),
     (f"{HAD}, base named passed, merge named failed", "merge named",
-     "base passes in such an environment, with named==1 from your"),
-    (f"{HAD}, base named passed, merge named install", "merge named", "with named==1 from your"),
+     "base passes in such an environment with named==1, which it does not declare"),
+    (f"{HAD}, base named passed, merge named install", "merge named", "with named==1, which"),
     (f"{NOT_NAMED}, base loaded+named passed, base loaded passed, merge loaded passed",
      "merge loaded", "base needs loaded==1 too"),
     (f"{NOT_NAMED}, base loaded+named passed, base loaded failed, merge loaded+named failed",
-     "merge loaded+named", "passes in such an environment, with loaded==1, named==1 from"),
+     "merge loaded+named", "passes in such an environment with loaded==1, named==1, which"),
     (f"{NOT_MISSING} passed, base old passed, merge old passed", "merge old",
      "base needs old==1 too"),
     (f"{NOT_MISSING} passed, base old failed, base named+old install, base loaded+old passed, "
-     "merge loaded+old failed", "merge loaded+old", "with loaded==1, old==1 from"),
+     "merge loaded+old failed", "merge loaded+old", "and has only from your own environment."),
     (f"{NOT_MISSING} install", "merge new",
      "does not pass in such an environment either: why: base new. It passes with"),
     # Without an answer nothing tells what the merge may have.
@@ -551,7 +551,7 @@ def test_a_comparison_tells_what_the_merge_may_have(
     gates = GateRunner(journal=cast(Any, None), authority=cast(Any, None),
                        target_ref="refs/heads/main", checks=(), checkout=True)
     left = [run.split() for run in runs.split(", ")]
-    named, loaded, old = ({name: f"{name}==1"} for name in ("named", "loaded", "old"))
+    named = {"named": "named==1"}
 
     def once(commit: str, _subject: object, _tags: str, older: object, which: Which) -> _Said:
         assert older == ("base", "mine")  # Each looks for the same extras.
@@ -566,7 +566,7 @@ def test_a_comparison_tells_what_the_merge_may_have(
             "status": "failed" if status == "install" else status, "detail": f"why: {who} {asked}",
         }),), made, (("--extra", "yaml"),) * (more == ["more"]),
             {"old": "old==2"} if made and status in ("passed", "failed", "timeout") else None,
-            ((), ()) if made else ((named,), (named, loaded, old)))
+            ({}, {}) if made else (named, {"old": "old==1", **named, "loaded": "loaded==1"}))
 
     had = "" if "base new none" in runs else "old==2"
     monkeypatch.setattr(gates, "_once", once)
@@ -595,17 +595,15 @@ def test_a_merge_gets_no_package_that_the_commit_before_does_not_need(
     gates = GateRunner(journal=cast(Any, None), authority=cast(Any, None),
                        target_ref="refs/heads/main", checks=(), checkout=True)
     ran: list[set[int]] = []
-    # Each brings another one with it.
-    plugins = tuple({f"p{at:02}": f"p{at:02}==1", f"q{at:02}": "q"} for at in range(12))
+    plugins = {f"p{at:02}": f"p{at:02}==1" for at in range(12)}
 
     def once(commit: str, _subject: object, _tags: str, _older: object, which: Which) -> _Said:
         has = {int(name[1:]) for name, *_ in which.yours} if which else needs
         ran.append(has)
-        assert which is None or len(which.yours) == 2 * len(has)
         # The merge needs all, so it passes only if it gets too many.
         ok = has >= (needs if commit == "base" else {*range(12)})
         return _Said((CheckResult(name="check", status="passed" if ok else "failed", elapsed_s=0,
-                                  detail="why: it"),), which is not None, (), {}, ((), plugins))
+                                  detail="why: it"),), which is not None, (), {}, ({}, plugins))
 
     monkeypatch.setattr(gates, "_once", once)
     subject = cast(Any, SimpleNamespace(expected_base="base", candidate="mine"))

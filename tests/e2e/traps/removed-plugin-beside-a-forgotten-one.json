@@ -1,0 +1,23 @@
+{
+  "note": "A test of main uses the fixture of pytest-freezer, which no file declares. One side takes pytest-mock out of requirements.txt, because nothing uses it, and the other adds a test with its fixture. The developer still has pytest-mock, but a new environment does not.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "fixture 'mocker' not found",
+  "files": {
+    "requirements.txt": ["pytest-mock", "", "# tests", "pytest"],
+    "test_time.py": [
+      "def test_time(freezer):",
+      "    freezer.move_to(\"2026-01-01\")"
+    ]
+  },
+  "first": {"requirements.txt": ["", "# tests", "pytest"]},
+  "second": {
+    "test_mock.py": [
+      "def test_mock(mocker):",
+      "    assert mocker.Mock(return_value=3)() == 3"
+    ]
+  },
+  "repair": {"requirements.txt": ["pytest-mock", "", "# tests", "pytest", "pytest-mock"]},
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "pytest-freezer"]],
+  "command": ["python", "-m", "pytest", "-q"]
+}

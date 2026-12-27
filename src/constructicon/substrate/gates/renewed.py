@@ -8,10 +8,11 @@ as the branch or its target declares it, and one of its packages has no other re
 Without such an environment it is as in a new clone that wants to run the tests.
 
 This can be wrong, and then ``runner.py`` compares. When a merge fails, and the commit before it
-does too, a run of that one with the developer's packages tells what it ``used`` of them, and the
-merge gets that and no more. When a merge passes, but the developer can have installed ``more``
-than this, it has to pass with that too: a test can skip itself where a package is not there. What
-was chosen, and what only the developer has, is in the answer of each landing.
+does too, a run of that one with the developer's packages tells what it ``used`` of them. The merge
+gets the fewest of these that the commit before needs. When a merge passes, but the developer can
+have installed ``more`` than this, it has to pass with that too: a test can skip itself where a
+package is not there. What was chosen, and what only the developer has, is in the answer of each
+landing.
 """
 
 from __future__ import annotations
@@ -101,7 +102,6 @@ _USUAL = _OWN, ("-r", "requirements.txt")  # What a user of the project gets.
 Place = tuple[str, str]
 Places = dict[Place, set[str]]
 Needs = dict[str, str]  # How to install each package, by its name.
-YOURS = "--no-deps"  # Only a package of the developer's own is installed so.
 
 
 @dataclass(frozen=True)
@@ -219,16 +219,17 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     extra = [] if new_clone else [
         place for place in ways if place in full and place not in _USUAL and (
             place in added or asked[place] - other)]
-    for place in _no_longer_needed(mine, declared, merge, (*extra, *which.more)):
-        projects.pop(place, None)
+    for gone in _no_longer_needed(mine, declared, merge, (*extra, *which.more)):
+        del projects[gone]
     typed, programs = _programs(argv, found)
 
     def chosen(offered: Places) -> list[Place]:
         """What to install for the tests, with one place that has each program."""
         places = [place for place in extra if place in offered]
-        for program in {**programs, _normal(typed): ""}:  # The developer may not have it.
+        wants = [*programs, *["pytest"] * new_clone]
+        for program in dict.fromkeys((*wants, _normal(typed))):  # The developer may not have it.
             if not any(_has(offered.get(place, ()), program) for place in (*usual, *places)):
-                places += _having(program, offered, named=new_clone and program in programs)
+                places += _having(program, offered, named=new_clone and program in wants)
         return [*dict.fromkeys((*places, *(
             place for place in which.more if place in offered)))]
 
@@ -294,7 +295,7 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     now_has = {name: _need(name, dist) for dist in after["found"]
                for name in [_normal(dist["name"])]}
     if yours := [need for name, was, need in which.yours if now_has.get(name, "") == was]:
-        install(YOURS, *yours)
+        install(*yours)
         after = _describe(made, merge)
     _take_notes(made, after["packages"], merge)
     has = {*declared, "pip", "setuptools", "wheel", *(
@@ -315,9 +316,9 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
 
 
 def used(python: Path, made: GateEnvironment, merge: Path,
-         ) -> tuple[tuple[Needs, ...], tuple[Needs, ...]]:
+         ) -> tuple[Needs, Needs]:
     """What a run with the developer's packages used of them: those that the files which ran name
-    in an import, and all that it loaded. Each comes with what it needs itself."""
+    in an import, and all that it loaded."""
     declared, loaded = _projects(merge), made.loaded()
     found = {_normal(dist["name"]): dist for dist in _describe(python, merge)["found"]
              if not _is_mine(dist, declared, merge, made.is_ours)}
@@ -332,20 +333,11 @@ def used(python: Path, made: GateEnvironment, merge: Path,
                 node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else []
             named.update(name.partition(".")[0] for name in names)
 
-    def whole(start: str) -> Needs:
-        todo, needs = [start], Needs()
-        while todo:
-            if (name := todo.pop()) in found and name not in needs:
-                needs[name] = _need(name, found[name])
-                todo += _bare(_names(
-                    line for line in found[name]["requires"] if not _EXTRA.search(line)))
-        return needs
-
-    return tuple(whole(name) for name, dist in sorted(found.items()) if named & {
-        Path(file).parts[0].partition(".")[0] for file in dist["files"]}), tuple(
-            whole(name) for name, dist in sorted(found.items()) if not loaded.isdisjoint(
+    return {name: _need(name, dist) for name, dist in found.items() if named & {
+        Path(file).parts[0].partition(".")[0] for file in dist["files"]}}, {
+            name: _need(name, dist) for name, dist in found.items() if not loaded.isdisjoint(
                 os.path.normcase(os.path.join(os.path.realpath(dist["site"]), file))
-                for file in dist["files"]))
+                for file in dist["files"])}
 
 
 def path_of(merge: Path, path: str, shares_history: Callable[[Path], bool]) -> str:
@@ -504,17 +496,17 @@ def _having(program: str, places: Places, named: bool) -> list[Place]:
 
 
 def _programs(argv: tuple[str, ...], found: list[dict[str, Any]]) -> tuple[str, dict[str, str]]:
-    """The program that was typed, and the distributions that the command needs, in the
-    developer's version: that of the program, and pytest, which a script or "make" can start."""
+    """The program that was typed, and what the developer has of the distributions that the command
+    can need: that of the program, and pytest, which a script or "make" can start."""
     name = _name(argv[0])
     if _PYTHON.fullmatch(name):
         name = argv[argv.index("-m") + 1] if "-m" in argv[:-1] else ""
     programs = {_normal(dist["name"]): dist["version"] for dist in found
-                if name and "dir_info" not in dist["origin"] and (name in dist["scripts"] or any(
+                if _normal(dist["name"]) == "pytest" or (name and (
+                    "dir_info" not in dist["origin"]) and (name in dist["scripts"] or any(
                     Path(file).as_posix() in (f"{name}.py", f"{name}/__init__.py")
-                    for file in dist["files"]))}
-    return name, {**programs, "pytest": next(
-        (dist["version"] for dist in found if _normal(dist["name"]) == "pytest"), "")}
+                    for file in dist["files"])))}
+    return name, {"pytest": "", **programs} if name == "pytest" else programs
 
 
 def _place(dist: dict[str, Any], declared: dict[str, list[Path]],
@@ -533,33 +525,27 @@ def _place(dist: dict[str, Any], declared: dict[str, list[Path]],
 
 def _no_longer_needed(mine: list[dict[str, Any]], declared: dict[str, list[Path]], merge: Path,
                       extra: tuple[Place, ...]) -> set[Path]:
-    """The projects that are installed because another one needed them, where nothing in the merge
-    does so now. A new install does not have them."""
-    homes = {name: {*folders} for name, folders in declared.items()}
-    then: dict[Path, set[str]] = {}  # What each project needed when it was installed.
+    """The projects that came only with another one, and that no other one in the merge needs now.
+    A new install does not have them."""
+    names, needed = dict[Path, str](), dict[Path, set[str]]()  # When they were installed.
     for dist in mine:
-        if folder := _place(dist, declared, merge)[0]:
-            homes.setdefault(_normal(dist["name"]), set()).add(folder)
-            then.setdefault(folder, set()).update(_bare(_names(
-                line for line in dist["requires"] if not (names := _EXTRA.findall(line)) or any(
-                    ("--extra", _normal(name)) in extra for name in names))))
+        if place := _place(dist, declared, merge)[0]:
+            names[place] = _normal(dist["name"])
+            needed[place] = _bare(_names(
+                line for line in dist["requires"] if not (asked := _EXTRA.findall(line)) or any(
+                    ("--extra", _normal(name)) in extra for name in asked)))
 
-    def now(folder: Path) -> set[str]:
-        project = _toml(folder).get("project", {})
-        if not project or not {"dependencies", "optional-dependencies"}.isdisjoint(
-                project.get("dynamic", ())):
-            return then.get(folder, set())  # Only a build can tell.
-        places = _places([], folder)
-        return _bare(set[str]().union(*(places.get(place, set()) for place in (_OWN, *extra))))
+    def needs(place: Path) -> set[str]:
+        project = _toml(place).get("project", {})
+        if not project or {"dependencies", "optional-dependencies"} & {*project.get("dynamic", ())}:
+            return needed[place]  # Only a build can tell.
+        places = _places([], place)
+        return _bare(set[str]().union(*(places.get(one, ()) for one in (_OWN, *extra))))
 
-    def reached(needs: Callable[[Path], set[str]]) -> set[Path]:
-        found, todo = set[Path](), [*top]
-        while todo:
-            if (folder := todo.pop()) not in found:
-                found.add(folder)
-                todo += [home for name in needs(folder) for home in homes.get(name, ())]
-        return found
-
-    top = {merge, *then} - {home for folder, names in then.items() for name in names
-                            for home in homes.get(name, ()) if home not in (folder, merge)}
-    return reached(lambda folder: then.get(folder, set())) - reached(now)
+    left = {*names}
+    came = {place for place in left if place != merge and any(
+        names[place] in needed[other] for other in left - {place})}
+    while gone := {place for place in came & left if not any(
+            names[place] in needs(other) for other in left - {place})}:
+        left -= gone
+    return {*names} - left

@@ -32,7 +32,9 @@ already has the other side.
 | [extra-of-a-workspace-member](extra-of-a-workspace-member.json) | With that extra the test runs, and expects 6 and gets 600. | refused | refused | lands | lands |
 | [extra-that-can-be-installed](extra-that-can-be-installed.json) | The test runs only with the extra, and expects 6 and gets 600. | refused | refused | lands | lands |
 | [extra-that-names-an-extra](extra-that-names-an-extra.json) | A new environment gets only the extra for the tests, so the package is not there. | refused | refused | lands | lands |
+| [folder-project-no-longer-needed](folder-project-no-longer-needed.json) | A new environment has only what the project needs, but the developer still has it. | refused | refused | lands | lands |
 | [hidden-folder-filter](hidden-folder-filter.json) | The test finds a print in the report, but it leaves out every file below a hidden folder, so it finds nothing when the merge is in one. | refused | refused | lands | lands |
+| [import-that-never-ran](import-that-never-ran.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
 | [line-endings-attribute](line-endings-attribute.json) | In a clone the new .csv file has the line ends of Windows, and its test does not expect them. | refused | refused | lands | lands |
 | [lock-file-misses-a-package](lock-file-misses-a-package.json) | Git merges the two lock files without a conflict, but the dropped package is missing in the result, so uv cannot read it. | refused | refused | lands | lands |
 | [new-extra](new-extra.json) | The test expects 3 and gets 300. | refused | refused | lands | lands |
@@ -45,10 +47,12 @@ already has the other side.
 | [old-gap-lock](old-gap-lock.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
 | [old-gap-newer-package](old-gap-newer-package.json) | A new environment gets a packaging that has no LegacyVersion. | refused | refused | lands | lands |
 | [old-gap-newest-release](old-gap-newest-release.json) | The developer still has the old release, but a new environment gets the newest one, which has no LegacyVersion. | refused | refused | lands | lands |
+| [old-gap-package-for-older-python](old-gap-package-for-older-python.json) | A new environment does not have tomli, but the developer still has it. | refused | refused | lands | lands |
 | [old-gap-removed-package](old-gap-removed-package.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
 | [old-gap-same-test](old-gap-same-test.json) | The test fails before and after without the undeclared package, and the developer still has certifi. | refused | refused | lands | lands |
 | [old-gap-stops-the-tests](old-gap-stops-the-tests.json) | That test never runs without the undeclared package, and the developer still has certifi. | refused | refused | lands | lands |
 | [old-gap-test-plugin](old-gap-test-plugin.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
+| [old-gap-two-old-releases](old-gap-two-old-releases.json) | The developer still has the old release of both, but a new environment gets the newest packaging, which has no LegacyVersion. | refused | refused | lands | lands |
 | [old-gap-unittest](old-gap-unittest.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
 | [old-generated-file](old-generated-file.json) | After git switch to the merge, the generated file is not newer than the rate, so check.py makes that file again, and the test fails. | refused | refused | lands | lands |
 | [old-version-pin-left](old-version-pin-left.json) | The test expects 3 and gets 300. | refused for another reason | refused for another reason | **refused** | **refused** |
@@ -59,6 +63,7 @@ already has the other side.
 | [package-left-the-test-extra](package-left-the-test-extra.json) | A new environment has the extra, but not the package. | refused | refused | lands | lands |
 | [package-left-the-test-requirements](package-left-the-test-requirements.json) | A new environment has what both files name, but not the package. | refused | refused | lands | lands |
 | [package-moved-to-a-new-extra](package-moved-to-a-new-extra.json) | A new clone does not install the extra, but the developer still has the package. | refused | refused | lands | lands |
+| [package-moved-to-the-test-extra](package-moved-to-the-test-extra.json) | A new clone does not install that extra, although it names pytest. | refused | refused | lands | lands |
 | [package-named-in-tox-ini](package-named-in-tox-ini.json) | The test expects 3 and gets 300. | refused for another reason | refused for another reason | **refused** | **refused** |
 | [package-not-in-requirements](package-not-in-requirements.json) | A new environment does not have the package, but the developer still has it, and there is no lock file. | refused | refused | lands | lands |
 | [package-of-the-other-project](package-of-the-other-project.json) | The environment of the tools does not have the package, but that of the shop has it. | refused | refused | lands | lands |
@@ -68,6 +73,7 @@ already has the other side.
 | [prices-in-cents](prices-in-cents.json) | The basket expects 6 and gets 600. | refused | refused | lands | lands |
 | [program-no-longer-installed](program-no-longer-installed.json) | A new environment does not have the program, but the developer's own environment on PATH still has it. | refused | refused | lands | lands |
 | [project-that-forgot-a-plugin](project-that-forgot-a-plugin.json) | A new environment fails for main too, so it gets the plugin from the developer, and the basket expects 6 and gets 600. | refused | refused | lands | lands |
+| [removed-plugin-beside-a-forgotten-one](removed-plugin-beside-a-forgotten-one.json) | The developer still has pytest-mock, but a new environment does not. | refused | refused | lands | lands |
 | [requirements-with-the-project](requirements-with-the-project.json) | The basket expects 6 and gets 600. | refused | refused | lands | lands |
 | [second-folder-at-top](second-folder-at-top.json) | The test expects 3 and gets 300. | refused for another reason | refused for another reason | **refused** | **refused** |
 | [test-needs-git](test-needs-git.json) | The new module is not in the list, and the test needs a Git repository to see that. | refused | refused | lands | lands |

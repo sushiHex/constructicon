@@ -34,10 +34,11 @@ from constructicon.core.manifest import CONTINUE_TYPE
 from constructicon.core.run import RunStatus
 from constructicon.runtime.context import NodeContext
 from constructicon.sdk import flow, loop, port_type, task
-from constructicon.substrate.gates.renewed import YOURS, Which
+from constructicon.substrate.gates.renewed import Which
 from constructicon.substrate.gates.runner import (
     NEW,
     UNPROVEN,
+    YOURS,
     _bounded,
     _text,
     start,

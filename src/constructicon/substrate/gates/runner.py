@@ -94,9 +94,8 @@ class _Said:
     new: bool  # Whether they had a new environment, or could not get one.
     more: tuple[renewed.Place, ...] = ()  # What it lacks, and the caller can have installed.
     has: Mapping[str, str] | None = None  # What it has. None when it could not be made.
-    # What they used of the caller's packages, each with what it needs itself: those that the
-    # project's files name, and all.
-    used: tuple[tuple[Mapping[str, str], ...], ...] = ((), ())
+    # What they used of the caller's packages: what the project's files name, and all of it.
+    used: tuple[Mapping[str, str], Mapping[str, str]] = ({}, {})
 
     @property
     def ok(self) -> bool:
@@ -438,27 +437,22 @@ class GateRunner:
         if not own.ok:
             return said, (f"{before} does not pass either, also not with your own packages: "
                           f"{own.reason}")
-        has, maybe = new.has or {}, list[Mapping[str, str]]()
+        has, (named, loaded) = new.has or {}, own.used
+        maybe: list[tuple[str, str, str]] = []
 
-        def lent(parts: Iterable[Mapping[str, str]]) -> renewed.Which:
-            return renewed.Which(yours=tuple(sorted({
-                (name, has.get(name, ""), need) for part in parts for name, need in part.items()})))
+        def lent(parts: Iterable[tuple[str, str, str]]) -> renewed.Which:
+            return renewed.Which(yours=tuple(sorted(parts)))
 
-        named, loaded = own.used
         # Only packages that a new environment does not have at all, and at last those of which it
         # has another version.
-        for parts in (
-                [{name: part[name] for name in part if name not in has} for part in named],
-                [{name: part[name] for name in part if name not in has} for part in loaded],
-                [{name: part[name]} for part in loaded for name in part if name in has
-                 and has[name] != part[name]]):
+        for used, versions in ((named, False), (loaded, False), (loaded, True)):
             known = len(maybe)
-            for part in sorted(parts, key=len, reverse=True):
-                if not any(part.items() <= other.items() for other in maybe) and part:
-                    maybe.append(part)
+            maybe += sorted({
+                (name, has.get(name, ""), need) for name, need in used.items()
+                if (name in has) == versions and has.get(name) != need} - {*maybe})
             if len(maybe) == known or not base(lent(maybe)).ok:
                 continue
-            needs: list[Mapping[str, str]] = []
+            needs: list[tuple[str, str, str]] = []
             while maybe and not (needs and base(lent(needs)).ok):
                 # It needs the last one of the shortest list with which it passes.
                 last = bisect.bisect_left(range(1, len(maybe)), True, key=lambda size: base(
@@ -468,10 +462,10 @@ class GateRunner:
                 break
             self._which, words = which, ", ".join(need for *_, need in which.yours)
             if (more := this(which)).ok:
-                return more, (f"{before} needs {words} too, and has it only from your own "
-                              "environment. Declare that, and a new clone has it as well.")
-            return more, (f"{before} passes in such an environment, with {words} from your "
-                          "own, which it does not declare.")
+                return more, (f"{before} needs {words} too, and has it {YOURS}. Declare that, and "
+                              "a new clone has it as well.")
+            return more, (f"{before} passes in such an environment with {words}, which it does "
+                          f"not declare, and has {YOURS}.")
         return said, (f"{before} does not pass in such an environment either: {new.reason}. It "
                       "passes with your own packages, and it is not clear which of them it needs. "
                       f"Declare them. Or, to use your own packages, {_OWN}.")
@@ -486,7 +480,7 @@ class GateRunner:
             subject.expected_base if subject else commit, tags,
         ) if self._checkout else self._authority.read_snapshot(commit)
         checks: list[CheckResult] = []
-        used: tuple[tuple[Mapping[str, str], ...], ...] = ((), ())
+        used: tuple[Mapping[str, str], Mapping[str, str]] = ({}, {})
 
         def copy() -> set[tuple[str, str]]:
             return {*self._authority.content_entries(snapshot.path)}
@@ -552,6 +546,7 @@ class BoundGateRunner:
 
 
 NEW = "This ran in a new environment"
+YOURS = "only from your own environment"
 _OWN = "start the command with the path of your own Python, as in .venv/bin/python -m pytest"
 UNPROVEN = (environment.Unprovable, ContractViolation, OSError, subprocess.SubprocessError)
 
