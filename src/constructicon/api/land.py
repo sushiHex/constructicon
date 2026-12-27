@@ -4,7 +4,8 @@ Two branches can each pass alone, merge without a conflict, and break together. 
 command prepares the merge in a private bare repository, runs one check command in a
 real checkout of exactly that merge commit, and records it only when the check passes.
 It does not move the developer's branch or edit their folder. They get the tested commit
-under ``refs/constructicon/`` and the fast-forward to type.
+under ``refs/constructicon/`` and the fast-forward to type, and under ``refs/proofs/`` what the
+check said of it, for every other clone.
 
 A landing is an ordinary journaled run, and a repository has one lane of them. Every
 command starts a new run and checks for itself. It never resumes one that died, because
@@ -55,13 +56,16 @@ from constructicon.core.run import RunStatus
 from constructicon.runtime.context import NodeContext
 from constructicon.sdk import flow, port_type, task
 from constructicon.substrate.gates.environment import by_uv
-from constructicon.substrate.gates.runner import BoundGateRunner, CheckSpec, reason
+from constructicon.substrate.gates.runner import NEW, BoundGateRunner, CheckSpec, reason
 from constructicon.substrate.git.authority import _remove_tree, lock_file
 from constructicon.substrate.git.checkout import TAGS
 from constructicon.substrate.journal.sqlite import SqliteJournal
 
 CHECK_TIMEOUT_S = 3600.0  # The README names it.
 RUNS = 30  # The most that --why starts the command. The README names it.
+# The folders of a path of this computer. One with a space is known only between quotes.
+_FOLDERS = re.compile(r"""(?<=["'])(?:[A-Za-z]:)?[\\/][^"'\n]*[\\/]|"""
+                      r"""(?<![^\s"'=:(,])(?:[A-Za-z]:)?[\\/]\S*[\\/]""")
 
 
 class Landing(BaseModel):
@@ -154,9 +158,16 @@ def _contains(repo: Path, new: str, old: str) -> bool:
 
 
 def _deliver(repo: Path, authority: Path, target: str, newest: str, why: bool = False) -> None:
-    """Give the developer the newest landing. It contains the others and keeps them all.
-    With ``why`` no reference moves, but the commits that the answer names are there."""
-    _git(repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(authority), newest)
+    """Give the developer the newest landing, which contains the others and keeps them all, and
+    the proofs. With ``why`` no reference moves, but the commits that the answer names are there."""
+    there, ours = ({} if why else dict(line.split(" ") for line in _git(
+        folder, "for-each-ref", "--format=%(refname) %(taggerdate:unix)", "refs/proofs",
+    ).split("\n") if line) for folder in (repo, authority))
+    # Each by its name: with "refs/proofs/*" Git can take away those of another computer. That can
+    # have one of the same merge, which is the same commit there. The newer one stays.
+    _git(repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--stdin", str(authority),
+         given="\n".join((newest, *(f"{name}:{name}" for name, at in ours.items()
+                                    if int(at) > int(there.get(name) or 0)))))
     if not why:
         _git(repo, "update-ref", "--no-deref",
              f"refs/constructicon/{target.removeprefix('refs/heads/')}", newest)
@@ -173,6 +184,50 @@ def _doubt(authority: Path, target: str, command: str, commit: str, passed: bool
             f"tagger constructicon <> 0 +0000\n\n{command}\n"))
     elif _refs(authority, name) and _contains(authority, commit, name):
         _git(authority, "update-ref", "-d", name)
+
+
+def _public(text: str) -> str:
+    """Without the folders of this computer. They can name a person, and a proof is for all."""
+    for home in {str(Path.home()), Path.home().as_posix()} - {"/"}:
+        text = text.replace(home, "/~")
+    return _FOLDERS.sub("", text)
+
+
+def _prove(authority: Path, target: str, landing: Landing) -> None:
+    """Keep what the check said of a landing in a tag that names its commit."""
+    name = f"refs/proofs/{landing.commit}"
+    if landing.outcome != "landed" and (_refs(authority, name) or not _git(
+            authority, "for-each-ref", f"--points-at={landing.commit}",
+            "refs/constructicon/effects")):
+        return  # It has one from when it landed, or it is a commit of the developer.
+    made = [detail for check, _, detail in landing.checks if check == "environment"]
+    first, *packages = next((detail for detail in made if detail.startswith(NEW)), (
+        "This ran in the developer's own environment." if made else
+        "Nothing says in which environment this ran.")).split("\n")
+    # Only the first sentence. The others say what the developer has.
+    lines = (_short(*map(_public, landing.checks[0])), "",
+             f"Command: {_public(landing.checks[0][0])}",
+             _public(re.split(r"\. (?=[A-Z])", first)[0]), *packages)
+    _git(authority, "update-ref", name, _git(authority, "mktag", given=(
+        f"object {landing.commit}\ntype commit\ntag {target.removeprefix('refs/heads/')}\n"
+        f"tagger constructicon <> {int(time.time())} +0000\n\n"
+        + "".join(f"{_plain(line)}\n" for line in lines))))
+
+
+def _proofs(repo: Path) -> dict[str, tuple[str, str, str, str, str]]:
+    """What each proof here says of its commit, the newest last: the branch, when, and what the
+    check said. Then the tree of that commit, and the commit that landed with it."""
+    # The name of the reference proves nothing. Anybody can have written one, so read with care.
+    said = {found[1]: found.groups()[1:] for line in _git(
+        repo, "for-each-ref", "--sort=taggerdate",
+        "--format=%(object) %(type) %(tag) %(taggerdate:unix) %(contents:subject)", "refs/proofs",
+    ).split("\n") if (found := re.fullmatch(r"(\w+) commit (\S+) (\d{1,10}) (.*)", line))}
+    here = {commit: (tree, [*parents[1:2], commit][0]) for commit, tree, *parents in (
+        line.split(" ") for line in _fixed(
+            repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
+            "--format=%H %T %P", "--stdin", given="\n".join(said)).split("\n") if line)}
+    return {commit: (branch, at, why, *here[commit])
+            for commit, (branch, at, why) in said.items() if commit in here}
 
 
 def _landed(authority: Path, target: str, new: str, old: str) -> list[str]:
@@ -280,7 +335,9 @@ async def _land(state: Path, authority: Path, target: str, candidate: str, tags:
         _git(authority, "update-ref", target, landing.commit, f"{landing.commit}^")
     if landing.outcome == "already landed" and all(
             status == "passed" for _, status, _ in landing.checks):
-        return landing.model_copy(update={"commit": tested})
+        landing = landing.model_copy(update={"commit": tested})
+    if landing.commit:
+        _prove(authority, target, landing)
     return landing
 
 
@@ -710,7 +767,7 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
     refs = _refs(repo, "refs/heads", "refs/constructicon")
     tested = _refs(state / "authority.git", "refs/heads") if runs else {}
 
-    def where(target: str, commit: str) -> str:
+    def where(target: str, commit: str, gone: str = "landed, dropped") -> str:
         branch = target.removeprefix("refs/heads/")
         for folder, at, said in (
                 (repo, refs.get(target), f"landed, in {branch}"),
@@ -718,12 +775,14 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
                 (state / "authority.git", tested.get(target), "interrupted")):  # Not delivered.
             if at and commit in _fixed(folder, "rev-list", "--merges", at):
                 return said
-        return "landed, dropped"
+        return gone
 
+    proofs = _proofs(repo)
     subjects = dict(line.partition(" ")[::2] for line in _fixed(
         repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
         "--format=%H %s", "--stdin", given="\n".join((
-            *(str(made["candidate"]) for made in found), *(commit for _, commit in waits))),
+            *(str(made["candidate"]) for made in found), *(commit for _, commit in waits),
+            *(candidate for *_, candidate in proofs.values()))),
         ).split("\n"))
 
     def entry(verdict: str, commit: str, began: datetime, **more: Any) -> Entry:
@@ -756,6 +815,15 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
             verdict, str(made["candidate"]), run.created_at, why=why, command=command,
             target=target, took=None if run in begun else (
                 made["ended"] - run.created_at).total_seconds()))
+    # In a new clone only the proofs know what landed. Nobody dropped what is not there yet.
+    for commit, (branch, at, why, _, candidate) in proofs.items():
+        if commit not in landed:
+            target = f"refs/heads/{branch}"
+            entries.append(entry(
+                where(target, commit, f"landed, not in {branch}"), candidate,
+                datetime.fromtimestamp(int(at)), why=why, target=target))
+    landed |= proofs.keys() if tested else set()  # Only here are the doubts known.
+    entries.sort(key=lambda each: each.began)
     entries += [entry("waiting", commit, datetime.fromtimestamp(since))
                 for since, commit in waits]
     authority = state / "authority.git"
@@ -779,14 +847,27 @@ def _lines(entries: list[Entry]) -> Iterator[str]:
 def _list() -> int:
     """Show every landing of this repository, the newest last. This changes nothing."""
     repo, _, state = _places()
-    entries, takes, *_ = _entries(repo, state, {})
+    (entries, takes, _, refs), proofs = _entries(repo, state, {}), _proofs(repo)
     if not entries:
         print("Nothing has landed here.")
     for line in _lines(entries):
         _row(line)
+    for branch in sorted({branch for branch, *_ in proofs.values()}):
+        at = refs.get(f"refs/heads/{branch}")
+        if not at or takes.get(branch, ("", ""))[0]:  # As it says below, it has not moved yet.
+            continue
+        tree = _git(repo, "rev-parse", f"{at}^{{tree}}")  # A squash has the files of the landing.
+        like = at if at in proofs else next(
+            (commit for commit, proof in reversed(proofs.items()) if proof[3] == tree), "")
+        print(f"\n{branch} is {at[:12]}" + (
+            ", exactly the commit that this proof names:" if like == at else
+            f". No proof names it, but its files are exactly those of {like[:12]}:" if like else
+            ". No proof here names it, or a commit with the same files."))
+        if like:
+            _row(f"{'':14}{proofs[like][2]}")
     print("".join(text for _, text in takes.values()), end="")
     crews, lost = _crews(state)
-    if takes and (crews or lost):
+    if (takes or proofs) and (crews or lost):
         print()
     for crew in crews:
         _row(f"{crew.began:%d %b %H:%M}  A crew works on {_cut(crew.branch, 30)}: {crew.doing}")
