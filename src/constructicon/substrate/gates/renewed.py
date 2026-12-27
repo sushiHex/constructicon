@@ -210,8 +210,14 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
         line for dist in found if dist not in mine for line in dist["requires"]
         if not _EXTRA.search(line)) if _bare([name]) <= needed}.union(
             *(asked[place] for place in usual))
+    # The branch adds such a place for a package that its target does not name anywhere. Then that
+    # is why the developer has it, also when another package needs it.
+    target = _places(files, was / "0") if (was / "0").is_dir() else now
+    added = {place for place in now if place not in target and _bare(now[place]).isdisjoint(
+        _bare(set().union(*target.values())))}
     extra = [] if new_clone else [
-        place for place in ways if place in full and place not in _USUAL and asked[place] - other]
+        place for place in ways if place in full and place not in _USUAL and (
+            place in added or asked[place] - other)]
     typed, programs = _programs(argv, found)
 
     def chosen(offered: Places) -> list[Place]:
@@ -225,8 +231,14 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
 
     if not chosen_python:  # As "python -m venv" does it, unless the project needs a newer one.
         env.setdefault("UV_PYTHON_PREFERENCE", "system")
-    pin = () if (merge / ".python-version").is_file() else ("--python", theirs["python"]) if (
-        chosen_python or (python and re.search(r"\d\.\d", _name(argv[0])))) else ()
+    # The merge can ask for a newer one than the developer has here.
+    least = re.search(r">=\s*(\d+)\.(\d+)", str(
+        _toml(merge).get("project", {}).get("requires-python", "")))
+    old = least and python and [*map(int, theirs["version"].split(".")[:2])] < [
+        *map(int, least.groups())]
+    pin = () if old or (merge / ".python-version").is_file() else (
+        "--python", theirs["python"]) if chosen_python or (
+            python and re.search(r"\d\.\d", _name(argv[0]))) else ()
     if (merge / "uv.lock").is_file():
         # One that nothing needed when it was installed is there because all of them are.
         alone = {_normal(dist["name"]) for dist in mine

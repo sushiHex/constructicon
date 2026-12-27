@@ -1,0 +1,22 @@
+{
+  "note": "main uses a package that no file declares. One side begins to use certifi, and the other removes it from requirements.txt, where nothing used it yet. A new environment does not have certifi, but the developer still has it.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'certifi'",
+  "files": {
+    "requirements.txt": ["certifi", "iniconfig"],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in sorted(glob.glob(\"check_*.py\")):",
+      "    runpy.run_path(file)"
+    ],
+    "check_amount.py": ["import humanize", "", "assert humanize.intcomma(1000) == \"1,000\""]
+  },
+  "first": {"check_web.py": ["import certifi", "", "assert certifi.where()"]},
+  "second": {"requirements.txt": ["iniconfig"], "check_number.py": ["assert 1 + 1 == 2"]},
+  "repair": {"requirements.txt": ["certifi", "iniconfig"]},
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "humanize"]],
+  "command": ["python", "checks.py"]
+}

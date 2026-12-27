@@ -1,0 +1,28 @@
+{
+  "note": "main uses a package that no file declares. One side begins to use LegacyVersion of packaging, and the other raises packaging<22 to packaging>=24. A new environment gets a packaging that has no LegacyVersion.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "cannot import name 'LegacyVersion'",
+  "files": {
+    "requirements.txt": ["packaging<22"],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in sorted(glob.glob(\"check_*.py\")):",
+      "    runpy.run_path(file)"
+    ],
+    "check_amount.py": ["import humanize", "", "assert humanize.intcomma(1000) == \"1,000\""]
+  },
+  "first": {
+    "check_version.py": [
+      "from packaging.version import LegacyVersion",
+      "",
+      "assert str(LegacyVersion(\"one\")) == \"one\""
+    ]
+  },
+  "second": {"requirements.txt": ["packaging>=24"]},
+  "repair": {"requirements.txt": ["packaging>=21,<22"]},
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "humanize"]],
+  "command": ["python", "checks.py"]
+}

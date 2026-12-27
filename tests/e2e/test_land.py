@@ -656,6 +656,17 @@ def test_a_developer_without_an_environment_can_land(shop: Shop) -> None:
     assert "in a new environment, from: uv sync" in done.stdout, done.stdout
 
 
+def test_a_branch_can_ask_for_a_newer_python_than_the_developers(shop: Shop) -> None:
+    uv_project(shop, lock=False)
+    venv.create(shop.repo / ".venv", with_pip=False)
+    del shop.env["UV_PYTHON"]
+    shop.branch("newer", {"pyproject.toml": UV_PROJECT.replace("3.11", "3.99")})
+    done = shop.land("newer", "python", "-c", "import price")
+    # No computer has that one, but uv looked for it, and did not take the developer's.
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "No interpreter found for Python >=3.99" in done.stdout, done.stdout
+
+
 def test_a_program_that_the_project_names_need_not_be_installed(shop: Shop) -> None:
     uv_project(shop, lock=False)
     packages = shop.root / "packages"

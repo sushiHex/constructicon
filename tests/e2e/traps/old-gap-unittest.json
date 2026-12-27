@@ -1,0 +1,35 @@
+{
+  "note": "A test module of main needs a package that no file declares, and the tests run with unittest. One side takes certifi out of requirements.txt, and the other starts to use it in a test. A new environment does not have certifi, but the developer still has it.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'certifi'",
+  "files": {
+    "requirements.txt": ["certifi", "", "# more", "iniconfig"],
+    "test_amount.py": [
+      "import unittest",
+      "",
+      "import humanize",
+      "",
+      "",
+      "class Amount(unittest.TestCase):",
+      "    def test_amount(self):",
+      "        self.assertEqual(humanize.intcomma(1000), \"1,000\")"
+    ]
+  },
+  "first": {"requirements.txt": ["", "# more", "iniconfig"]},
+  "second": {
+    "test_web.py": [
+      "import unittest",
+      "",
+      "",
+      "class Web(unittest.TestCase):",
+      "    def test_web(self):",
+      "        import certifi",
+      "",
+      "        self.assertTrue(certifi.where())"
+    ]
+  },
+  "repair": {"requirements.txt": ["certifi", "", "# more", "iniconfig", "certifi"]},
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "humanize"]],
+  "command": ["python", "-m", "unittest"]
+}

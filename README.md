@@ -290,8 +290,8 @@ its own, a test that needed the Python of one computer, and others for gaps that
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - It has made mistakes, and [our scoreboard](tests/e2e/traps/README.md) has a row for each that we
-  know: it lands 0 of 31 broken merges on Linux and 0 of 31 on Windows, and refuses 0 of the 31
-  good ones on Linux and 0 on Windows. A test keeps these numbers true. Other causes can still
+  know: it lands 0 of 51 broken merges on Linux and 0 of 51 on Windows, and refuses 6 of the 51
+  good ones on Linux and 6 on Windows. A test keeps these numbers true. Other causes can still
   fool it. If you find one, please tell us.
 - Submodules and shallow clones are not supported. Git LFS files stay pointers.
 - It keeps its state in `.constructicon/land` in your home folder, with your commands and

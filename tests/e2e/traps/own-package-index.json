@@ -1,0 +1,41 @@
+{
+  "note": "One package comes from a folder outside the repository that only the developer's install command names, as a private index would. One side changes the price from dollars to cents. The other begins to use that package, and expects dollars. The test expects 3 and gets 300.",
+  "broken": {"linux": "refused for another reason", "windows": "refused for another reason"},
+  "good": {"linux": "refused", "windows": "refused"},
+  "fails": "assert 300 == 3",
+  "files": {
+    ".gitignore": [".venv"],
+    "requirements.txt": ["pytest"],
+    "rate.py": ["TEA = 3"],
+    "test_price.py": ["from rate import TEA", "", "", "def test_price():", "    assert TEA > 0"]
+  },
+  "first": {"rate.py": ["TEA = 300  # cents"]},
+  "second": {
+    "requirements.txt": ["pytest", "shop-rates-internal"],
+    "test_cup.py": [
+      "from rate import TEA",
+      "from rates import CUP",
+      "",
+      "",
+      "def test_cup():",
+      "    assert CUP",
+      "    assert TEA == 3"
+    ]
+  },
+  "repair": {
+    "test_cup.py": [
+      "from rate import TEA",
+      "from rates import CUP",
+      "",
+      "",
+      "def test_cup():",
+      "    assert CUP",
+      "    assert TEA == 300"
+    ]
+  },
+  "setup": [
+    ["python", "-c", "import pathlib, sys, zipfile; d = pathlib.Path(sys.argv[1]); d.mkdir(exist_ok=True); i = 'shop_rates_internal-1.0.dist-info/'; z = zipfile.ZipFile(d / 'shop_rates_internal-1.0-py3-none-any.whl', 'w'); z.writestr('rates.py', 'CUP = 1\\n'); z.writestr(i + 'METADATA', 'Metadata-Version: 2.1\\nName: shop-rates-internal\\nVersion: 1.0\\n'); z.writestr(i + 'WHEEL', 'Wheel-Version: 1.0\\nTag: py3-none-any\\nRoot-Is-Purelib: true\\n'); z.writestr(i + 'RECORD', ''); z.close()", "{home}/index"],
+    ["uv", "pip", "install", "-q", "--find-links", "{home}/index", "-r", "requirements.txt"]
+  ],
+  "command": ["python", "-m", "pytest", "-q"]
+}
