@@ -3,7 +3,9 @@ that are small Python scripts."""
 
 from __future__ import annotations
 
+import html
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -15,9 +17,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from constructicon.api import land, land_page
 from constructicon.api.fix import _more
-from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, _judges
+from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, Shift, _judges, _shift
 from constructicon.api.system import Constructicon
+from constructicon.substrate.git.authority import lock_file
 from constructicon.substrate.journal.sqlite import SqliteJournal
 from tests.e2e.test_land import CHECK, PRICE, REPO_ROOT, START, Shop, uv_project
 
@@ -430,11 +434,11 @@ def test_a_report_leads_to_a_test_and_a_repair_that_land(shop: Shop) -> None:
     asked = f"assert {TOLD!a} in said and {line(*CHECK)!r} in said, said\n"
     said = fix(shop, "coffee", f"""{asked}
 assert '300' in pathlib.Path('price.py').read_text() and git('diff', 'main') == ''
-{SHOWS}print('It shows the missing price.')""", f"""{asked}
+{SHOWS}{SPENDS}print('It shows the missing price.')""", f"""{asked}
 assert "KeyError: 'coffee'" in said and 'You need not' in said, said
 assert 'itself is wrong, change nothing, and say so' in said, said
 assert git('diff', '--name-only', 'main...HEAD') == 'test_coffee.py\\n'
-{PAYS}""", exits=0)
+{PAYS}{SPENDS}""", exits=0)
     assert crews(shop) == "tester coffee " and "    It shows the missing price." in said
     assert "Your command fails with it, and passes without it. Read above why." in "\n".join(said)
     assert said[-1] == f"    git merge --ff-only {shop.merges()[0]}", said
@@ -459,7 +463,34 @@ assert git('diff', '--name-only', 'main...HEAD') == 'test_coffee.py\\n'
     for run, printed in zip(runs, ("It shows the missing price.\n", "I cannot\n"), strict=True):
         tested = next(done.outputs["tested"].payload for event in journal.events(run, limit=400)
                       if event.path and (done := journal.checkpoint(run, event.path)))
-        assert tested["printed"] == printed and tested["seconds"] > 0
+        assert tested["printed"].endswith(printed) and tested["shifts"][0]["seconds"] > 0
+    page = html.unescape(land_page._page(shop.repo, state, {}))
+    assert re.search(r"coffee, landed after \d+ \w+: \d+ s for 2 crews, \d+ \w+ for what tests "
+                     r"their work\. They read 2,350 tokens, 1,700 of these from a cache, and wrote "
+                     r"70<br>.* other, did not land after \d+ \w+: \d+ s for 1 crew, ", page), page
+
+
+# Claude Code counts the cache beside its input, and Codex counts it as a part of that.
+SPENDS = """
+print('{"type": "result", "usage": {"input_tokens": 5, "cache_read_input_tokens": 50, '
+      '"cache_creation_input_tokens": 20, "output_tokens": 15}}')
+print('{"type": "turn.completed", "usage": {"input_tokens": 1100, "cached_input_tokens": 800, '
+      '"output_tokens": 20}}')
+"""
+
+
+@pytest.mark.parametrize("line", [
+    "{", "{}", '{"type": "result"}', '{"type": "result", "usage": null}', "{no json}",
+    '{"type": "result", "usage": {"input_tokens": 5}}', '{"type": "message", "usage": {}}',
+    '{"type": "result", "usage": {"input_tokens": "5", "output_tokens": 5}}',
+    '{"type": "result", "usage": {"input_tokens": 0.5, "output_tokens": 5}}',
+    '{"type": "result", "usage": {"input_tokens": -5, "output_tokens": 5}}',
+])
+def test_a_line_that_names_no_tokens_counts_for_none(line: str) -> None:
+    good = '{"type": "result", "usage": {"input_tokens": 5, "output_tokens": 7}}'
+    assert _shift(1.5, f"{line}\n  {good}\n{line}") == Shift(
+        seconds=1.5, read=5, cached=0, wrote=7)
+    assert _shift(1.5, line) == Shift(seconds=1.5)  # Not known, which is not zero.
 
 
 @pytest.mark.parametrize(("shows", "exits", "why"), [
@@ -579,6 +610,26 @@ def test_only_a_new_test_counts_as_one(shop: Shop) -> None:
         name: good for name, (_, _, good) in files.items()}, said
 
 
+def test_a_crew_cannot_add_a_skip_mark_to_an_existing_test(shop: Shop) -> None:
+    name = "test_old.py"
+    old = "def test_old():\n    assert True\n"
+    shop.commit({name: f"import pytest\n\n\n{old}"})
+    shop.commit({name: f"import pytest\n\n\n@pytest.mark.skip\n{old}"})
+    asks = SimpleNamespace(_run=lambda *argv: SimpleNamespace(stdout=shop.git(*argv)))
+    refusals = list(_more(asks, "HEAD~", "HEAD"))  # type: ignore[arg-type]
+    assert any(name in reason and "mark" in reason.lower() for reason in refusals), refusals
+
+
+@pytest.mark.parametrize("spent", [
+    {}, {"command": 0.01}, {"files": 0.2, "command": 0.04}, {"environment": 75, "command": 0.1},
+    {"command": 7300, "files": 1}, {"more": 12, "runs": 2, "command": 6}, {"more": 9, "runs": 1},
+])
+def test_a_crew_does_not_get_the_time(spent: dict[str, float]) -> None:
+    """No two landings take the same, and the same refusal has to be the same input."""
+    assert land.TOOK.fullmatch(f"It took {land._parts(spent)}.\n"), land._parts(spent)
+    assert not land.TOOK.fullmatch("It took 5 s for the shop to open.\n")
+
+
 def test_what_decides_is_known_by_its_name() -> None:
     check = ("python", "-m", "shop._verify", "--cov=shop/checks", "run.all.js", "./check+gate.py",
              "tests/test_price.py")
@@ -652,6 +703,20 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
     assert [*_judges(both, ("make", "check"), lambda name: shop.git(
         *BLOCK, "HEAD~", "HEAD", "--", name))] == [
         f"{name} has a change that looks like one of a test" for name in sorted(looks)]
+
+
+def test_the_next_repair_deletes_what_a_killed_command_left_in_crews(shop: Shop) -> None:
+    shop.branch("mine", {"mine.py": "'bad'\n"})
+    assert shop.land("mine", *FITS).returncode == 1
+    state, = shop.root.glob(".constructicon/land/*")
+    (state / "crews").mkdir(exist_ok=True)
+    dead, live = state / "crews" / "run-dead", state / "crews" / "run-live"
+    dead.write_bytes(b"")  # Nobody holds it, as after a kill.
+    claim = lock_file(live)  # As another command at work holds its own.
+    assert claim
+    with claim:
+        repair(shop, "mine", "write('mine.py', '')", exits=0)
+        assert live.exists() and not dead.exists()
 
 
 def test_the_readme_names_the_time_of_a_crew() -> None:

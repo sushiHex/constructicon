@@ -27,6 +27,7 @@ import dataclasses
 import functools
 import io
 import itertools
+import json
 import locale
 import os
 import re
@@ -36,7 +37,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -145,6 +147,7 @@ class GateRunner:
         self._checks = checks if checks is not None else default_check_specs()
         self._checkout = checkout
         self.runs = 0  # How often the checks ran.
+        self._spent = defaultdict[str, float](float)  # Seconds, by what they went to.
         self._which: Which = renewed.Which()
         self.check_set_hash = self._compute_check_set_hash()
 
@@ -236,8 +239,9 @@ class GateRunner:
         started = time.monotonic()
         merge = Path(snapshot.path).absolute()
         try:
-            argv, env = start(self._authority, spec.argv, merge, environments, older, which, more,
-                              checkout=self._checkout)
+            with self._clock("environment"):
+                argv, env = start(self._authority, spec.argv, merge, environments, older, which,
+                                  more, checkout=self._checkout)
         except renewed.NoInstall as exc:
             return CheckResult(name="install", status="failed", detail=_bounded(
                 f"uv cannot install what the merge declares:\n{exc}"),
@@ -290,7 +294,8 @@ class GateRunner:
                 elapsed_s=time.monotonic() - started,
             )
         try:
-            output, _ = process.communicate(timeout=spec.timeout_s)
+            with self._clock("command"):
+                output, _ = process.communicate(timeout=spec.timeout_s)
         except subprocess.TimeoutExpired:
             with_suppress_kill(process.pid)
             partial, _ = process.communicate()
@@ -396,8 +401,17 @@ class GateRunner:
         return words & set[str]().union(*map(left_out.names, self._texts(commit, [
             name.partition(":")[2] for name in files]).values()))
 
+    @contextlib.contextmanager
+    def _clock(self, part: str) -> Iterator[None]:
+        began = time.monotonic()
+        try:
+            yield
+        finally:
+            self._spent[part] += time.monotonic() - began
+
     def _verify(self, context: LeaseContext, candidate: GitSha,
                 tags: str = "") -> MergeEvaluation:
+        began, ran, self._spent = time.monotonic(), self.runs, defaultdict(float)
         prepared = self._authority.prepare_merge(candidate, self.target_ref)
         if isinstance(prepared, AlreadyIntegrated):
             return MergeEvaluation(
@@ -430,6 +444,12 @@ class GateRunner:
             )
         subject = prepared.subject
         checks = self._check(subject.merge_commit, subject, tags)
+        if self._checkout:  # The rest is work with files: the merge, its checkout and a look at it.
+            took = time.monotonic() - began
+            parts = {**self._spent, "files": took - sum(self._spent.values())}
+            checks += (CheckResult(name="time", status="passed", elapsed_s=took, detail=json.dumps(
+                {part: round(seconds, 3) for part, seconds in parts.items()}
+                | {"runs": self.runs - ran})),)
         draft = AttestationDraft(
             action="merge",
             subject=subject,
@@ -555,6 +575,7 @@ class GateRunner:
         """The checks in a copy that they must leave as it is. There the target branch is at the
         commit that this one is compared with."""
         self.runs += 1
+        began, spent, self._spent = time.monotonic(), self._spent, defaultdict(float)
         more: list[tuple[renewed.Place, ...]] = []  # One for each new environment.
         snapshot = check_out(
             self._authority, commit, self.target_ref.removeprefix("refs/heads/"),
@@ -603,6 +624,9 @@ class GateRunner:
                 )
         finally:
             self._authority.discard_snapshot(snapshot)
+            if spent:  # Of a run after the first one only the whole time is of interest.
+                self._spent = spent
+                spent["more"] += time.monotonic() - began
         return _Said(
             tuple(checks), bool(more), tuple(dict.fromkeys(itertools.chain(*more))),
             next((made.needs for made in environments.values() if made.made_by), None), used, ran)

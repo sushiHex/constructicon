@@ -16,6 +16,38 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Where the time of a landing goes, and four faults that crews repaired (#662, #658)
+
+- Each landing says what its time went to: your command, its environment, its files, a further run.
+  `--page` adds it up, with the seconds and the tokens of each crew. The parts and the record explain
+  95% of what a person waits for ten landings with tests of 20 seconds. With tests of no time it is
+  61%, because Python needs over a second to start and to end.
+- After 40 landings the record was the largest part of a short one: the journal proves all its rows
+  again. It still does, but a pure function is asked once for the same values (`once_per_value`).
+  Such a landing took 5.3 seconds and takes 3.5. What the history adds went from 3.6 to 1.6.
+- Six reports went to crews: one writes a test, the other the repair, and the command lands both with
+  the linter, the types, the layers and the tests. Four landed, and three of these needed no change
+  after it. A review found that the one for #658 lost a review that had its result already, when the
+  host failed right after it. That is corrected by hand, with a test. Two are right as far as we can
+  see, but the command held them for a person, because their text looks like that of a test. They are
+  not in this change.
+
+  | Report | Test, repair | Result | Crews | Tokens read, written |
+  | --- | --- | --- | --- | --- |
+  | a merge onto a branch that is not `main` | Sonnet, Sonnet | landed | 45 s | 151 000, 4 300 |
+  | a mark on an old test | Sol, Opus | landed | 296 s | 1 106 000, 8 800 |
+  | files that a killed command leaves | Sonnet, Sol | landed | 384 s | 1 576 000, 10 200 |
+  | #658, a traceback before the refusal | Opus, Sol | landed, then corrected | 311 s | 1 482 000, 17 200 |
+  | no reason with tox | Sol, Sonnet | held | 158 s | 503 000, 5 700 |
+  | `PYTEST_ADDOPTS` names the own folder | Opus, Opus | held | 101 s | 674 000, 10 300 |
+
+- One run for each pair says little about the models. The user's own command took most of the time of
+  each run, not the crews. A first run for #658 proved nothing, because its command named tests that
+  could not run on that computer.
+- Not solved: `test_old = pytest.mark.skip(test_old)` below an old test is no mark on it, so a crew
+  that writes tests can still turn one off in that way. And when the part of the run host that looks
+  for lost runs fails, the source review service still prints a traceback before its closed line.
+
 ## A merge that turns off a test of the other side is refused (#662)
 
 - One branch renames the tests, sets another folder or leaves out a mark. Another one adds a test in

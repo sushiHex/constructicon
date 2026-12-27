@@ -24,6 +24,7 @@ import asyncio
 import contextlib
 import functools
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -34,11 +35,11 @@ import subprocess
 import sys
 import time
 import traceback
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 
@@ -361,6 +362,23 @@ def _row(text: str) -> None:
     print(_cut(_plain(text), shutil.get_terminal_size((100, 24)).columns), flush=True)
 
 
+TOOK = re.compile(r"It took (no time|[\d. hmins]+ for (your|its) .*)\.\s*")  # What _show says.
+
+
+def _parts(spent: Mapping[str, float], took: float | None = None) -> str:
+    """Where the time of a landing went, the longest first. ``took`` is all of it, if known."""
+    runs = int(spent.get("runs", 1)) - 1
+    said = {"command": "your command", "environment": "its environment", "files": "its files",
+            "more": f"your command {runs} more time{'s' * (runs != 1)}", "rest": "its record"}
+    parts = {part: seconds for part, seconds in spent.items() if part in said}
+    if took is not None:
+        parts["rest"] = took - sum(parts.values())
+    return ", ".join(
+        f"{_long(seconds) if seconds >= 10 else f'{seconds:.1f} s'} for {said[part]}"
+        for part, seconds in sorted(parts.items(), key=lambda each: -each[1])
+        if seconds >= 0.05) or "no time"
+
+
 def _show(landing: Landing) -> None:
     """Say what the checks found."""
     # Until the command itself passes, what the other checks after it say helps nobody.
@@ -368,10 +386,12 @@ def _show(landing: Landing) -> None:
     for number, (name, status, detail) in enumerate(landing.checks):
         if name == "environment":  # Its packages come after the first line, for the record.
             print(f"\nNote: {detail.splitlines()[0]}")
-        elif number and not passed:
+        elif number and not passed and name != "time":
             continue
         elif status != "passed":
             print(f"\n{name}: {status}\n{detail.strip()}")
+        elif number and name == "time":  # The first one is the command, whatever its name is.
+            print(f"\nIt took {_parts(json.loads(detail))}.")
         elif name != "changed-files":
             print()
             _row(_short(name, status, detail))
@@ -403,7 +423,8 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
             repair = "make the command run what is named above there, or turn it off there, commit"
         elif status == "passed" and "snapshot-integrity" in (each[0] for each in landing.checks):
             repair = ("run uv lock in the folder of uv.lock, commit"
-                      if re.search(r"['/]uv\.lock'", landing.checks[-1][2]) else
+                      if any(name == "snapshot-integrity" and re.search(r"['/]uv\.lock'", detail)
+                             for name, _, detail in landing.checks) else
                       "let the command change no committed file, and name in .gitignore what it "
                       "makes in the project's folder, commit")
         if merge and landing.outcome == "refused" and status == "failed" and name != "packages":
@@ -632,6 +653,7 @@ class Entry:
     took: float | None = None  # Seconds, if the journal has its end.
     command: str = ""  # As it was typed, if it ran.
     target: str = ""
+    spent: Mapping[str, float] = field(default_factory=dict)  # Seconds, by what they went to.
 
 
 # It checks all its runs when it opens. There are two: of the landings, and of the crews.
@@ -651,9 +673,13 @@ def _held(folder: Path, clean: bool = False) -> list[tuple[float, str]]:
     for path in folder.glob("*-*"):
         with contextlib.suppress(OSError):  # It can go at any moment.
             since = path.stat().st_mtime
-            if claim := lock_file(path):
-                claim.close()
-                if clean:
+            if claim := lock_file(path, create=False):
+                with claim:
+                    # POSIX allows unlink under the lock. A previous sweep may already
+                    # have unlinked this inode before we acquired its lock.
+                    if clean and os.name != "nt" and os.fstat(claim.fileno()).st_nlink:
+                        path.unlink()
+                if clean and os.name == "nt":  # An open handle prevents unlink on Windows.
                     path.unlink()
             else:
                 held.append((since, path.name))
@@ -684,12 +710,15 @@ _DOING = {"fix/test": "writes or proves a test", "repair/mend": "repairs it",
           "repair/land": "is tested or waits"}
 
 
+LOST = "The crews cannot be read: repair.db in the state folder is damaged."
+
+
 def _crews(state: Path) -> tuple[list[Crew], str]:
     """The crews at work, or why they cannot be read. That must not hide the landings."""
     try:
         return _at_work(state), ""
     except (ConstructiconError, sqlite3.Error):
-        return [], "The crews cannot be read: repair.db in the state folder is damaged."
+        return [], LOST
 
 
 def _at_work(state: Path) -> list[Crew]:
@@ -721,13 +750,58 @@ def _at_work(state: Path) -> list[Crew]:
     return crews
 
 
+@dataclass(frozen=True)
+class Repair:
+    """A finished run with crews, as --page shows it."""
+
+    branch: str
+    began: datetime
+    landed: bool
+    took: float
+    shifts: tuple[Mapping[str, Any], ...]  # As ``repair.Shift``, one for each crew that worked.
+
+    @property
+    def used(self) -> str:
+        """Where its time went, and its tokens."""
+        crews, read, cached, wrote = (sum(shift[part] or 0 for shift in self.shifts)
+                                      for part in ("seconds", "read", "cached", "wrote"))
+        known = all(shift["read"] is not None for shift in self.shifts)
+        return (f"{_long(crews)} for {len(self.shifts)} crew{'s' * (len(self.shifts) != 1)}, "
+                f"{_long(self.took - crews)} for what tests their work" + (
+                    f". They read {read:,} tokens, {cached:,} of these from a cache, and wrote "
+                    f"{wrote:,}" if known else ""))
+
+
+def _repairs(state: Path, known: dict[str, Any]) -> list[Repair]:
+    """Every run with crews that ended, the newest last. ``known`` keeps them."""
+    if not (state / "repair.db").exists():
+        return []
+    journal = _journal(state / "repair.db")
+    with journal.reading():
+        for run in journal.run_records(limit=sys.maxsize):
+            if run.run_id in known or run.status in (RunStatus.PENDING, RunStatus.RUNNING):
+                continue
+            work, ended = (journal.run_inputs(run.run_id) or {}).get("work", {}), run.created_at
+            for event in journal.events(run.run_id, limit=sys.maxsize):
+                ended = event.created_at
+                if event.kind == "NodeCompleted" and event.path and (
+                        done := journal.checkpoint(run.run_id, event.path)):
+                    work = next((it.payload for it in done.outputs.values()
+                                 if isinstance(it.payload, dict) and "branch" in it.payload), work)
+            known[run.run_id] = Repair(
+                work["branch"], run.created_at.astimezone(), work.get("code") == 0,
+                (ended - run.created_at).total_seconds(), tuple(work["shifts"]),
+            ) if work.get("shifts") else None  # Runs of an older version have none.
+    return [each for each in known.values() if isinstance(each, Repair)]
+
+
 def _long(seconds: float) -> str:
     whole = max(int(seconds), 0)
     return (f"{whole} s" if whole < 60 else f"{whole // 60} min" if whole < 3600 else
             f"{whole // 3600} h {whole % 3600 // 60} min")
 
 
-def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
+def _entries(repo: Path, state: Path, known: dict[str, Any],
              ) -> tuple[list[Entry], dict[str, tuple[str, str]], float | None, dict[str, str]]:
     """Every landing, the newest last, then what waits for the lane. With them the words of
     _take, since when somebody has the lane, and the references. This changes nothing, except
@@ -742,7 +816,7 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
     def recorded(run: RunRecord) -> dict[str, Any]:
         """The inputs and outputs of a run by their names, when it ended, and why it failed."""
         if run.run_id in known:
-            return known[run.run_id]
+            return cast(dict[str, Any], known[run.run_id])
         made = dict(journal.run_inputs(run.run_id) or {})
         made.pop("tags", None)  # They can be many.
         for event in journal.events(run.run_id, limit=sys.maxsize):
@@ -795,12 +869,14 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
     entries, landed = [], set()
     for run, made in zip(runs, found, strict=True):
         verdict, why, command, target = "nothing decided", made.get("failure", ""), "", ""
+        spent: dict[str, float] = {}
         if run in begun:
             verdict = "interrupted"
         elif "landing" in made:
             landing = Landing.model_validate(made["landing"])
             bad = [check for check in landing.checks if check[1] != "passed"]
             why = "".join(_short(*check) for check in (bad or landing.checks)[:1])
+            spent = next((json.loads(it[2]) for it in landing.checks[1:] if it[0] == "time"), {})
             target = (made["evaluation"]["subject"] or {}).get("target_ref", "")
             command = "".join(name for name, *_ in landing.checks[:1] if name not in (
                 "already-integrated", "merge-conflict", "packages", "install"))
@@ -815,7 +891,7 @@ def _entries(repo: Path, state: Path, known: dict[str, dict[str, Any]],
             verdict = "running"
         entries.append(entry(
             verdict, str(made["candidate"]), run.created_at, why=why, command=command,
-            target=target, took=None if run in begun else (
+            target=target, spent=spent, took=None if run in begun else (
                 made["ended"] - run.created_at).total_seconds()))
     # In a new clone only the proofs know what landed. Nobody dropped what is not there yet.
     for commit, (branch, at, why, _, candidate) in proofs.items():

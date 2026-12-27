@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import functools
 import itertools
+import json
 import os
 import re
 import signal
@@ -86,6 +87,15 @@ TESTED = re.compile(
 SAME = re.compile(r"(?i)(type|with) the same command( with --why after the branch)?( again)?\.?$")
 
 
+class Shift(BaseModel, frozen=True):
+    """What one crew took. Only Claude Code and Codex say how many tokens."""
+
+    seconds: float
+    read: int | None = None
+    cached: int | None = None  # Of those that it read.
+    wrote: int | None = None
+
+
 class Work(BaseModel, frozen=True):
     """What goes around: the task, the refused commit, and what was decided about it."""
 
@@ -99,7 +109,7 @@ class Work(BaseModel, frozen=True):
     report: str = ""  # With --fix: what is wrong, for both crews.
     test: str = ""  # The crew that writes a test of it.
     refusal: str = ""
-    seconds: float = 0.0
+    shifts: tuple[Shift, ...] = ()  # Of each crew that worked.
     printed: str = ""
     code: int | None = None  # The exit code, when nothing more is to do.
 
@@ -126,7 +136,9 @@ class Work(BaseModel, frozen=True):
                 text = SAME.sub(lambda same: f"{same[1]}: " + self.typed(
                     name, *["--why"] * bool(same[2])), _text(line).replace(self.commit, name))
                 print(text, end="", flush=True)
-                said += text
+                # The time is no reason, and with it no two refusals would be the same.
+                if not land.TOOK.fullmatch(text):
+                    said += text
             code = process.wait()
         except BaseException:
             if os.name == "nt":  # There, Ctrl+C reached it too, and it stops its command.
@@ -230,7 +242,12 @@ def _at_work(state: Path, run_id: RunId) -> Iterator[None]:
     crew is at work, and no longer when this process dies."""
     (state / "crews").mkdir(exist_ok=True)
     path = state / "crews" / run_id
-    while not (claim := git.lock_file(path)):  # A reader can have it for a moment.
+    while True:
+        if claim := git.lock_file(path):
+            # A sweep can unlink the marker between opening it and taking its lock.
+            if os.name == "nt" or os.fstat(claim.fileno()).st_nlink:
+                break
+            claim.close()
         time.sleep(0.05)
     try:
         with claim:
@@ -249,6 +266,24 @@ def _room(state: Path) -> Iterator[Path]:
             with held, land._place(state.with_name(name)) as place:
                 yield place
             return
+
+
+def _shift(seconds: float, printed: str) -> Shift:
+    """Add up the tokens that the crew's program says it used, one JSON object to a line."""
+    found = []
+    for line in map(str.strip, printed.splitlines()):
+        with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
+            said = json.loads(line) if line.startswith("{") else {}
+            used = said["usage"] if said.get("type") in ("result", "turn.completed") else {}
+            hit = used.get("cached_input_tokens", used.get("cache_read_input_tokens", 0))
+            # Claude Code counts what comes from a cache, or goes to it, beside the other input.
+            beside = hit + used.get("cache_creation_input_tokens", 0) if (
+                "cache_read_input_tokens" in used) else 0
+            counts = used["input_tokens"] + beside, hit, used["output_tokens"]
+            if all(type(count) is int and count >= 0 for count in counts):
+                found.append(counts)
+    return Shift(seconds=seconds, **dict(zip(
+        ("read", "cached", "wrote"), map(sum, zip(*found, strict=True)), strict=False)))
 
 
 def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha, crew: str,
@@ -289,7 +324,8 @@ def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha,
             process.wait()
         seconds = time.monotonic() - began
         out.seek(0)
-        printed = _bounded(_text(out.read()))
+        printed = _text(out.read())
+        shift, printed = _shift(seconds, printed), _bounded(printed)
         lines = [line for line in printed.splitlines() if line.strip()][-15:] or ["(nothing)"]
         print(f"The crew worked for {seconds:.0f} s. Its last lines:", *lines, sep="\n    ",
               flush=True)
@@ -299,7 +335,8 @@ def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha,
                 tree = checkout.tree()
             except ContractViolation as exc:  # Such as a file that this user cannot read.
                 left = f"Git cannot add what the crew left: {'; '.join(str(exc).splitlines())}"
-    return work.model_copy(update={"seconds": seconds, "printed": printed}), tree, left or (
+    done = {"shifts": (*work.shifts, shift), "printed": printed}
+    return work.model_copy(update=done), tree, left or (
         f"the crew was stopped after {CREW_TIMEOUT_S / 60:g} minutes" if code is None else
         f"the crew ended with exit code {code}" if code else
         "the crew changed nothing" if tree == same else "")
@@ -407,11 +444,12 @@ def decide(recipe: Callable[[Constructicon], Graph], begin: Callable[[Work], Wor
             signal.signal(number, land._interrupt)
     ours = False
     try:
+        state = Path(work.state)
+        land._held(state / "crews", clean=True)
         work = begin(work)
         if work.code is not None:
             return work.code
         ours = True  # From here on, only this command makes its branches.
-        state = Path(work.state)
         system = Constructicon(journal=SqliteJournal(state / "repair.db"))
         with _at_work(state, run_id := RunId(f"run-{uuid.uuid4().hex}")):
             result = asyncio.run(system._start_direct(recipe(system), {

@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from constructicon.api import land_page
+from constructicon.api import land, land_page
 from constructicon.substrate.git.authority import lock_file
 from tests.e2e.test_land import CHECK, START, Shop, shop  # noqa: F401
 from tests.e2e.test_land_repair import FITS, SHOWS, crew, two
@@ -96,7 +96,9 @@ def test_the_page_says_the_same_as_the_list(shop: Shop, tmp_path: Path) -> None:
             assert "<h1>2 branches were refused and 1 landing waits for you.</h1>" in page
             # Whatever a name, a subject or an output says, the page has only its own script.
             assert page.count("<script") == page.count("</script") == 1
-            _, subject, why, _, todo = cards(page)["basket"]
+            _, subject, why, when, todo = cards(page)["basket"]
+            assert re.search(r", took \d+ \w+: [\d.]+ \w+ for [a-z ,.0-9]+$", when)
+            assert page.count("<p>1 landed, in ") == 1, page
             assert subject == SCRIPT and why.endswith(f": failed: why: {SCRIPT}")
             assert todo.startswith("constructicon-land basket --why -- "), todo
             waits = shop.git("rev-parse", "refs/constructicon/main")
@@ -268,7 +270,23 @@ def test_a_crew_that_writes_a_test_is_at_work_too(
         done.touch()
 
 
-def test_the_page_opens_nothing_for_a_crew_that_is_dead(shop: Shop) -> None:  # noqa: F811
+@pytest.mark.parametrize(("spent", "took", "said"), [
+    ({"runs": 1, "command": 90, "environment": 5.2, "files": 0.4}, None,
+     "1 min for your command, 5.2 s for its environment, 0.4 s for its files"),
+    ({"runs": 2, "command": 3, "environment": 1, "files": 1, "more": 70}, 77,
+     "1 min for your command 1 more time, 3.0 s for your command, 1.0 s for its environment, "
+     "1.0 s for its files, 2.0 s for its record"),
+    ({"runs": 4, "more": 9.94}, 10, "9.9 s for your command 3 more times, 0.1 s for its record"),
+    ({"runs": 1, "command": 0.01}, None, "no time"),
+])
+def test_the_longest_part_comes_first(
+        spent: dict[str, float], took: float | None, said: str) -> None:
+    parts = land._parts(spent, took)
+    assert sorted(parts.split(", ")) == sorted(said.split(", "))
+    assert parts.split(", ")[0] == said.split(", ")[0]
+
+
+def test_a_damaged_record_of_the_crews_hides_no_landing(shop: Shop) -> None:  # noqa: F811
     assert shop.land("cents", sys.executable, "-c", "").returncode == 0
     state, = shop.root.glob(".constructicon/land/*")
     known = dict[str, dict[str, Any]]()
@@ -277,15 +295,17 @@ def test_the_page_opens_nothing_for_a_crew_that_is_dead(shop: Shop) -> None:  # 
         return re.sub(r'data-read="\d+"| at \d\d:\d\d:\d\d|, \d+ \w+ ago', "",
                       land_page._page(shop.repo, state, known))
 
-    before = page()
-    (state / "repair.db").write_bytes(b"not a database")  # An old one is not read either.
+    before, lost = page(), "The crews cannot be read: repair.db"
+    assert lost not in before
+    (state / "repair.db").write_bytes(b"not a database")
     (state / "crews").mkdir()
     (state / "crews" / "run-dead").write_bytes(b"")
-    assert page() == before and shop.listed().count("crew") == 0
+    assert lost in page() and cards(page()) == cards(before)
+    assert shop.listed().count("crew") == 0  # The list names only the crews at work.
     claim = lock_file(state / "crews" / "run-live")  # Now a crew is at work.
     assert claim
     with claim:
-        said, lost = shop.listed(), "The crews cannot be read: repair.db"
+        said = shop.listed()
         assert said.index("git merge --ff-only") < said.index(lost), said
         assert lost in page()
 

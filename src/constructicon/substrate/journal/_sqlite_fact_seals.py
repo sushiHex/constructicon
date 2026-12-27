@@ -8,10 +8,12 @@ again.
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import sqlite3
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from constructicon.core.errors import JournalDamaged
 from constructicon.core.identity import Digest, digest
@@ -19,6 +21,28 @@ from constructicon.substrate.journal._sqlite_base import (
     _durable_digest,
     _durable_text,
 )
+
+_Scalar = TypeVar("_Scalar", str, int, "str | None")
+
+
+def once_per_value(function: Callable[..., _Scalar]) -> Callable[..., _Scalar]:
+    """Ask a pure function once for the same exact values, for as long as the process lives.
+
+    This remembers nothing about a store. A caller reads its rows again each time, and other bytes
+    are another question, so no write or damage can make an answer old. The function must depend on
+    its arguments alone, and return a scalar. Only a digest of the values is kept.
+    """
+
+    known: dict[bytes, _Scalar] = {}
+
+    @functools.wraps(function)
+    def ask(*values: object) -> _Scalar:
+        key = hashlib.sha256(repr(values).encode()).digest()
+        if key not in known:
+            known[key] = function(*values)
+        return known[key]
+
+    return ask
 
 
 @dataclass(frozen=True)

@@ -829,17 +829,19 @@ class GitWorkspaceCapability:
             self._authority.delete_ref_cas(candidate_ref, current)
 
 
-def lock_file(path: Path) -> IO[bytes] | None:
+def lock_file(path: Path, *, create: bool = True) -> IO[bytes] | None:
     """Hold a file's lock until it is closed; None while another process holds it.
 
     The operating system drops a lock with its last holder, so a dead owner
     cannot keep it and a reused process id cannot pass for a live one.
+    With create=False, a missing file raises FileNotFoundError.
     """
-    claim = path.open("ab")
+    claim = path.open("ab" if create else "r+b")
     try:
         if sys.platform == "win32":
             import msvcrt
 
+            claim.seek(0, os.SEEK_END)  # Match the position of an append-mode handle.
             msvcrt.locking(claim.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
