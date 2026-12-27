@@ -266,6 +266,33 @@ def test_a_good_change_runs_its_tests_and_then_the_whole_suite(
     assert "test_old" not in out.split("-- shard ")[0], out
 
 
+def test_the_changed_tests_of_a_merge_are_those_that_differ_from_its_first_parent(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
+) -> None:
+    _git(project, "init", "-b", "main")
+    _git(project, "add", ".")
+    _git(project, "commit", "-m", "base")
+    # The target is not `main`, and it has a test that `main` does not have.
+    _git(project, "checkout", "-b", "develop")
+    (project / "tests" / "test_theirs.py").write_text("def test_theirs(): pass\n",
+                                                      encoding="utf-8")
+    _git(project, "add", ".")
+    _git(project, "commit", "-m", "theirs")
+    _git(project, "checkout", "-b", "work")
+    (project / "tests" / "test_ours.py").write_text("def test_ours(): pass\n", encoding="utf-8")
+    _git(project, "add", ".")
+    _git(project, "commit", "-m", "ours")
+    # As a landing does: HEAD is the merge, and `develop` stays where it was before it.
+    _git(project, "checkout", "--detach", "develop")
+    _git(project, "merge", "--no-ff", "-m", "merge", "work")
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PYTHONPATH", str(project / "src"))
+    monkeypatch.setenv("PYTEST_ADDOPTS", "")
+    _verify._refuse_early((*PYTEST, "-q"), [], None)
+    out = capfd.readouterr().out
+    assert "-q tests/test_ours.py::test_ours\n" in out, out
+
+
 def test_a_changed_sample_that_is_no_python_has_no_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
