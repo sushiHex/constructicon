@@ -1,0 +1,79 @@
+{
+  "note": "One side stops to need money, a project in a folder of the same repository, and the other starts to use it in a test. There is no lock file. A new environment has only what the project needs, but the developer still has it.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'money'",
+  "files": {
+    "pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = [\"money\"]",
+      "",
+      "[tool.setuptools]",
+      "py-modules = []",
+      "",
+      "[tool.uv.sources]",
+      "money = { path = \"parts/money\" }"
+    ],
+    "parts/money/pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"money\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\""
+    ],
+    "parts/money/money.py": [
+      "def text(cents):",
+      "    return f\"{cents / 100:.2f}\""
+    ],
+    "tests/test_name.py": [
+      "def test_name():",
+      "    assert \"shop\".title() == \"Shop\""
+    ]
+  },
+  "first": {
+    "pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = []",
+      "",
+      "[tool.setuptools]",
+      "py-modules = []",
+      "",
+      "[tool.uv.sources]",
+      "money = { path = \"parts/money\" }"
+    ]
+  },
+  "second": {
+    "tests/test_total.py": [
+      "import money",
+      "",
+      "",
+      "def test_total():",
+      "    assert money.text(600) == \"6.00\""
+    ]
+  },
+  "repair": {
+    "tests/test_total.py": [
+      "def test_total():",
+      "    assert f\"{600 / 100:.2f}\" == \"6.00\""
+    ]
+  },
+  "setup": [["uv", "pip", "install", "-q", "-e", "."]],
+  "command": ["python", "-m", "pytest", "-q"]
+}
