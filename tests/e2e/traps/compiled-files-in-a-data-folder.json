@@ -1,0 +1,62 @@
+{
+  "note": "One side puts a module into the folder of the shelves, and the other adds a test that each folder there has a price. In a clone Python keeps the compiled module in a new folder __pycache__ there, which has no price.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "['__pycache__'] == []",
+  "files": {
+    ".gitignore": [
+      "__pycache__/",
+      ".pytest_cache/",
+      ".venv/"
+    ],
+    "requirements.txt": ["pytest"],
+    "shelves/coffee/price.txt": ["5"],
+    "shelves/tea/price.txt": ["3"],
+    "test_tea.py": [
+      "from pathlib import Path",
+      "",
+      "",
+      "def test_tea():",
+      "    assert int(Path(\"shelves/tea/price.txt\").read_text()) == 3"
+    ]
+  },
+  "first": {
+    "shelves/__init__.py": [
+      "from pathlib import Path",
+      "",
+      "",
+      "def price(name):",
+      "    return int((Path(__file__).parent / name / \"price.txt\").read_text())"
+    ],
+    "test_price.py": [
+      "from shelves import price",
+      "",
+      "",
+      "def test_price():",
+      "    assert price(\"coffee\") == 5"
+    ]
+  },
+  "second": {
+    "test_shelves.py": [
+      "from pathlib import Path",
+      "",
+      "",
+      "def test_each_shelf_has_a_price():",
+      "    shelves = [place for place in Path(\"shelves\").iterdir() if place.is_dir()]",
+      "    assert [place.name for place in shelves if not (place / \"price.txt\").exists()] == []"
+    ]
+  },
+  "repair": {
+    "test_shelves.py": [
+      "from pathlib import Path",
+      "",
+      "",
+      "def test_each_shelf_has_a_price():",
+      "    shelves = [place for place in Path(\"shelves\").iterdir()",
+      "               if place.is_dir() and place.name != \"__pycache__\"]",
+      "    assert [place.name for place in shelves if not (place / \"price.txt\").exists()] == []"
+    ]
+  },
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt"]],
+  "command": ["python", "-m", "pytest", "-q"]
+}
