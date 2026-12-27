@@ -16,6 +16,52 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The command finds its own faults, and each landing leaves a proof (#662)
+
+- An old failure in `main` no longer hides a new one. When `main` fails in a new environment too, the
+  comparison finds which of the caller's packages it needs, and the merge gets only these. Before, it
+  got all of them. The search ends after an hour, and then the merge is refused.
+- Dropped work no longer comes back with a branch that had merged its landing. The answer names it.
+  A branch that merged the other branch itself still brings it.
+- An extra, a group or a requirements file that is new in the merge counts, and so does a newer
+  `requires-python`. The owner agreed that a good merge may land when the project's own files state
+  what it needs. Of the nine that were refused, two land. Seven are still refused, for six causes.
+  Each cause is a row now, and its answer is marked as wrong.
+- The scoreboard has 59 rows, 28 of them new. No broken merge lands, on Linux and on Windows. Of the
+  46 merges that agents had made against the last version, the 17 broken ones are refused, 22 good
+  ones land, and the 7 good ones are refused.
+- `--fix` was used on this command. One crew wrote a broken merge that lands, with its good twin, as a
+  row. A second crew repaired the command, and the released command, not the new one, decided:
+
+  | Hunt | Crews | Result | Minutes | Tokens in, of them cached | Tokens out |
+  | --- | --- | --- | --- | --- | --- |
+  | folder projects | Sonnet, Opus | landed | 27 | 0.48 M, 0.34 M | 18 k |
+  | how a command starts | Opus, Opus | landed | 13 | 1.28 M, 1.03 M | 23 k |
+  | tests that skip themselves | Opus, Sol | landed | 12 | 1.11 M, 0.97 M | 8 k |
+  | the caller's packages | Opus, Sol | the repair changed a test, so a person had to look | 30 | 2.32 M, 2.18 M | 13 k |
+  | lock files | Opus, Sonnet | the second crew left it to a person | 17 | 0.78 M, 0.63 M | 14 k |
+
+- So three of six faults that crews found landed as the crews left them. The sixth hunt was stopped
+  when the computer had no memory left. The three that did not land were repaired by hand. One more
+  find was no fault, and two more faults came from a review.
+- Landed is not finished. The first repair was made shorter afterwards. The second had a line that
+  the linter refuses, and refused a repository that has committed its `__pycache__`, because the
+  hunts ran neither the linter nor that case.
+- Each landing leaves a Git tag under `refs/proofs/`, with the command, its last line and the
+  packages. After a fetch, `--list` says without a network if a proof names the newest commit of
+  `main`, or only the same files, or neither. It is a record and not a signature.
+- Ten steps of this change landed with it one after the other. A new clone without a network
+  confirmed all ten. It did not confirm a commit with one more line, also not when a proof of ours
+  had the name of that commit.
+- The Windows and macOS jobs run their landing tests in parts. The whole run takes 19 minutes, and
+  took 52.
+- This closes two points of the entries below: what the comparison did not know, and that no answer
+  named the Python of the new environment.
+- Not solved: a package that only the metadata of another one mentions is not found, so such a merge
+  is refused. When `main` needs either one package or two others, the search can pick the two. A new
+  proof of the same commit replaces the older one. Nobody compares which tests ran here and in a new
+  clone, only whether they passed.
+
 ## Five agents used the README in projects that they did not know (#662)
 
 - svcs, cleo, MechanicalSoup, pypistats and funcy, each on Linux in a new account with uv, Git and
