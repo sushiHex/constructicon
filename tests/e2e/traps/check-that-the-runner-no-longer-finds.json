@@ -1,0 +1,38 @@
+{
+  "note": "The project's own checks.py runs every file that matches a pattern. One side changes the prices to cents, changes the pattern and renames its check, and the other adds a check in dollars under the old name. The program does not run that check, which expects 6 and gets 600.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "test_receipt.py",
+  "files": {
+    "price.py": ["TEA = 3"],
+    "checks.py": [
+      "import runpy",
+      "from pathlib import Path",
+      "",
+      "for file in Path().glob(\"test_*.py\"):",
+      "    runpy.run_path(str(file))"
+    ],
+    "test_price.py": ["from price import TEA", "", "assert TEA > 0"]
+  },
+  "first": {
+    "price.py": ["TEA = 300  # cents"],
+    "checks.py": [
+      "import runpy",
+      "from pathlib import Path",
+      "",
+      "for file in Path().glob(\"check_*.py\"):",
+      "    runpy.run_path(str(file))"
+    ],
+    "test_price.py": null,
+    "check_price.py": ["from price import TEA", "", "assert TEA > 0"]
+  },
+  "second": {
+    "test_receipt.py": ["from price import TEA", "", "assert 2 * TEA == 6"]
+  },
+  "repair": {
+    "test_receipt.py": null,
+    "check_receipt.py": ["from price import TEA", "", "assert 2 * TEA == 600"]
+  },
+  "command": ["python", "checks.py"],
+  "shows": ["python", "test_receipt.py"]
+}

@@ -1,0 +1,64 @@
+{
+  "note": "One side changes the prices to cents and tells pytest to expect that slow tests fail, without running them, and the other adds a slow test in dollars. Pytest calls that test an expected failure, and it expects 6 and gets 600.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "test_two_teas",
+  "files": {
+    "price.py": [
+      "TEA = 3"
+    ],
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "first": {
+    "price.py": [
+      "TEA = 300  # cents"
+    ],
+    "conftest.py": [
+      "import pytest",
+      "",
+      "",
+      "def pytest_collection_modifyitems(items):",
+      "    for item in items:",
+      "        if item.path.parent.name == 'slow':",
+      "            item.add_marker(pytest.mark.xfail(run=False, reason='too slow'))"
+    ]
+  },
+  "second": {
+    "slow/test_receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * TEA == 6"
+    ]
+  },
+  "repair": {
+    "slow/test_receipt.py": null,
+    "test_two.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_good():",
+      "    assert 2 * TEA == 600"
+    ]
+  },
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "shows": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--runxfail"
+  ]
+}

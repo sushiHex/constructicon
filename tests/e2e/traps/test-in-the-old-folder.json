@@ -1,0 +1,49 @@
+{
+  "note": "One side changes the prices to cents, moves the tests from the folder of the code to the folder tests and sets testpaths, and the other adds a test in dollars beside the code. Pytest does not look there any more, and that test expects 6 and gets 600.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "shop/test_receipt.py",
+  "files": {
+    "shop/price.py": ["TEA = 3"],
+    "shop/test_price.py": [
+      "from shop.price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "first": {
+    "shop/price.py": ["TEA = 300  # cents"],
+    "pytest.ini": ["[pytest]", "testpaths = tests"],
+    "shop/test_price.py": null,
+    "tests/test_price.py": [
+      "from shop.price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "second": {
+    "shop/test_receipt.py": [
+      "from shop.price import TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * TEA == 6"
+    ]
+  },
+  "repair": {
+    "shop/test_receipt.py": null,
+    "tests/test_receipt.py": [
+      "from shop.price import TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * TEA == 600"
+    ]
+  },
+  "command": ["python", "-m", "pytest", "-q"],
+  "shows": ["python", "-m", "pytest", "-q", "shop/test_receipt.py"]
+}

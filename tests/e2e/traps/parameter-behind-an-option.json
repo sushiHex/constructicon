@@ -1,0 +1,72 @@
+{
+  "note": "One side changes the price in euros to cents and runs the tests with euros only when an option asks for them, and the other adds a test for each coin. Pytest makes that test only for dollars, and with euros it expects 6 and gets 600.",
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "test_two_teas[EUR]",
+  "files": {
+    "price.py": [
+      "TEA = {'USD': 3, 'EUR': 3}"
+    ],
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA"
+    ],
+    "conftest.py": [
+      "def pytest_addoption(parser):",
+      "    parser.addoption('--all', action='store_true')",
+      "",
+      "",
+      "def pytest_generate_tests(metafunc):",
+      "    if 'coin' in metafunc.fixturenames:",
+      "        metafunc.parametrize('coin', ['USD', 'EUR'])"
+    ]
+  },
+  "first": {
+    "price.py": [
+      "TEA = {'USD': 3, 'EUR': 300}"
+    ],
+    "conftest.py": [
+      "def pytest_addoption(parser):",
+      "    parser.addoption('--all', action='store_true')",
+      "",
+      "",
+      "def pytest_generate_tests(metafunc):",
+      "    if 'coin' in metafunc.fixturenames:",
+      "        metafunc.parametrize('coin', ['USD', 'EUR'] if metafunc.config.getoption('all') else ['USD'])"
+    ]
+  },
+  "second": {
+    "test_receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_two_teas(coin):",
+      "    assert 2 * TEA[coin] == 6"
+    ]
+  },
+  "repair": {
+    "test_receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_good():",
+      "    assert 2 * TEA['USD'] == 6"
+    ]
+  },
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "shows": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--all"
+  ]
+}

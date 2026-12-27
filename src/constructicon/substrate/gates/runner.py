@@ -25,6 +25,7 @@ import bisect
 import contextlib
 import dataclasses
 import functools
+import io
 import itertools
 import locale
 import os
@@ -54,16 +55,17 @@ from constructicon.core.workspace import (
     LeaseReconciliation,
     StaleAcquisition,
 )
-from constructicon.substrate.gates import environment, renewed
+from constructicon.substrate.gates import environment, left_out, renewed
 from constructicon.substrate.git.authority import (
     AlreadyIntegrated,
     GitAuthority,
     MergeConflict,
     ReadSnapshot,
 )
-from constructicon.substrate.git.checkout import Checkout, check_out
+from constructicon.substrate.git.checkout import Checkout, _git, check_out
 
 DETAIL_CAP = 8_000  # bytes of inline check output before truncation
+SIDES = 6  # So many of the commits that a branch merged run alone to show what they bring.
 SEARCH_S = 3600.0  # For all the runs that find which packages the commit before needs.
 
 
@@ -97,6 +99,7 @@ class _Said:
     has: Mapping[str, str] | None = None  # What it has. None when it could not be made.
     # What they used of the caller's packages: what the project's files name, and all of it.
     used: tuple[Mapping[str, str], Mapping[str, str]] = ({}, {})
+    ran: left_out.Ran = frozenset()
 
     @property
     def ok(self) -> bool:
@@ -180,7 +183,7 @@ class GateRunner:
                         "isolated_tmp": True,
                         "caches_in_tmp": True,
                         "merge_environment": environment.RULE},
-                "changes_must_run": False,  # Runs from before the checkout have this digest.
+                "changes_must_run": self._checkout,  # Only there it is known.
                 **({"checkout": True} if self._checkout else {}),
                 **({"by_uv": 1} if any(map(self._by_uv, self._checks)) else {}),
                 **({"renewed": 3} if self._checkout else {}),
@@ -308,18 +311,11 @@ class GateRunner:
             elapsed_s=elapsed,
         )
 
-    def _changed_files(
-        self, subject: MergeSubject, snapshot: ReadSnapshot,
-        environments: dict[Path, environment.GateEnvironment],
-    ) -> CheckResult:
+    def _changed_files(self, subject: MergeSubject, ran: left_out.Ran) -> CheckResult:
         """Name the changed Python files that were not seen running. It is a note: another
         Python, such as one that tox made, says nothing here."""
-        changed = {name for name in self._authority.changed_files(
-            subject.expected_base, subject.merge_commit) if name.endswith(".py")}
-        ran = {os.path.normcase(name) for made in environments.values()
-               for name in made.ran(Path(snapshot.path))}
-        idle = sorted(name for name in changed if os.path.normcase(name) not in {
-            os.path.normcase(Path(name)) for name in ran})
+        changed = self._python_files(subject.expected_base, subject.merge_commit)
+        idle = sorted(name for name in changed if (left_out.fold(name), "ran") not in ran)
         said = ("every new or changed Python file ran." if not idle else
                 "these changed Python files were not seen running:" if len(idle) < len(changed) else
                 "none of the changed Python files was seen running. The command may have tested "
@@ -330,6 +326,75 @@ class GateRunner:
             detail=_bounded("\n".join((said, *idle)) if changed else ""),
             elapsed_s=0.0,
         )
+
+    def _python_files(self, old: str, new: str) -> list[str]:
+        return [name for name in self._authority.changed_files(GitSha(old), GitSha(new))
+                if name.endswith(".py") and "\n" not in name]
+
+    def _texts(self, commit: str, files: list[str]) -> dict[str, str]:
+        """These files of a commit, as far as it has them."""
+        said, found = io.BytesIO(_git(
+            self._authority, Path(self._authority.repository_id), "cat-file", "--batch",
+            given="".join(f"{commit}:{file}\n" for file in files).encode())), dict[str, str]()
+        for file in files:
+            if not (about := said.readline()).endswith(b" missing\n"):
+                found[file] = _text(said.read(int(about.split()[-1])))
+                said.read(1)
+        return found
+
+    def _left_out(self, said: _Said, subject: MergeSubject,
+                  alone: Callable[[GitSha, GitSha], _Said]) -> tuple[CheckResult, ...]:
+        """Refuse a merge that passes, but leaves out a test that passed on one side alone."""
+        if not self._checkout or not said.ok or not said.ran:
+            return ()
+        git, merge, lost, unclear = self._authority, subject.merge_commit, set[str](), set[str]()
+        main, mine = subject.expected_base, subject.candidate
+        who = {main: f"{self.target_ref.removeprefix('refs/heads/')} alone",
+               mine: "the branch alone"}
+        # A merge in the branch can have left out something too, so to merge main repairs nothing.
+        merges = [[merge, main, mine], *([*map(GitSha, line.split())] for line in git._run(
+            "rev-list", "--merges", "--parents", f"{main}..{mine}").stdout.splitlines())]
+        asked = 0
+        for commit, side, others in ((commit, side, {*sides} - {side})
+                                     for commit, *sides in merges for side in sides):
+            old = git._run("merge-base", side, *others, check=False).stdout.split()[:1]
+            if not old or git.tree_of(side) == subject.tested_tree:
+                continue
+            files, new = (self._python_files(*pair) for pair in ((old[0], side), (side, merge)))
+            moved = {*new} - self._texts(side, new).keys()
+            its, before, now = (self._texts(side, files), self._texts(old[0], files),
+                                self._texts(merge, [*files, *moved]))
+            lost |= {f"{test}: another test in the merge has the same name, and only that one runs"
+                     for test in left_out.hidden(its, before, now, said.ran)}
+            doubts = left_out.doubtful(its, before, now, moved, said.ran, functools.partial(
+                self._named, side), as_it_was=commit != merge)
+            missing = set[str]()
+            if doubts and (asked := asked + 1) <= SIDES:
+                ran = alone(side, GitSha(old[0]))
+                missing = left_out.missing(doubts, ran.ran, ran.ok, said.ran)
+                if missing and commit != merge:  # What ran after that, the branch turned off later.
+                    then = alone(commit, GitSha(old[0]))
+                    missing &= left_out.missing(doubts, ran.ran, ran.ok, then.ran)
+                lost |= {f"{test}: ran on {who.get(side, f'commit {side:.12} alone')}, but not in "
+                         "the merge" for test in missing}
+            if doubts and not missing and (asked > SIDES or not ran.ok):
+                unclear |= {"::".join(filter(None, place)) for place in doubts
+                            if not place[1] or left_out.is_test(place[1])}
+        if lost:
+            return (CheckResult(name="left-out", status="failed", elapsed_s=0.0, detail=_bounded(
+                "The merge passes, but it leaves out tests, because one side changed which tests "
+                "the command runs:\n" + "\n".join(sorted(lost)))),)
+        return (CheckResult(name="changed-files", status="passed", elapsed_s=0.0, detail=_bounded(
+            "these did not run in the merge, and no side passes alone to show if they should:\n"
+            + "\n".join(sorted(unclear)))),) * bool(unclear)
+
+    def _named(self, commit: GitSha, words: set[str]) -> set[str]:
+        """Those of these words that the code of the commit names."""
+        files = self._authority._run(
+            "grep", "-lwFz", *(part for word in sorted(words) for part in ("-e", word)), commit,
+            "--", "*.py", check=False).stdout.split("\0")[:-1]
+        return words & set[str]().union(*map(left_out.names, self._texts(commit, [
+            name.partition(":")[2] for name in files]).values()))
 
     def _verify(self, context: LeaseContext, candidate: GitSha,
                 tags: str = "") -> MergeEvaluation:
@@ -400,11 +465,14 @@ class GateRunner:
         def this(which: Which) -> _Said:
             return self._once(commit, subject, tags, older, which)
 
+        def alone(side: GitSha, since: GitSha) -> _Said:
+            return self._once(side, None, tags, older, self._which, since)
+
         if not again:
             self._which = renewed.Which()
         said, notes = this(self._which), list[str]()
         if again or not said.new or said.stopped:
-            return said.checks
+            return *said.checks, *(self._left_out(said, subject, alone) if subject else ())
         if not said.ok:
             said, about = self._with_yours(said, this, base, f"{before:.12}", before != commit)
             notes.append(about)
@@ -420,7 +488,7 @@ class GateRunner:
                 self._which, said = more, wide
         return *said.checks, *(CheckResult(
             name="environment", status="passed", elapsed_s=0.0, detail=_bounded(about))
-            for about in notes)
+            for about in notes), *(self._left_out(said, subject, alone) if subject else ())
 
     def _with_yours(
         self, said: _Said, this: Callable[[Which], _Said], base: Callable[[Which], _Said],
@@ -483,13 +551,14 @@ class GateRunner:
                       f"Declare them. Or, to use your own packages, {_OWN}.")
 
     def _once(self, commit: GitSha, subject: MergeSubject | None, tags: str,
-              older: tuple[GitSha, ...], which: Which) -> _Said:
-        """The checks in a copy that they must leave as it is."""
+              older: tuple[GitSha, ...], which: Which, since: GitSha | None = None) -> _Said:
+        """The checks in a copy that they must leave as it is. There the target branch is at the
+        commit that this one is compared with."""
         self.runs += 1
         more: list[tuple[renewed.Place, ...]] = []  # One for each new environment.
         snapshot = check_out(
             self._authority, commit, self.target_ref.removeprefix("refs/heads/"),
-            subject.expected_base if subject else commit, tags,
+            subject.expected_base if subject else since or commit, tags,
         ) if self._checkout else self._authority.read_snapshot(commit)
         checks: list[CheckResult] = []
         used: tuple[Mapping[str, str], Mapping[str, str]] = ({}, {})
@@ -506,7 +575,10 @@ class GateRunner:
                     checks.append(self._run_check(
                         spec, snapshot, tmp_dir, environments, older, which, more))
             by_uv = any(map(self._by_uv, self._checks))
-            if self._checkout and subject is None:
+            ran = environment.of_merge(itertools.chain(
+                environment.noted(Path(snapshot.path).parent / "start/notes"),
+                *(made.loaded() for made in environments.values())), Path(snapshot.path))
+            if self._checkout and subject is None and since is None:
                 used = next((renewed.used(python, made, Path(snapshot.path).absolute())
                              for python, made in environments.items() if not made.made_by),
                             used)
@@ -515,8 +587,8 @@ class GateRunner:
                     name="environment", status="passed", elapsed_s=0.0,
                     detail=_bounded("\n".join((said, *made.packages))),
                 ) for made in environments.values() if (said := _about(made))]
-            if subject and self._checkout and not by_uv:  # Nothing notes what ran with uv.
-                checks.append(self._changed_files(subject, snapshot, environments))
+            if subject and self._checkout:
+                checks.append(self._changed_files(subject, ran))
             by_uv = by_uv or any(made.made_by for made in environments.values())
             if changed := (snapshot.changed(by_uv) if isinstance(snapshot, Checkout) else
                            {Path(name).as_posix() for name, _ in before ^ copy()}):
@@ -533,7 +605,7 @@ class GateRunner:
             self._authority.discard_snapshot(snapshot)
         return _Said(
             tuple(checks), bool(more), tuple(dict.fromkeys(itertools.chain(*more))),
-            next((made.needs for made in environments.values() if made.made_by), None), used)
+            next((made.needs for made in environments.values() if made.made_by), None), used, ran)
 
 
 class BoundGateRunner:

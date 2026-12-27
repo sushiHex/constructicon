@@ -399,6 +399,8 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
         elif status == "failed" and name != "install":
             print("The command ran in a new checkout of the merge, which has only committed "
                   "files.")
+        elif status == "passed" and "left-out" in (each[0] for each in landing.checks):
+            repair = "make the command run what is named above there, or turn it off there, commit"
         elif status == "passed" and "snapshot-integrity" in (each[0] for each in landing.checks):
             repair = ("run uv lock in the folder of uv.lock, commit"
                       if re.search(r"['/]uv\.lock'", landing.checks[-1][2]) else

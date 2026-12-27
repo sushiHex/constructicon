@@ -26,7 +26,7 @@ import re
 import shutil
 import subprocess
 import tomllib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from configparser import ConfigParser
 from configparser import Error as ConfigError
 from dataclasses import dataclass, field
@@ -86,27 +86,105 @@ for dist in distributions():
 sys.exit(f"no console script {name!r}")
 """
 # Notes each file of the merge that a Python of this environment runs, and of the installed
-# packages that it finds in another folder. Other programs and a Python with -S leave no note.
+# packages that it finds in another folder. Of each test it notes what pytest or unittest says.
+# Other programs and a Python with -S leave no note.
 _NOTE = """
 import os, sys
 if {read_only!r}:
     sys.dont_write_bytecode = True  # No check may write into the merge that it tests.
-FOLDERS, NOTES, seen = {folders!r}, {notes!r}, set()
-def note(event, args):
-    if event in ("exec", "import"):  # A module without Python code has only an import.
-        name = getattr(args[0], "co_filename", "") if event == "exec" else args[1]
-        if name and name not in seen and name[0] != "<":
-            seen.add(name)
-            try:
-                folder, base = os.path.split(name)
-                path = os.path.normcase(os.path.join(os.path.realpath(folder), base))
-                if path.startswith(FOLDERS):
-                    with open(os.path.join(NOTES, str(os.getpid())), "a", encoding="utf-8") as out:
-                        # A link, and the file behind it.
-                        out.write(path + "\\0" + os.path.normcase(os.path.realpath(path)) + "\\0")
-            except Exception:
-                pass
-sys.addaudithook(note)
+FOLDERS, NOTES, seen, places = {folders!r}, {notes!r}, set(), {{}}
+def note(name, what="ran", open=open):  # A test can replace open.
+    if not name or name[0] == "<" or (name, what) in seen:
+        return
+    seen.add((name, what))
+    try:
+        if name not in places:
+            folder, base = os.path.split(name)
+            path = os.path.normcase(os.path.join(os.path.realpath(folder), base))
+            # A link, and the file behind it.
+            places[name] = path.startswith(FOLDERS) and (
+                path, os.path.normcase(os.path.realpath(path)))
+        if places[name]:
+            with open(os.path.join(NOTES, str(os.getpid())), "a", encoding="utf-8") as out:
+                out.write("".join(place + "\\0" + what + "\\0" for place in places[name]))
+    except Exception:
+        pass
+def heard(event, args):
+    if event == "exec":
+        note(getattr(args[0], "co_filename", ""))
+    elif event == "import":  # A module without Python code has only this.
+        note(args[1])
+        if args[0] in asked and not any(isinstance(finder, Then) for finder in sys.meta_path):
+            sys.meta_path.insert(0, Then())
+
+def file_of(node):
+    return str(getattr(node, "path", None) or getattr(node, "fspath", ""))
+def code_of(test):  # Another file can have the code of a test, as that of a class it is based on.
+    while hasattr(test, "__wrapped__"):
+        test = test.__wrapped__
+    return (getattr(getattr(test, "__code__", None), "co_filename", ""),
+            getattr(test, "__qualname__", ""))
+def tell(word, test):
+    for file, name in test[1] if word and test else ():
+        note(file, word + " " + name + "[" + test[0])
+class Tests:  # What one run of pytest says. A test can start another one.
+    def __init__(self):
+        self.items, self.tests = {{}}, {{}}
+    def pytest_collectstart(self, collector):
+        if file_of(collector).endswith(".py"):
+            note(file_of(collector), "searched")
+    def pytest_itemcollected(self, item):
+        test, _, values = getattr(item, "nodeid", "").partition("::")[2].partition("[")
+        self.items[id(item)] = values, {{
+            (file_of(item), test.replace("::", ".")), code_of(getattr(item, "function", None))}}
+    def pytest_collection_finish(self, session):  # A plugin can have changed their names.
+        self.tests = {{item.nodeid: self.items.get(id(item)) for item in session.items}}
+    def pytest_deselected(self, items):
+        for item in items:
+            tell("left", self.items.get(id(item)))
+    def pytest_runtest_logreport(self, report):
+        test = self.tests.get(getattr(report, "nodeid", None))  # Else another process has it.
+        if test:  # One that is expected to fail counts as skipped.
+            tell("failed" if report.failed else "left" if report.skipped else
+                 "passed" if report.when == "call" else "", test)
+def with_pytest(module):
+    make = module.PytestPluginManager.__init__
+    def __init__(self, *args, **named):
+        make(self, *args, **named)
+        self.register(Tests(), "constructicon-notes")
+    module.PytestPluginManager.__init__ = __init__
+def with_unittest(module):
+    def listen(method, word):
+        say = getattr(module.TestResult, method)
+        def heard(self, test, *args, **named):
+            kind, name = type(test), getattr(test, "_testMethodName", "")
+            if isinstance(name, str) and name:
+                tell(word, ("", {{
+                    (getattr(sys.modules.get(kind.__module__), "__file__", ""),
+                     kind.__qualname__ + "." + name), code_of(getattr(kind, name, None))}}))
+            return say(self, test, *args, **named)
+        heard.__wrapped__, heard.__name__, heard.__doc__ = say, method, say.__doc__
+        setattr(module.TestResult, method, heard)
+    for method, word in dict(addSuccess="passed", addFailure="failed", addError="failed",
+                             addExpectedFailure="left", addSkip="left").items():
+        listen(method, word)
+class Then:  # When Python has loaded one of these modules, change it.
+    def find_spec(self, name, path=None, target=None):
+        change = asked.pop(name, None)
+        if not change:
+            return None
+        sys.meta_path.remove(self)
+        spec = sys.modules["_frozen_importlib"]._find_spec(name, path, target)
+        if hasattr(getattr(spec, "loader", None), "exec_module"):
+            load = spec.loader.exec_module
+            def exec_module(module):
+                load(module)
+                change(module)
+            spec.loader.exec_module = exec_module
+        return spec
+asked = {{"_pytest.config": with_pytest, "unittest.result": with_unittest}}
+if hasattr(sys, "addaudithook"):  # From Python 3.8 on.
+    sys.addaudithook(heard)
 """
 _WINDOWS = os.name == "nt"
 _PYTHON = re.compile(r"(?i)(python|pypy)[\d.]*[tw]?")
@@ -137,16 +215,9 @@ class GateEnvironment:
     # The extras, groups and requirements files that it lacks, and the caller can have installed.
     more: tuple[tuple[str, str], ...] = ()
 
-    def loaded(self) -> set[str]:
+    def loaded(self) -> set[tuple[str, str]]:
         """The files that a Python of this environment ran, of the merge or of a package."""
-        return {line for file in _notes(self.python).iterdir()
-                for line in file.read_text("utf-8").split("\0") if line}
-
-    def ran(self, merge: Path) -> set[str]:
-        """The files of the merge that ran, as Git names them."""
-        root = os.path.join(os.path.normcase(os.path.realpath(merge)), "")
-        return {Path(os.path.relpath(line, root)).as_posix()
-                for line in self.loaded() if line.startswith(root)}
+        return noted(_notes(self.python))
 
     def start(self, argv: tuple[str, ...],
               caller: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
@@ -198,6 +269,20 @@ class GateEnvironment:
                              "Name the program alone, or use: python -m <module>")
         _refuse_working_copy(part, self.is_ours)
         return part
+
+
+def noted(notes: Path) -> set[tuple[str, str]]:
+    """The files that a Python ran, each with what is said of it."""
+    return {pair for file in (notes.iterdir() if notes.is_dir() else ())
+            for words in [file.read_text("utf-8").split("\0")]
+            for pair in zip(words[::2], words[1::2], strict=False)}
+
+
+def of_merge(ran: Iterable[tuple[str, str]], merge: Path) -> frozenset[tuple[str, str]]:
+    """What is said of the files of the merge, as Git names them."""
+    root = os.path.join(os.path.normcase(os.path.realpath(merge)), "")
+    return frozenset((Path(os.path.relpath(file, root)).as_posix(), what)
+                     for file, what in ran if file.startswith(root))
 
 
 def python_of(argv: tuple[str, ...]) -> Path | None:
@@ -315,13 +400,19 @@ def _describe(python: Path, folder: Path) -> dict[str, Any]:
     return described
 
 
-def _take_notes(made: Path, packages: str, merge: Path, *folders: Path, read_only: bool) -> None:
-    """Let a new Python note what it runs of the merge, and find these folders."""
-    _notes(made).mkdir()
-    Path(packages, "_constructicon_notes.py").write_text(_NOTE.format(
+def note_in(module: Path, notes: Path, *folders: Path, read_only: bool) -> None:
+    """Write a module. A Python that imports it notes what it runs of these folders."""
+    notes.mkdir()
+    module.write_text(_NOTE.format(
         read_only=read_only,
         folders=tuple(os.path.join(os.path.normcase(os.path.realpath(folder)), "")
-                      for folder in (merge, *folders)), notes=str(_notes(made))), "utf-8")
+                      for folder in folders), notes=str(notes)), "utf-8")
+
+
+def _take_notes(made: Path, packages: str, merge: Path, *folders: Path, read_only: bool) -> None:
+    """Let a new Python note what it runs of the merge, and find these folders."""
+    note_in(Path(packages, "_constructicon_notes.py"), _notes(made), merge, *folders,
+            read_only=read_only)
     # The first line also holds in a child whose variables were cleared.
     lines = ["import _constructicon_notes", *map(str, folders)]
     Path(packages, "merge.pth").write_text("\n".join(dict.fromkeys(lines)) + "\n", "utf-8")

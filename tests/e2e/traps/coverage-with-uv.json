@@ -1,0 +1,58 @@
+{
+  "note": "One side changes the prices to cents, the other adds a test in dollars, and the command wants a coverage of 100 percent. The test expects 6 and gets 600, and our own files must not count as code without a test.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "2 * 300",
+  "files": {
+    "price.py": [
+      "TEA = 3"
+    ],
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ],
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "",
+      "[dependency-groups]",
+      "dev = [\"pytest\", \"pytest-cov\"]"
+    ]
+  },
+  "first": {
+    "price.py": [
+      "TEA = 300  # cents"
+    ]
+  },
+  "second": {
+    "test_basket.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * TEA == 6"
+    ]
+  },
+  "repair": {
+    "test_basket.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * TEA == 600"
+    ]
+  },
+  "command": [
+    "uv",
+    "run",
+    "pytest",
+    "-q",
+    "--cov",
+    "--cov-fail-under=100"
+  ]
+}

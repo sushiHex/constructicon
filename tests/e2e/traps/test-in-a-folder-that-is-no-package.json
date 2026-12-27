@@ -1,0 +1,75 @@
+{
+  "note": "One side changes the prices to cents, moves the last test out of the folder tests and deletes the __init__.py there, and the other adds a test in dollars to that folder. Unittest finds no tests in a folder without that file, and the new one expects 6 and gets 600.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "test_receipt.py",
+  "files": {
+    "price.py": ["TEA = 3"],
+    "test_price.py": [
+      "import unittest",
+      "",
+      "from price import TEA",
+      "",
+      "",
+      "class Price(unittest.TestCase):",
+      "    def test_tea_has_a_price(self):",
+      "        self.assertGreater(TEA, 0)"
+    ],
+    "tests/__init__.py": [],
+    "tests/test_whole.py": [
+      "import unittest",
+      "",
+      "from price import TEA",
+      "",
+      "",
+      "class Whole(unittest.TestCase):",
+      "    def test_whole_number(self):",
+      "        self.assertIsInstance(TEA, int)"
+    ]
+  },
+  "first": {
+    "price.py": ["TEA = 300  # cents"],
+    "test_price.py": [
+      "import unittest",
+      "",
+      "from price import TEA",
+      "",
+      "",
+      "class Price(unittest.TestCase):",
+      "    def test_tea_has_a_price(self):",
+      "        self.assertGreater(TEA, 0)",
+      "",
+      "    def test_whole_number(self):",
+      "        self.assertIsInstance(TEA, int)"
+    ],
+    "tests/__init__.py": null,
+    "tests/test_whole.py": null
+  },
+  "second": {
+    "tests/test_receipt.py": [
+      "import unittest",
+      "",
+      "from price import TEA",
+      "",
+      "",
+      "class Receipt(unittest.TestCase):",
+      "    def test_two_teas(self):",
+      "        self.assertEqual(2 * TEA, 6)"
+    ]
+  },
+  "repair": {
+    "tests/test_receipt.py": null,
+    "test_receipt.py": [
+      "import unittest",
+      "",
+      "from price import TEA",
+      "",
+      "",
+      "class Receipt(unittest.TestCase):",
+      "    def test_two_teas(self):",
+      "        self.assertEqual(2 * TEA, 600)"
+    ]
+  },
+  "command": ["python", "-m", "unittest"],
+  "shows": ["python", "-m", "unittest", "tests/test_receipt.py"]
+}

@@ -1,0 +1,90 @@
+{
+  "note": "One side changes the prices to cents and adds a test, and the other adds a test in dollars with the same name at another place of the same file. Git keeps both, but Python has only the last one, and the first one expects 6 and gets 600.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "test_two_teas",
+  "files": {
+    "price.py": [
+      "TEA = 3"
+    ],
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0",
+      "",
+      "",
+      "def test_tea_is_a_number():",
+      "    assert TEA + 0 == TEA"
+    ]
+  },
+  "first": {
+    "price.py": [
+      "TEA = 300  # cents"
+    ],
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0",
+      "",
+      "",
+      "def test_tea_is_a_number():",
+      "    assert TEA + 0 == TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * TEA == 600"
+    ]
+  },
+  "second": {
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * TEA == 6",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0",
+      "",
+      "",
+      "def test_tea_is_a_number():",
+      "    assert TEA + 0 == TEA"
+    ]
+  },
+  "repair": {
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0",
+      "",
+      "",
+      "def test_tea_is_a_number():",
+      "    assert TEA + 0 == TEA"
+    ],
+    "test_two.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_good():",
+      "    assert 2 * TEA == 600"
+    ]
+  },
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "shows": [
+    "python",
+    "-c",
+    "text = open('test_price.py').read(); exec(text[:text.rindex('def test_two_teas')]); test_two_teas()"
+  ]
+}

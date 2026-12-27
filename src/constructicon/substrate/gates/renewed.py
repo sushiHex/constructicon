@@ -48,6 +48,8 @@ from constructicon.substrate.gates.environment import (
     _take_notes,
     _working_copies,
     for_uv,
+    note_in,
+    of_merge,
 )
 
 # Every Python that the command starts runs this first, also one of another environment, whose
@@ -82,6 +84,10 @@ def moved(place):
     if copy is None or real(copy) == real(MERGE) or not ours(copy):
         return place
     return os.path.normpath(os.path.join(MERGE, os.path.relpath(os.path.realpath(place), copy)))
+if "_constructicon_notes" not in sys.modules:  # An environment of the gate has its own.
+    # Not as a module, because coverage counts each file that is not of a package.
+    with open(os.path.join(HERE, "_constructicon_start.py"), encoding="utf-8") as file:
+        exec(compile(file.read(), "<constructicon>", "exec"), {{"__name__": "constructicon"}})
 sys.path[:] = [moved(place) for place in sys.path if real(place) != real(HERE)]
 for name, module in list(sys.modules.items()):
     if name.startswith("__editable__"):
@@ -324,11 +330,11 @@ def used(python: Path, made: GateEnvironment, merge: Path,
          ) -> tuple[Needs, Needs]:
     """What a run with the developer's packages used of them: those that the files which ran name
     in an import, and all that it loaded."""
-    declared, loaded = _projects(merge), made.loaded()
+    declared, loaded = _projects(merge), {file for file, _ in made.loaded()}
     found = {_normal(dist["name"]): dist for dist in _describe(python, merge)["found"]
              if not _is_mine(dist, declared, merge, made.is_ours)}
     named = set[str]()
-    for name in made.ran(merge):
+    for name in {file for file, _ in of_merge(made.loaded(), merge)}:
         try:
             nodes = [*ast.walk(ast.parse((merge / name).read_bytes()))]
         except (OSError, SyntaxError, ValueError):  # It is no Python file, or for another one.
@@ -359,8 +365,10 @@ def path_of(merge: Path, path: str, shares_history: Callable[[Path], bool]) -> s
 
 def watch(merge: Path, folder: Path, roots: list[str], env: dict[str, str]) -> None:
     """Let no Python that a check starts import a working copy of the same repository. The first
-    commits tell whose it is."""
-    folder.mkdir(exist_ok=True)
+    commits tell whose it is. Each notes what it runs of the merge, also one that uv chose."""
+    if not folder.exists():
+        folder.mkdir()
+        note_in(folder / "_constructicon_start.py", folder / "notes", merge, read_only=False)
     (folder / "sitecustomize.py").write_text(
         _START.format(merge=os.path.abspath(merge), roots=roots), "utf-8")
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(folder), env.get("PYTHONPATH"))))

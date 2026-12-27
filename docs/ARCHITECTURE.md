@@ -455,8 +455,23 @@ not have: then it waits, and new commits of the developer are tested together wi
 it. In a checkout the note `changed-files` names the changed Python files that were
 not seen running, and says when none was: the command may have tested another folder, or
 made an environment of its own.
-An audit hook in the gate's environment notes what ran. It is evidence for the reader,
-not a guard.
+
+A merge that passes is refused as `left-out` when it does not run a test that one side brought
+and that passed there (`gates/left_out.py`). Git calls it a conflict when one side deletes what
+the other one changed, and this is the same for a test that is turned off. A module that the
+gate's environment loads first notes the files that ran, and what pytest and unittest say of
+each test: passed, or left out. It is in the folder `start` too, so uv's environment has it. When
+a part that a side changed since the common commit did not run in the merge, and no code names
+it, the command runs on that side alone. Only what passed there counts, so a helper or a fixture
+refuses nothing. To merge the target into the branch repairs nothing, because the same question goes
+to each merge that the branch made: what did its sides bring? There a test counts only when it is
+still as it was, and did not run in that merge either. What the branch turned off after that, it
+turned off knowingly. At most `SIDES` commits are asked, the newest merges first. A rebase leaves no
+trace, so then the test is only named in the note `changed-files`. When both sides add a test with
+the same name to one file, Git can keep both, and the first one is refused without another run,
+because Python has only the last one. A tool that says nothing of its tests is known by its files
+only, and an environment that tox makes is not known. When a side does not pass alone, there is a
+note and no refusal.
 
 When the command after the `--` starts with `uv run`, the gate makes no environment from
 the developer's. uv makes the merge's own in the checkout, as in a new clone, so also a
@@ -470,8 +485,7 @@ What uv makes in every clone may stay without a rule of the merge. It is known b
 name (`_BY_UV` in `git/checkout.py`): the environment, a `.uv-cache` in the project, a
 `uv.lock` where there was none, and the folders `.egg-info`, `.pdm-build`, `build/lib`
 and `build/temp` of a build. So is `__pycache__`, which a Python without our variables
-writes. Any other new file is refused, also in a folder that ignores itself. There is no
-hook in that environment, so there is no note `changed-files`.
+writes. Any other new file is refused, also in a folder that ignores itself.
 
 With `--why` the command lands nothing and records nothing. It gives other merges to the same
 gate: of the branch and a part of the first-parent line of the target. It names a step of that
