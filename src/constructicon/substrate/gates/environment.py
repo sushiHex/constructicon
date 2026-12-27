@@ -92,19 +92,21 @@ _NOTE = """
 import os, sys
 if {read_only!r}:
     sys.dont_write_bytecode = True  # No check may write into the merge that it tests.
-FOLDERS, NOTES, seen, tests = {folders!r}, {notes!r}, set(), {{}}
-def note(name, what="ran"):
+FOLDERS, NOTES, seen, places = {folders!r}, {notes!r}, set(), {{}}
+def note(name, what="ran", open=open):  # A test can replace open.
     if not name or name[0] == "<" or (name, what) in seen:
         return
     seen.add((name, what))
     try:
-        folder, base = os.path.split(name)
-        path = os.path.normcase(os.path.join(os.path.realpath(folder), base))
-        if path.startswith(FOLDERS):
+        if name not in places:
+            folder, base = os.path.split(name)
+            path = os.path.normcase(os.path.join(os.path.realpath(folder), base))
+            # A link, and the file behind it.
+            places[name] = path.startswith(FOLDERS) and (
+                path, os.path.normcase(os.path.realpath(path)))
+        if places[name]:
             with open(os.path.join(NOTES, str(os.getpid())), "a", encoding="utf-8") as out:
-                # A link, and the file behind it.
-                out.write("".join(place + "\\0" + what + "\\0" for place in (
-                    path, os.path.normcase(os.path.realpath(path)))))
+                out.write("".join(place + "\\0" + what + "\\0" for place in places[name]))
     except Exception:
         pass
 def heard(event, args):
@@ -112,59 +114,75 @@ def heard(event, args):
         note(getattr(args[0], "co_filename", ""))
     elif event == "import":  # A module without Python code has only this.
         note(args[1])
+        if args[0] in asked and not any(isinstance(finder, Then) for finder in sys.meta_path):
+            sys.meta_path.insert(0, Then())
 
 def file_of(node):
     return str(getattr(node, "path", None) or getattr(node, "fspath", ""))
-def pytest_collectstart(collector):
-    if file_of(collector).endswith(".py"):
-        note(file_of(collector), "searched")
-def pytest_itemcollected(item):
-    test, _, values = item.nodeid.partition("::")[2].partition("[")
-    tests[item.nodeid] = file_of(item), test.replace("::", ".") + "[" + values
-def pytest_deselected(items):
-    for item in items:
-        tell("left", item.nodeid)
-def pytest_runtest_logreport(report):
-    if hasattr(report, "wasxfail") or (report.when == "call" and report.passed):
-        tell("passed", report.nodeid)
-    elif report.skipped:
-        tell("left", report.nodeid)
+def code_of(test):  # Another file can have the code of a test, as that of a class it is based on.
+    while hasattr(test, "__wrapped__"):
+        test = test.__wrapped__
+    return (getattr(getattr(test, "__code__", None), "co_filename", ""),
+            getattr(test, "__qualname__", ""))
 def tell(word, test):
-    if test in tests:  # Else another process has it.
-        note(tests[test][0], word + " " + tests[test][1])
+    for file, name in test[1] if word and test else ():
+        note(file, word + " " + name + "[" + test[0])
+class Tests:  # What one run of pytest says. A test can start another one.
+    def __init__(self):
+        self.items, self.tests = {{}}, {{}}
+    def pytest_collectstart(self, collector):
+        if file_of(collector).endswith(".py"):
+            note(file_of(collector), "searched")
+    def pytest_itemcollected(self, item):
+        test, _, values = getattr(item, "nodeid", "").partition("::")[2].partition("[")
+        self.items[id(item)] = values, {{
+            (file_of(item), test.replace("::", ".")), code_of(getattr(item, "function", None))}}
+    def pytest_collection_finish(self, session):  # A plugin can have changed their names.
+        self.tests = {{item.nodeid: self.items.get(id(item)) for item in session.items}}
+    def pytest_deselected(self, items):
+        for item in items:
+            tell("left", self.items.get(id(item)))
+    def pytest_runtest_logreport(self, report):
+        test = self.tests.get(getattr(report, "nodeid", None))  # Else another process has it.
+        if test:  # One that is expected to fail counts as skipped.
+            tell("failed" if report.failed else "left" if report.skipped else
+                 "passed" if report.when == "call" else "", test)
 def with_pytest(module):
     make = module.PytestPluginManager.__init__
     def __init__(self, *args, **named):
         make(self, *args, **named)
-        self.register(sys.modules[__name__], "constructicon-notes")
+        self.register(Tests(), "constructicon-notes")
     module.PytestPluginManager.__init__ = __init__
 def with_unittest(module):
     def listen(method, word):
         say = getattr(module.TestResult, method)
-        def heard(self, test, *args):
+        def heard(self, test, *args, **named):
             kind, name = type(test), getattr(test, "_testMethodName", "")
-            if name:
-                note(getattr(sys.modules.get(kind.__module__), "__file__", ""),
-                     word + " " + kind.__qualname__ + "." + name + "[")
-            return say(self, test, *args)
+            if isinstance(name, str) and name:
+                tell(word, ("", {{
+                    (getattr(sys.modules.get(kind.__module__), "__file__", ""),
+                     kind.__qualname__ + "." + name), code_of(getattr(kind, name, None))}}))
+            return say(self, test, *args, **named)
+        heard.__wrapped__, heard.__name__, heard.__doc__ = say, method, say.__doc__
         setattr(module.TestResult, method, heard)
-    for method, word in dict(
-            addSuccess="passed", addExpectedFailure="passed", addSkip="left").items():
+    for method, word in dict(addSuccess="passed", addFailure="failed", addError="failed",
+                             addExpectedFailure="left", addSkip="left").items():
         listen(method, word)
 class Then:  # When Python has loaded one of these modules, change it.
-    asked = {{"_pytest.config": with_pytest, "unittest.result": with_unittest}}
     def find_spec(self, name, path=None, target=None):
-        change = self.asked.pop(name, None)
-        spec = change and next(filter(None, (finder.find_spec(
-            name, path, target) for finder in sys.meta_path if finder is not self)), None)
-        if spec:
+        change = asked.pop(name, None)
+        if not change:
+            return None
+        sys.meta_path.remove(self)
+        spec = sys.modules["_frozen_importlib"]._find_spec(name, path, target)
+        if hasattr(getattr(spec, "loader", None), "exec_module"):
             load = spec.loader.exec_module
             def exec_module(module):
                 load(module)
                 change(module)
             spec.loader.exec_module = exec_module
         return spec
-sys.meta_path.insert(0, Then())
+asked = {{"_pytest.config": with_pytest, "unittest.result": with_unittest}}
 if hasattr(sys, "addaudithook"):  # From Python 3.8 on.
     sys.addaudithook(heard)
 """

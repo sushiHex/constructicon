@@ -5,9 +5,8 @@ without a conflict, and the tests fail in a clean clone of the merge. That is `g
 `git switch` to the merge, a new environment and an empty home folder. The developer who lands
 the merge has tried both sides in one folder before, as people do.
 
-In eight rows one side turns off a test that the other one adds or changes. There the tests pass in
-the clean clone too, because the merge does not run that test. Another command in the row shows
-that it fails.
+In thirteen rows the merge does not run a test that one side adds or changes. There the tests pass
+in the clean clone too. Another command in the row shows that the test fails.
 
 Each broken merge has a good twin. The twin has the same cause that hides the break, but its
 second side is right, so its tests pass in a clean clone. A command that refuses everything
@@ -31,6 +30,8 @@ already has the other side.
 | [check-that-the-runner-no-longer-finds](check-that-the-runner-no-longer-finds.json) | The program does not run that check, which expects 6 and gets 600. | refused | refused | lands | lands |
 | [compiled-files-in-a-data-folder](compiled-files-in-a-data-folder.json) | In a clone Python keeps the compiled module in a new folder __pycache__ there, which has no price. | refused | refused | lands | lands |
 | [constraints-file-typed](constraints-file-typed.json) | The test expects 3 and gets 300. | refused for another reason | refused for another reason | **refused** | **refused** |
+| [coverage-with-uv](coverage-with-uv.json) | The test expects 6 and gets 600, and our own files must not count as code without a test. | refused | refused | lands | lands |
+| [doctest-that-is-turned-off](doctest-that-is-turned-off.json) | Nothing reads that docstring any more, which expects 6 and gets 600. | **lands** | **lands** | lands | lands |
 | [editable-install](editable-install.json) | The basket expects 6 and gets 600, but the developer's own folder still gives it 6. | refused | refused | lands | lands |
 | [entry-points-of-a-new-install](entry-points-of-a-new-install.json) | Uv installs the project again, with the gift, and the sum fails. | refused | refused | lands | lands |
 | [environment-in-home](environment-in-home.json) | The total expects 6 and gets 600, but the environment at home still runs the code of the developer's folder. | refused | refused | lands | lands |
@@ -75,6 +76,7 @@ already has the other side.
 | [package-of-the-other-project](package-of-the-other-project.json) | The environment of the tools does not have the package, but that of the shop has it. | refused | refused | lands | lands |
 | [package-with-a-certificate](package-with-a-certificate.json) | In a clone uv makes the environment in that folder, so the test finds the certificate. | refused | refused | lands | lands |
 | [package-without-a-lock-file](package-without-a-lock-file.json) | The basket expects 6 and gets 600, also when uv has to make the lock file and build the package first. | refused | refused | lands | lands |
+| [parameter-behind-an-option](parameter-behind-an-option.json) | Pytest makes that test only for dollars, and with euros it expects 6 and gets 600. | **lands** | **lands** | lands | lands |
 | [plugin-named-in-readme](plugin-named-in-readme.json) | The test expects 3 and gets 300. | refused for another reason | refused for another reason | **refused** | **refused** |
 | [prices-in-cents](prices-in-cents.json) | The basket expects 6 and gets 600. | refused | refused | lands | lands |
 | [program-no-longer-installed](program-no-longer-installed.json) | A new environment does not have the program, but the developer's own environment on PATH still has it. | refused | refused | lands | lands |
@@ -90,9 +92,12 @@ already has the other side.
 | [test-runs-pip](test-runs-pip.json) | The basket expects 6 and gets 600. | refused | refused | lands | lands |
 | [test-skips-without-docs-requirements](test-skips-without-docs-requirements.json) | With markdown the test runs, and expects the page to say 300, but it says 3. | refused | refused | lands | lands |
 | [test-skips-without-git](test-skips-without-git.json) | The new module is not in the list, but the test skips itself where there is no Git repository. | refused | refused | lands | lands |
+| [test-that-another-test-uses](test-that-another-test-uses.json) | Pytest does not look into the folder, and the changed test expects 6 and gets 600. | refused | refused | lands | lands |
+| [test-that-is-expected-to-fail](test-that-is-expected-to-fail.json) | Pytest calls that test an expected failure, and it expects 6 and gets 600. | refused | refused | lands | lands |
 | [test-that-the-other-side-leaves-out](test-that-the-other-side-leaves-out.json) | The changed test does not run, and it expects 6 and gets 600. | refused | refused | lands | lands |
 | [test-under-the-old-name](test-under-the-old-name.json) | Pytest does not look at that test, which expects 6 and gets 600. | refused | refused | lands | lands |
 | [test-with-a-mark-that-is-left-out](test-with-a-mark-that-is-left-out.json) | Pytest loads that test but does not run it, and it expects 6 and gets 600. | refused | refused | lands | lands |
+| [test-with-the-name-of-another](test-with-the-name-of-another.json) | Git keeps both, but Python has only the last one, and the first one expects 6 and gets 600. | refused | refused | lands | lands |
 | [test-writes-a-file](test-writes-a-file.json) | The report that the test writes into the ignored folder has 300, and the test expects 3. | refused | refused | lands | lands |
 | [workspace-member-nobody-needs](workspace-member-nobody-needs.json) | A new environment has only what the project needs, so it is not there. | refused | refused | lands | lands |
 
@@ -134,6 +139,9 @@ What this list does not say:
   projects, so the numbers are not a rate.
 - When Poetry or PDM locks your packages, and yours are others, the command refuses before any
   test runs. Then it refuses a good merge too. No row shows that yet.
+- Two broken merges land. With pytest the command compares the tests of the merge with those of one
+  side only when a changed test did not run at all, or was left out. It does not know which
+  functions have a test in their docstring, and a test that ran with one parameter counts as run.
 - Six good merges are refused, because no file says what they need in a way that uv reads. Each
   lands when the command starts with the path of your own Python, as in
   `.venv/bin/python -m pytest`, and then the answer warns:

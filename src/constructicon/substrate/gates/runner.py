@@ -65,6 +65,7 @@ from constructicon.substrate.git.authority import (
 from constructicon.substrate.git.checkout import Checkout, _git, check_out
 
 DETAIL_CAP = 8_000  # bytes of inline check output before truncation
+SIDES = 6  # So many of the commits that a branch merged run alone to show what they bring.
 SEARCH_S = 3600.0  # For all the runs that find which packages the commit before needs.
 
 
@@ -344,47 +345,48 @@ class GateRunner:
     def _left_out(self, said: _Said, subject: MergeSubject,
                   alone: Callable[[GitSha, GitSha], _Said]) -> tuple[CheckResult, ...]:
         """Refuse a merge that passes, but leaves out a test that passed on one side alone."""
-        if not said.ok or not said.ran:
+        if not self._checkout or not said.ok or not said.ran:
             return ()
         git, merge, lost, unclear = self._authority, subject.merge_commit, set[str](), set[str]()
         main, mine = subject.expected_base, subject.candidate
-        target = self.target_ref.removeprefix("refs/heads/")
-        # A branch that merged main can leave out what came with that, or what it had itself. So
-        # main is asked for all that it got since the branch began, and the branch for what it ran
-        # before each such merge.
-        began = [line[1:] for line in git._run(
-            "rev-list", "--boundary", f"{main}..{mine}").stdout.split() if line[0] == "-"]
-        sides = [(mine, "the branch alone", ("merge-base", main, mine)),
-                 (main, f"{target} alone", ("merge-base", "--octopus", *began))]
-        for line in git._run("rev-list", "--first-parent", "--merges", "--parents",
-                             f"{main}..{mine}").stdout.splitlines():
-            _, first, *others = map(GitSha, line.split())
-            if any(git.is_ancestor(other, main) for other in others):
-                sides.append((first, f"the branch before it merged {target}",
-                              ("merge-base", main, first)))
-        for side, who, common in sides:
-            old = git._run(*common, check=False).stdout.split()[:1]
+        who = {main: f"{self.target_ref.removeprefix('refs/heads/')} alone",
+               mine: "the branch alone"}
+        # A merge in the branch can have left out something too, so to merge main repairs nothing.
+        merges = [[merge, main, mine], *([*map(GitSha, line.split())] for line in git._run(
+            "rev-list", "--merges", "--parents", f"{main}..{mine}").stdout.splitlines())]
+        asked = 0
+        for commit, side, others in ((commit, side, {*sides} - {side})
+                                     for commit, *sides in merges for side in sides):
+            old = git._run("merge-base", side, *others, check=False).stdout.split()[:1]
             if not old or git.tree_of(side) == subject.tested_tree:
                 continue
             files, new = (self._python_files(*pair) for pair in ((old[0], side), (side, merge)))
             moved = {*new} - self._texts(side, new).keys()
-            doubts = left_out.doubtful(
-                self._texts(side, files), self._texts(old[0], files),
-                self._texts(merge, [*files, *moved]), moved, said.ran, functools.partial(
-                    self._named, side), as_it_was=side not in (mine, main))
-            if doubts:
-                its = alone(side, GitSha(old[0]))
-                missing = left_out.missing(doubts, its.ran, its.ok, said.ran)
-                lost |= {f"{name}: ran on {who}, but not in the merge" for name in missing}
-                unclear |= set() if its.ok or missing else {
-                    "::".join(filter(None, place)) for place in doubts}
+            its, before, now = (self._texts(side, files), self._texts(old[0], files),
+                                self._texts(merge, [*files, *moved]))
+            lost |= {f"{test}: another test in the merge has the same name, and only that one runs"
+                     for test in left_out.hidden(its, before, now, said.ran)}
+            doubts = left_out.doubtful(its, before, now, moved, said.ran, functools.partial(
+                self._named, side), as_it_was=commit != merge)
+            missing = set[str]()
+            if doubts and (asked := asked + 1) <= SIDES:
+                ran = alone(side, GitSha(old[0]))
+                missing = left_out.missing(doubts, ran.ran, ran.ok, said.ran)
+                if missing and commit != merge:  # What ran after that, the branch turned off later.
+                    then = alone(commit, GitSha(old[0]))
+                    missing &= left_out.missing(doubts, ran.ran, ran.ok, then.ran)
+                lost |= {f"{test}: ran on {who.get(side, f'commit {side:.12} alone')}, but not in "
+                         "the merge" for test in missing}
+            if doubts and not missing and (asked > SIDES or not ran.ok):
+                unclear |= {"::".join(filter(None, place)) for place in doubts
+                            if not place[1] or left_out.is_test(place[1])}
         if lost:
             return (CheckResult(name="left-out", status="failed", elapsed_s=0.0, detail=_bounded(
                 "The merge passes, but it leaves out tests, because one side changed which tests "
                 "the command runs:\n" + "\n".join(sorted(lost)))),)
         return (CheckResult(name="changed-files", status="passed", elapsed_s=0.0, detail=_bounded(
-            "these did not run in the merge, and the side that has them does not pass alone, so "
-            "nothing shows if they should:\n" + "\n".join(sorted(unclear)))),) * bool(unclear)
+            "these did not run in the merge, and no side passes alone to show if they should:\n"
+            + "\n".join(sorted(unclear)))),) * bool(unclear)
 
     def _named(self, commit: GitSha, words: set[str]) -> set[str]:
         """Those of these words that the code of the commit names."""

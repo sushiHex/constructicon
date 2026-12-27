@@ -85,7 +85,9 @@ def moved(place):
         return place
     return os.path.normpath(os.path.join(MERGE, os.path.relpath(os.path.realpath(place), copy)))
 if "_constructicon_notes" not in sys.modules:  # An environment of the gate has its own.
-    import _constructicon_start
+    # Not as a module, because coverage counts each file that is not of a package.
+    with open(os.path.join(HERE, "_constructicon_start.py"), encoding="utf-8") as file:
+        exec(compile(file.read(), "<constructicon>", "exec"), {{"__name__": "constructicon"}})
 sys.path[:] = [moved(place) for place in sys.path if real(place) != real(HERE)]
 for name, module in list(sys.modules.items()):
     if name.startswith("__editable__"):

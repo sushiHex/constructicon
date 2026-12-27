@@ -1134,14 +1134,14 @@ def test_a_merge_that_leaves_out_a_test_of_one_side_is_refused(
     who = "the branch" if last == "branch" else "main"
     assert f"{lost}: ran on {who} alone, but not in the merge" in done.stdout, done.stdout
     assert done.stdout.count("alone, but not in the merge") == 1, done.stdout
-    assert ("make the command run what is named above there, or delete that, commit, and type"
+    assert ("make the command run what is named above there, or turn it off there, commit, and"
             in done.stdout), done.stdout
 
 
 @pytest.mark.parametrize(("first", "second", "who", "repair"), [
     ("new", "off", "main alone", {"pytest.ini": "[pytest]\n"}),
-    ("off", "new", "the branch before it merged main", {"pytest.ini": "[pytest]\n"}),
-    ("off", "new", "the branch before it merged main",
+    ("off", "new", "commit {:.12} alone", {"pytest.ini": "[pytest]\n"}),
+    ("off", "new", "commit {:.12} alone",
      {"test_charge.py": USD_AND_EUR.replace('"USD", ', "")}),
 ])
 def test_to_merge_main_does_not_repair_a_test_that_is_left_out(
@@ -1153,6 +1153,7 @@ def test_to_merge_main_does_not_repair_a_test_that_is_left_out(
     shop.branch("new", added)
     assert shop.land(first).returncode == 0
     commit, = shop.merges()
+    who = who.format(shop.git("rev-parse", second).strip())
     shop.git("switch", "-q", second)
     shop.git("merge", "-q", "--no-edit", commit)
     shop.commit({"later.txt": "A commit after the merge.\n"})
@@ -1208,6 +1209,99 @@ def test_a_merge_that_leaves_out_nothing_new_lands(shop: Shop, name: str, last: 
     assert "alone" not in done.stdout, done.stdout
 
 
+SKIP = "@pytest.mark.skip(reason='flaky')\n"
+TEST = "def test_{}({}):\n    assert 3\n"
+SHARED = "import pytest\n\n\nclass Shared:\n{}    def test_large(self):\n        assert 3\n"
+USED = "from shared import Shared\n\n\nclass TestTea(Shared):\n    pass\n"
+DOCTEST = ("def tea():\n    '''\n    >>> tea()  {}\n    3\n    '''\n    return 3\n"
+           "\n\n\n\ndef milk():\n    return {}\n")
+FILES = ("import glob, os, pytest\n\n\n@pytest.mark.parametrize('file', glob.glob(\n"
+         "    os.path.join(os.path.dirname(__file__), 'cases', '*.txt')))\n"
+         "def test_case(file):\n    if not open(file).read():\n        pytest.skip('empty')\n")
+# What both sides have, what main does, what the branch does, and an option of pytest.
+RIGHT = {
+    "main skips an inherited test, and the branch did not touch it": (
+        {"shared.py": SHARED.format(""), "test_tea.py": USED},
+        {"shared.py": SHARED.format("    " + SKIP)}, {"test_tea.py": "# Tea.\n" + USED}, ()),
+    "main skips a doctest, and the branch changes another function": (
+        {"shop.py": DOCTEST.format("", 1)}, {"shop.py": DOCTEST.format("# doctest: +SKIP", 1)},
+        {"shop.py": DOCTEST.format("", 2)}, ("--doctest-modules",)),
+    "the new test runs with two parameters now, one of which is not here": (
+        {"conftest.py": FIXTURE.format(3)},
+        {"conftest.py": FIXTURE.replace("fixture", "fixture(params=[1, 2])").replace(
+            "tea()", "tea(request)").format("request.param - 1 or pytest.skip('')")},
+        {"test_new.py": TEST.format("new", "tea")}, ()),
+    "the folder of the checkout is a parameter": (
+        {"cases/a.txt": "3", "cases/b.txt": "", "test_case.py": FILES}, {"other.txt": "1\n"},
+        {"test_case.py": FILES + "    assert file\n"}, ()),
+    "main turns off a file in which the branch changes a comment": (
+        {"slow/test_slow.py": "# Slow tets.\n" + TEST.format("slow", "")},
+        {"conftest.py": "collect_ignore = ['slow']\n"},
+        {"slow/test_slow.py": "# Slow tests.\n" + TEST.format("slow", "")}, ()),
+    "main replaces open in all tests": (
+        {}, {"conftest.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\n"
+                            "def no_files(monkeypatch):\n"
+                            "    monkeypatch.setattr('builtins.open', None)\n"},
+        {"test_new.py": TEST.format("new", "")}, ()),
+    "main gives a function another name, and the branch changes what it does": (
+        {"test_a.py": "def test_a():\n    one = 1\n\n\n\n\n    assert one\n"},
+        {"test_a.py": "def test_one():\n    one = 1\n\n\n\n\n    assert one\n"},
+        {"test_a.py": "def test_a():\n    one = 1\n\n\n\n\n    assert one == 1\n"}, ()),
+}
+
+
+@pytest.mark.parametrize("name", RIGHT)
+def test_a_merge_in_which_nothing_is_lost_lands(shop: Shop, name: str) -> None:
+    both, main, branch, options = RIGHT[name]
+    shop.commit({"readme.txt": "Tea.\n", **both})
+    shop.branch("new", branch)
+    shop.commit(main)
+    done = shop.land("new", *CHECK, *options)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "alone" not in done.stdout, done.stdout
+
+
+@pytest.mark.parametrize(("branch", "main", "off"), [
+    ({"other.txt": "1\n"}, {"test_net.py": TEST.format("net", "")},
+     {"test_net.py": "import pytest\n\n\n" + SKIP + TEST.format("net", "")}),
+    ({"test_own.py": TEST.format("own", "")}, {"other.txt": "1\n"},
+     {"pytest.ini": "[pytest]\naddopts = --ignore=test_own.py\n"}),
+])
+def test_a_branch_can_turn_off_a_test_after_it_merged_main(
+    shop: Shop, branch: dict[str, str], main: dict[str, str], off: dict[str, str],
+) -> None:
+    """The test ran in that merge, so what comes later is no accident of Git."""
+    shop.branch("quiet", branch)
+    shop.commit(main)
+    shop.git("switch", "-q", "quiet")
+    shop.git("merge", "-q", "--no-edit", "main")
+    shop.commit(off)
+    done = shop.land("quiet")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_feature_that_another_branch_merged_is_asked_too(shop: Shop) -> None:
+    shop.branch("feature", {"test_charge.py": USD_AND_EUR})
+    shop.commit({"pytest.ini": "[pytest]\naddopts = -k 'not EUR'\n"})
+    shop.git("switch", "-qc", "wave", "main")
+    shop.git("merge", "-q", "--no-edit", "feature")
+    done = shop.land("wave")
+    assert done.returncode == 1, done.stdout + done.stderr
+    feature = shop.git("rev-parse", "feature")
+    assert (f"test_charge.py::test_charge[EUR]: ran on commit {feature:.12} alone, but not in the "
+            "merge") in done.stdout, done.stdout
+
+
+def test_a_refusal_names_only_what_a_side_changed(shop: Shop) -> None:
+    three = "\n\n".join(TEST.format(name, "") for name in "abc")
+    shop.commit({"slow/test_t.py": three})
+    shop.branch("a", {"slow/test_t.py": three.replace("3", "4", 1)})
+    shop.commit({"conftest.py": "collect_ignore = ['slow']\n"})
+    done = shop.land("a")
+    assert done.returncode == 1 and "test_a: ran on" in done.stdout, done.stdout
+    assert "test_b" not in done.stdout and "test_c" not in done.stdout, done.stdout
+
+
 def test_a_side_that_does_not_pass_alone_gives_a_note(shop: Shop) -> None:
     """Its test never ran, so nothing shows that the merge has to run it."""
     shop.branch("off", {"pytest.ini": "[pytest]\npython_files = check_*.py\n",
@@ -1216,7 +1310,7 @@ def test_a_side_that_does_not_pass_alone_gives_a_note(shop: Shop) -> None:
     assert shop.land("off").returncode == 0
     done = shop.land("new")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert ("the side that has them does not pass alone, so nothing shows if they should:\n"
+    assert ("no side passes alone to show if they should:\n"
             "test_new.py\n") in done.stdout.replace("\r", ""), done.stdout
 
 

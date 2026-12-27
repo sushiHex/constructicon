@@ -1,0 +1,83 @@
+{
+  "note": "One side changes the prices to cents and turns off the tests in docstrings, and the other adds such a test in dollars. Nothing reads that docstring any more, which expects 6 and gets 600.",
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "receipt.dollars",
+  "files": {
+    "price.py": [
+      "TEA = 3"
+    ],
+    "test_price.py": [
+      "from receipt import tea",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert tea() > 0"
+    ],
+    "receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def tea():",
+      "    return TEA"
+    ],
+    "pytest.ini": [
+      "[pytest]",
+      "addopts = --doctest-modules"
+    ]
+  },
+  "first": {
+    "price.py": [
+      "TEA = 300  # cents"
+    ],
+    "pytest.ini": [
+      "[pytest]"
+    ]
+  },
+  "second": {
+    "receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def tea():",
+      "    return TEA",
+      "",
+      "",
+      "def dollars(teas):",
+      "    \"\"\"",
+      "    >>> dollars(2)",
+      "    6",
+      "    \"\"\"",
+      "    return teas * TEA"
+    ]
+  },
+  "repair": {
+    "receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def tea():",
+      "    return TEA"
+    ],
+    "test_two.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_good():",
+      "    assert 2 * TEA == 600"
+    ]
+  },
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "shows": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--doctest-modules"
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "note": "One side changes the prices to cents and leaves out a folder of tests, and the other changes a test there, in a file that another test imports. Pytest does not look into the folder, and the changed test expects 6 and gets 600.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "test_two_teas",
+  "files": {
+    "price.py": [
+      "TEA = 3"
+    ],
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ],
+    "slow/test_receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def teas(count):",
+      "    return count * TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert teas(2) > 0"
+    ],
+    "slow/test_bill.py": [
+      "from test_receipt import teas",
+      "",
+      "",
+      "def test_bill():",
+      "    assert teas(3)"
+    ]
+  },
+  "first": {
+    "price.py": [
+      "TEA = 300  # cents"
+    ],
+    "conftest.py": [
+      "collect_ignore = ['slow']"
+    ]
+  },
+  "second": {
+    "slow/test_receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def teas(count):",
+      "    return count * TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert teas(2) == 6"
+    ]
+  },
+  "repair": {
+    "slow/test_receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def teas(count):",
+      "    return count * TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert teas(2) > 0"
+    ],
+    "test_two.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_good():",
+      "    assert 2 * TEA == 600"
+    ]
+  },
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+  ],
+  "shows": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "slow/test_receipt.py"
+  ]
+}
