@@ -362,6 +362,9 @@ def _row(text: str) -> None:
     print(_cut(_plain(text), shutil.get_terminal_size((100, 24)).columns), flush=True)
 
 
+TOOK = re.compile(r"It took (no time|[\d. hmins]+ for (your|its) .*)\.\s*")  # What _show says.
+
+
 def _parts(spent: Mapping[str, float], took: float | None = None) -> str:
     """Where the time of a landing went, the longest first. ``took`` is all of it, if known."""
     runs = int(spent.get("runs", 1)) - 1
