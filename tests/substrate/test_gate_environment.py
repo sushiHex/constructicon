@@ -330,6 +330,27 @@ def test_a_command_may_not_keep_a_path_into_the_callers_environment(world: World
         assert "the command names the caller's environment" in result.detail
 
 
+@pytest.mark.parametrize("options", ["--rootdir={0} -c {0}/pyproject.toml", "{0}/tests"],
+                         ids=["settings", "tests"])
+def test_pytest_addopts_may_not_name_a_working_copy(
+    world: World, monkeypatch: pytest.MonkeyPatch, options: str,
+) -> None:
+    world.record("pytest", {"pytest.py": ""})  # Whether the check starts is all that counts.
+    command = (world.python, "-m", "pytest")
+    elsewhere = (world.root / "elsewhere").as_posix()
+    monkeypatch.setenv("PYTEST_ADDOPTS", f"-q --maxfail=1 --rootdir={elsewhere}")
+    allowed = world.only({SOURCE: BETTER}, *command)
+    assert allowed.status == "passed", allowed.detail
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-q " + options.format(world.checkout.as_posix()))
+    result = world.only({SOURCE: BROKEN}, *command)
+    assert result.status == "infrastructure_error", result
+    assert "PYTEST_ADDOPTS" in result.detail
+    with pytest.raises(environment.Unprovable, match="PYTEST_ADDOPTS"):
+        runner.start(world.authority, ("uv", "run", "pytest"), world.root / "merge", {}, (),
+                     None, [])
+
+
 def test_a_link_out_of_any_repository_is_refused(world: World) -> None:
     folder = world.root / "loose/src"
     folder.mkdir(parents=True)
