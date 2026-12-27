@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import os
 import re
 import shlex
@@ -18,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from constructicon.api import land
+from constructicon.api import land, land_page
 from constructicon.api.land import Unready, _program
 from constructicon.core.errors import ContractViolation
 from constructicon.substrate.gates.environment import by_uv, for_uv
@@ -473,6 +474,142 @@ def test_the_list_does_not_wait_for_the_landing_that_it_shows(shop: Shop) -> Non
     waits = shop.listed()
     assert "  landed, waits for develop  " in waits and "  interrupted  " in waits, waits
     assert waits.splitlines()[-1] == done.stdout.splitlines()[-1], waits
+
+
+def another_computer(shop: Shop) -> Shop:
+    """A new clone, for a developer who has another home folder and no journal."""
+    there = copy.copy(shop)
+    there.root = shop.root / "another computer"
+    there.repo = there.root / "clone"
+    there.root.mkdir()
+    there.env = dict(shop.env, HOME=str(there.root), USERPROFILE=str(there.root))
+    shop.git("clone", "-q", shop.repo.as_uri(), str(there.repo))
+    return there
+
+
+def test_a_new_clone_tells_what_was_tested_from_what_was_not(shop: Shop) -> None:
+    shop.branch("words", {"note.txt": "words\n"})
+    shop.env.update(COLUMNS="200", VIRTUAL_ENV=sys.prefix, PATH=os.pathsep.join(
+        (os.path.dirname(sys.executable), shop.env["PATH"])))
+    for name in ("cents", "words"):
+        assert shop.land(name, "python", *CHECK[1:]).returncode == 0
+    newest, first = shop.merges()
+    shop.git("merge", "-q", "--ff-only", newest)
+    there = another_computer(shop)
+    assert there.listed() == "Nothing has landed here.\n"
+    there.git("fetch", "-q", "origin", "refs/proofs/*:refs/proofs/*")
+
+    def without_time(said: str) -> list[str]:  # The clone has no branch but main.
+        return [re.sub(r"\((cents|words)\) ", "", line[14:]) if line[:1].isdigit() else line
+                for line in said.splitlines()]
+
+    exact = there.listed()
+    assert without_time(exact) == without_time(shop.listed()), exact
+    assert exact.count("  landed, in main  ") == 2, exact
+    assert f"\nmain is {newest[:12]}, exactly the commit that this proof names:\n" in exact
+    assert re.search(r"names:\n +python -m pytest .*: passed: 1 passed in ", exact), exact
+    page = land_page._page(there.repo, there.root / "no state", {})
+    assert "<summary>All 2 landings" in page and "landed, in main" in page, page
+
+    (there.repo / "note.txt").write_text("nobody tested this\n")
+    there.git("commit", "-qa", "--amend", "-m", "again")
+    other = there.listed()
+    assert f"\nmain is {there.git('rev-parse', 'main')[:12]}. No proof here names it, or a" in other
+    assert "  landed, in main  " in other and "  landed, not in main  " in other, other
+    assert "exactly" not in other and "dropped" not in other, other
+
+    there.git("reset", "-q", "--hard", newest)
+    there.git("reset", "-q", "--soft", f"{first}^")
+    there.git("commit", "-qm", "squash")
+    files = there.listed()
+    assert (f"\nmain is {there.git('rev-parse', 'main')[:12]}. No proof names it, but its files "
+            f"are exactly those of {newest[:12]}:\n") in files, files
+
+
+@pytest.mark.parametrize("whose", ["new", "own"])
+def test_a_proof_says_nothing_about_the_computer(shop: Shop, whose: str) -> None:
+    uv_project(shop, lock=False)
+    packages = shop.root / "packages"
+    packages.mkdir()
+    shop.root /= "Ann Lee"  # Only the home folder itself says where such a name ends.
+    shop.env.update(HOME=str(shop.root), USERPROFILE=str(shop.root))
+    venv.create(shop.root / "venv", with_pip=False)
+    python, = (shop.root / "venv").glob("*/python.exe" if os.name == "nt" else "*/python")
+    own = next((shop.root / "venv").glob("**/site-packages")) / "humanize-4.1.dist-info"
+    own.mkdir()
+    (own / "METADATA").write_text("Metadata-Version: 2.1\nName: humanize\nVersion: 4.1\n")
+    info = "shout-1.0.dist-info"
+    with zipfile.ZipFile(packages / "shout-1.0-py3-none-any.whl", "w") as wheel:
+        wheel.writestr(f"{info}/METADATA", "Metadata-Version: 2.1\nName: shout\nVersion: 1.0\n")
+        wheel.writestr(f"{info}/WHEEL",
+                       "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+        wheel.writestr(f"{info}/RECORD", "")
+    shop.env.update(UV_FIND_LINKS=str(packages), UV_NO_INDEX="1", COLUMNS="900",
+                    VIRTUAL_ENV=str(shop.root / "venv"),
+                    PATH=os.pathsep.join((str(python.parent), shop.env["PATH"])))
+    shop.branch("words", {"pyproject.toml": UV_PROJECT + "dependencies = ['shout']\n"})
+    done = shop.land("words", "python" if whose == "new" else str(python), "-c", (
+        "import os, price; print('wrote', os.path.expanduser('~/my shop/report.xml'))"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert str(shop.root) in done.stdout and "humanize 4.1" * (whose == "new") in done.stdout
+    commit, = shop.merges()
+    head, _, text = shop.git("cat-file", "-p", f"refs/proofs/{commit}").partition("\n\n")
+    assert head.startswith(f"object {commit}\ntype commit\ntag main\ntagger constructicon <> ")
+    first, empty, command, *how = text.splitlines()
+    assert re.match(r"['\"]?python", first) and first.endswith(": passed: wrote my shop/report.xml")
+    assert empty == "" and re.fullmatch(  # All of it, also when the first line cuts it.
+        r"Command: ['\"]?python(\.exe)?['\"]? -c .*my shop/report.xml'\)\)['\"]", command), command
+    assert [line.partition(", with Python ")[0] for line in how] == ([
+        "This ran in a new environment, from: uv pip install -r pyproject.toml", "shout 1.0",
+    ] if whose == "new" else ["This ran in the developer's own environment."]), text
+    assert "Lee" not in head + text and "humanize" not in text, text
+
+
+@pytest.mark.parametrize(("patch", "following", "code"), [
+    ("land._report = lambda *_: os._exit(9)", "basket", 1),
+    ("land.SqliteJournal = dying", "cents", 0),  # Git has the merge, and nothing else is written.
+], ids=["before the delivery", "before the proof"])
+def test_the_next_command_brings_the_proof_that_a_death_kept_back(
+    shop: Shop, patch: str, following: str, code: int,
+) -> None:
+    def proofs() -> str:
+        return shop.git("for-each-ref", "--format=%(object) %(objectname)", "refs/proofs")
+
+    died = shop.land("cents", start=DIE_AT.format(patch=patch))
+    assert died.returncode == 9 and proofs() == "", died.stdout + died.stderr
+    assert shop.typed("cents", "--why", "--", *CHECK).returncode == 0
+    assert proofs() == ""  # It moves no reference.
+    done = shop.land(following)
+    assert done.returncode == code, done.stdout + done.stderr
+    commit, = shop.merges()
+    healed = proofs()
+    assert healed.startswith(f"{commit} "), healed
+    # What it landed with counts, and not a later look with less.
+    assert shop.land("cents", sys.executable, "-c", "").returncode == 0 and proofs() == healed
+    assert "  landed, waits for main  " in shop.listed()
+
+
+def test_the_proofs_of_another_computer_stay(shop: Shop) -> None:
+    shop.branch("words", {"note.txt": "words\n"})
+    assert shop.land("cents").returncode == 0
+    there = another_computer(shop)
+    every = "refs/proofs/*:refs/proofs/*"
+    there.git("fetch", "-q", "origin", "cents:cents", "words:words", every)
+    assert there.land("cents").returncode == there.land("words").returncode == 0
+    commit, = shop.merges()  # The same merge has the same name everywhere, and two proofs.
+    assert there.merges()[1] == commit
+    there.git("push", "-q", "origin", every)
+    theirs = there.git("for-each-ref", "refs/proofs").splitlines()
+    shop.git("config", "fetch.prune", "true")
+    shop.branch("more", {"more.txt": "more\n"})
+    assert shop.land("more").returncode == 0
+    ours = shop.git("for-each-ref", "refs/proofs").splitlines()
+    assert {*theirs} < {*ours} and len(theirs) == 2 and len(ours) == 3, ours
+    # The merge lands once more, with another command. That is the newest proof of it.
+    assert "Dropped." in shop.drop().stdout
+    assert shop.land("cents", sys.executable, "-c", "print('less')").returncode == 0
+    assert shop.merges() == [commit]
+    assert ": passed: less\n" in shop.git("cat-file", "-p", f"refs/proofs/{commit}")
 
 
 def test_the_module_is_the_command(shop: Shop) -> None:

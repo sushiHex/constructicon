@@ -247,6 +247,26 @@ The agents of this repository land their branches with it too, each with the who
 14,000 tests. No two of these branches broke each other. The command refused one for a mistake of
 its own, a test that needed the Python of one computer, and others for gaps that `main` already had.
 
+## Show in every clone what was tested
+
+Each landing leaves a proof in your repository: a Git tag under `refs/proofs/` that names the
+landed commit. It has your command, the last line that it printed, and how its environment was
+made, with the packages. It has no folders of your computer. Look at the proofs before you push
+them the first time, because the command and that line can have anything in them. The push also
+publishes the landed commits themselves, even those that wait or were dropped:
+
+```bash
+git for-each-ref --format="%(refname) %(contents)" refs/proofs
+git push origin 'refs/proofs/*:refs/proofs/*'
+```
+
+In another clone, `git fetch origin 'refs/proofs/*:refs/proofs/*'` gets them. When Git refuses the
+push, fetch first. Then `constructicon-land --list` works there without a network. It shows the
+landings, and says of the newest commit of `main` that a proof names exactly this commit, or only
+another one with the same files, as after a squash, or neither. Neither does not mean that it is
+bad: nothing here shows that it was tested. A proof is a record and not a signature. Everybody who
+can push to your repository can write one.
+
 ## What it does and does not do
 
 - The exit code is 0 when it landed, 1 when the merge was refused, and 2 when
@@ -294,8 +314,9 @@ its own, a test that needed the Python of one computer, and others for gaps that
   fool it. If you find one, please tell us.
 - Submodules and shallow clones are not supported. Git LFS files stay pointers.
 - It keeps its state in `.constructicon/land` in your home folder, with your commands and
-  their output, and the landed commits under `refs/constructicon/` in your repository. The
-  checkout is in the folder `constructicon-land` in your home folder while your command runs.
+  their output, and the landed commits under `refs/constructicon/` and `refs/proofs/` in your
+  repository. The checkout is in the folder `constructicon-land` in your home folder while your
+  command runs.
 
 This is a developer preview. If it refuses a good branch, please
 [open an issue](https://github.com/sushiHex/constructicon/issues/new/choose).
