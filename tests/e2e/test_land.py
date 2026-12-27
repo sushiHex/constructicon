@@ -1247,6 +1247,12 @@ RIGHT = {
         {"test_a.py": "def test_a():\n    one = 1\n\n\n\n\n    assert one\n"},
         {"test_a.py": "def test_one():\n    one = 1\n\n\n\n\n    assert one\n"},
         {"test_a.py": "def test_a():\n    one = 1\n\n\n\n\n    assert one == 1\n"}, ()),
+    "each side adds a test with one name for its own system": (
+        {"test_a.py": "def test_a():\n    one = 1\n\n\n\n\n    assert one\n"},
+        {"test_a.py": "def test_a():\n    one = 1\n\n\n\n\n    assert one\n\n\nif 0:\n"
+                      "    def test_new():\n        assert 0\n"},
+        {"test_a.py": "if 1:\n    def test_new():\n        assert 1\n\n\n"
+                      "def test_a():\n    one = 1\n\n\n\n\n    assert one\n"}, ()),
 }
 
 

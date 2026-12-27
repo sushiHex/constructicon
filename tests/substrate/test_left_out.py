@@ -14,6 +14,7 @@ from constructicon.substrate.gates.left_out import (
 
 ONE = "def test_one():\n    assert 1\n"
 TWO = "def test_two():\n    assert 2\n"
+IF_ONE = "if a:\n    def test_one():\n        assert 1\n"
 KLASS = "class Test(Base):\n    pass\n"
 
 
@@ -182,6 +183,9 @@ def test_only_a_test_that_passed_on_the_side_is_missing(
     (ONE, ONE, ONE + ONE.replace("1\n", "2\n"), set()),
     (ONE + ONE.replace("1\n", "2\n"), "", ONE + ONE.replace("1\n", "2\n"), set()),
     ("def help(): 1\n", "", "def help(): 1\ndef help(): 2\n", set()),
+    (ONE, "", ONE + ONE.replace("1\n", "2\n") + ONE, set()),
+    (IF_ONE, "", IF_ONE + IF_ONE.replace("1\n", "2\n"), set()),  # Nobody knows which ones run.
+    (IF_ONE, "", IF_ONE + ONE.replace("1\n", "2\n"), {"a.py::test_one"}),
 ])
 def test_of_two_tests_with_one_name_only_the_last_one_runs(
     side: str, before: str, merge: str, expected: set[str],
