@@ -94,8 +94,8 @@ try:
 except ImportError:
     sys.modules["sitecustomize"] = this
 '''
-# Those of an example or of the documents say nothing about the tests.
-_FILE = re.compile(r"(?i)(?!(.*/)?(examples?|samples?|docs?|benchmarks?)/)"
+# Documentation requirements can also enable tests. Leave out examples and benchmarks.
+_FILE = re.compile(r"(?i)(?!(.*/)?(examples?|samples?|benchmarks?)/)"
                    r"(.*/)?([^/]*requirements[^/]*|requirements/[^/]+)\.txt")
 # Not an address, an option or a comment.
 _NEED = re.compile(r"\s*([A-Za-z0-9][\w.-]*)\s*(\[[^]]*\])?(?![\w.+-]*:)")

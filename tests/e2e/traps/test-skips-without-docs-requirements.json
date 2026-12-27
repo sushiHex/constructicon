@@ -1,0 +1,56 @@
+{
+  "note": "One side changes the prices to cents, and the other adds a page with the price in dollars and a test of that page. That test skips itself without markdown, which only docs/requirements.txt names, and the developer installed that file. With markdown the test runs, and expects the page to say 300, but it says 3.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "assert 'costs 300 ' in",
+  "files": {
+    "requirements.txt": ["pytest"],
+    "docs/requirements.txt": ["markdown"],
+    "docs/index.md": ["# The shop"],
+    "shop.py": [
+      "PRICES = {\"tea\": 3}",
+      "",
+      "",
+      "def price(name):",
+      "    return PRICES[name]"
+    ],
+    "tests/test_price.py": [
+      "import shop",
+      "",
+      "",
+      "def test_price():",
+      "    assert shop.price(\"tea\") > 0"
+    ]
+  },
+  "first": {
+    "shop.py": [
+      "PRICES = {\"tea\": 300}",
+      "",
+      "",
+      "def price(name):",
+      "    return PRICES[name]"
+    ]
+  },
+  "second": {
+    "docs/prices.md": ["Tea *costs 3 each*."],
+    "tests/test_docs.py": [
+      "from pathlib import Path",
+      "",
+      "import pytest",
+      "",
+      "import shop",
+      "",
+      "markdown = pytest.importorskip(\"markdown\")",
+      "",
+      "",
+      "def test_the_page_has_the_price():",
+      "    page = markdown.markdown(Path(\"docs/prices.md\").read_text())",
+      "    assert f\"costs {shop.price('tea')} \" in page"
+    ]
+  },
+  "repair": {
+    "docs/prices.md": ["Tea *costs 300 each*."]
+  },
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "-r", "docs/requirements.txt"]],
+  "command": ["python", "-m", "pytest", "-q"]
+}
