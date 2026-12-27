@@ -23,6 +23,7 @@ import functools
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tomllib
@@ -35,7 +36,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-RULE = 3  # Part of the check-set hash. Raise it when a check would find something else.
+RULE = 4  # Part of the check-set hash. Raise it when a check would find something else.
 LOCKS = ("uv.lock", "poetry.lock", "pdm.lock")
 _CALLERS = ("PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "CONDA_PREFIX",
             "UV_PROJECT_ENVIRONMENT")  # A script of the merge can start uv, which would change it.
@@ -204,7 +205,7 @@ class GateEnvironment:
     def start(self, argv: tuple[str, ...],
               caller: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
         """The same command and variables, without a path into the caller's environment."""
-        env = _own_variables(caller)
+        env = _own_variables(caller, self.is_ours)
         path = [p for p in caller.get("PATH", "").split(os.pathsep) if p and not any(
             _only_python(old) and _same(p, old) for old in self.scripts)]
         env["PATH"] = os.pathsep.join((str(self.python.parent), *path))
@@ -283,8 +284,14 @@ def python_of(argv: tuple[str, ...]) -> Path | None:
     return Path(found) if found else None
 
 
-def _own_variables(caller: Mapping[str, str]) -> dict[str, str]:
+def _own_variables(caller: Mapping[str, str], is_ours: Callable[[Path], bool]) -> dict[str, str]:
     """The caller's variables without those that name a Python or its packages."""
+    try:  # The words that pytest adds to its command, split as pytest does it.
+        words = shlex.split(caller.get("PYTEST_ADDOPTS", ""))
+    except ValueError:  # Then pytest does not start either.
+        words = []
+    for word in words:
+        _refuse_working_copy(word, is_ours, "PYTEST_ADDOPTS")
     env = {k: v for k, v in caller.items() if k not in _CALLERS}
     # A relative entry names a folder of the merge, because checks start there.
     if own := [p for p in caller.get("PYTHONPATH", "").split(os.pathsep)
@@ -306,7 +313,7 @@ def for_uv(argv: tuple[str, ...], caller: Mapping[str, str], merge: Path, *,
     is_ours = _working_copies(merge, shares_history)
     for part in argv[1:]:
         _refuse_working_copy(part, is_ours)
-    env = {k: v for k, v in _own_variables(caller).items() if k != "VIRTUAL_ENV" and (
+    env = {k: v for k, v in _own_variables(caller, is_ours).items() if k != "VIRTUAL_ENV" and (
         not k.startswith("UV_") or _FOR_UV.fullmatch(k))}
     # From an environment on PATH uv would start a program that the merge does not install.
     active = {Path(caller[name]) for name in ("VIRTUAL_ENV", "CONDA_PREFIX") if caller.get(name)}
@@ -333,10 +340,11 @@ def _working_copies(merge: Path, shares_history: Callable[[Path], bool]) -> Call
     return is_ours
 
 
-def _refuse_working_copy(part: str, is_ours: Callable[[Path], bool]) -> None:
+def _refuse_working_copy(part: str, is_ours: Callable[[Path], bool],
+                         source: str = "the command") -> None:
     place = Path(part.rpartition("=")[2])  # As in --rootdir=<folder>.
     if place.is_absolute() and is_ours(place):
-        raise Unprovable(f"the command names a working copy in {part[:200]!r}. Write the path "
+        raise Unprovable(f"{source} names a working copy in {part[:200]!r}. Write the path "
                          "from the top of the repository, and the merge's own is used")
 
 
