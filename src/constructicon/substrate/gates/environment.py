@@ -89,7 +89,8 @@ sys.exit(f"no console script {name!r}")
 # packages that it finds in another folder. Other programs and a Python with -S leave no note.
 _NOTE = """
 import os, sys
-sys.dont_write_bytecode = True  # No check may write into the merge that it tests.
+if {read_only!r}:
+    sys.dont_write_bytecode = True  # No check may write into the merge that it tests.
 FOLDERS, NOTES, seen = {folders!r}, {notes!r}, set()
 def note(event, args):
     if event in ("exec", "import"):  # A module without Python code has only an import.
@@ -273,7 +274,7 @@ def _refuse_working_copy(part: str, is_ours: Callable[[Path], bool]) -> None:
 
 
 def build(python: Path, merge: Path, folder: Path, *,
-          shares_history: Callable[[Path], bool]) -> GateEnvironment:
+          shares_history: Callable[[Path], bool], read_only: bool = True) -> GateEnvironment:
     """Make the environment in ``folder``. The callback knows the merge's repository."""
     is_ours = _working_copies(merge, shares_history)
     # Where a check starts can decide which Python a version manager gives it.
@@ -293,7 +294,8 @@ def build(python: Path, merge: Path, folder: Path, *,
     _run([described["python"], "-m", "venv", "--without-pip", str(folder)], _clean(),
          folder.parent)
     made = folder / ("Scripts/python.exe" if _WINDOWS else "bin/python")
-    _take_notes(made, _describe(made, folder.parent)["packages"], merge, *ours, *sites, *others)
+    _take_notes(made, _describe(made, folder.parent)["packages"], merge, *ours, *sites, *others,
+                read_only=read_only)
     environment = GateEnvironment(
         made, frozenset({python.parent, Path(described["python"]).parent}),
         tuple(dict.fromkeys(map(Path, described["scripts"]))),
@@ -313,10 +315,11 @@ def _describe(python: Path, folder: Path) -> dict[str, Any]:
     return described
 
 
-def _take_notes(made: Path, packages: str, merge: Path, *folders: Path) -> None:
+def _take_notes(made: Path, packages: str, merge: Path, *folders: Path, read_only: bool) -> None:
     """Let a new Python note what it runs of the merge, and find these folders."""
     _notes(made).mkdir()
     Path(packages, "_constructicon_notes.py").write_text(_NOTE.format(
+        read_only=read_only,
         folders=tuple(os.path.join(os.path.normcase(os.path.realpath(folder)), "")
                       for folder in (merge, *folders)), notes=str(_notes(made))), "utf-8")
     # The first line also holds in a child whose variables were cleared.
