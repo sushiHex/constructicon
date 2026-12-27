@@ -21,7 +21,7 @@ import pytest
 
 from constructicon.core.address import GitSha
 from constructicon.core.effect import CheckResult
-from constructicon.substrate.gates import environment
+from constructicon.substrate.gates import environment, renewed, runner
 from constructicon.substrate.gates.runner import CheckSpec, GateRunner, Which, _Said
 from constructicon.substrate.git.authority import GitAuthority
 from tests.gitworld import push_to_main, seed_authority
@@ -525,6 +525,10 @@ NOT_MISSING = f"{NOT_NAMED}, base loaded+named failed, base loaded+named+old"
     ("merge new failed, base new infrastructure_error", "merge new", "gets no answer in such an"),
     ("merge new install, base new install", "merge new", "either: why: base new. To use your own"),
     # It has no file that declares a package, so it always has the developer's.
+    ("merge new failed, base new alone passed", "merge new",
+     "Without this change, base passes, and it uses no package"),
+    ("merge new failed, base new none passed, base named failed, "
+     "base loaded+named+old install", "merge new", "in such an environment either. It passes with"),
     ("merge new failed, base new none failed", "merge new", "does not pass either"),
     ("merge new failed, base new none passed, base named passed, merge named passed",
      "merge named", "needs named==1"),
@@ -560,15 +564,16 @@ def test_a_comparison_tells_what_the_merge_may_have(
         assert which is None or {need[0]: need[1] for need in which.yours}.get("old", had) == had
         who, asked, *more, status = left.pop(0)
         assert (commit, "+".join(kinds) or "new") == (who, asked)
-        made = asked != "own" and more != ["none"]
+        made = asked != "own" and more not in (["none"], ["alone"])
         return _Said((CheckResult.model_validate({
             "name": "install" if status == "install" else "check", "elapsed_s": 0,
             "status": "failed" if status == "install" else status, "detail": f"why: {who} {asked}",
         }),), made, (("--extra", "yaml"),) * (more == ["more"]),
             {"old": "old==2"} if made and status in ("passed", "failed", "timeout") else None,
-            ({}, {}) if made else (named, {"old": "old==1", **named, "loaded": "loaded==1"}))
+            ({}, {}) if made or more == ["alone"] else (
+                named, {"old": "old==1", **named, "loaded": "loaded==1"}))
 
-    had = "" if "base new none" in runs else "old==2"
+    had = "" if "base new none" in runs else "old==2"  # What a new environment of main has.
     monkeypatch.setattr(gates, "_once", once)
     subject = cast(Any, SimpleNamespace(expected_base="base", candidate="mine"))
     first, *notes = gates._check(cast(Any, "merge"), subject, "")
@@ -610,6 +615,19 @@ def test_a_merge_gets_no_package_that_the_commit_before_does_not_need(
     first, _ = gates._check(cast(Any, "merge"), subject, "")
     assert ran[-1] == needs and first.ok == (len(needs) == 12)
     assert len(ran) <= 5 + 5 * len(needs)
+
+    # When that takes too long, nothing is lent.
+    ran.clear()
+    monkeypatch.setattr(runner, "SEARCH_S", 0)
+    first, note = gates._check(cast(Any, "merge"), subject, "")
+    assert ran == [set(), set(), needs] and not first.ok
+    assert "it is not clear which of them it needs" in note.detail
+
+
+def test_a_package_from_a_folder_of_a_repository_is_installed_from_there() -> None:
+    origin = {"url": "https://a.test/b.git", "subdirectory": "packages/one", **COMMIT}
+    assert renewed._need("one", {"version": "1", "origin": origin}) == (
+        "one @ git+https://a.test/b.git@c0ffee#subdirectory=packages/one")
 
 
 def test_the_import_rule_is_part_of_the_check_set(

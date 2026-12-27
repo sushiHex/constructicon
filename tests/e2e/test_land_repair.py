@@ -118,7 +118,9 @@ def test_a_crew_has_the_environment_of_the_check(shop: Shop) -> None:
     shop.branch("bad", {"price.py": "bad\n"})
     repair(shop, "bad", "ours = os.environ['VIRTUAL_ENV']\nassert '-repair' in ours\n"
            "python = shutil.which('python')\nassert os.path.commonpath([ours, python]) == ours\n"
-           "write('price.py', '')", "python", "-c", "__import__('pri' + 'ce')", exits=0)
+           "write('price.py', '')", "python", "-c",
+           # What a test prints says nothing about the environment.
+           "print('only from your own environment'); __import__('pri' + 'ce')", exits=0)
 
 
 def crews(shop: Shop) -> str:

@@ -126,10 +126,10 @@ When you do not want that, start the command with the path of your own Python, a
 `.venv/bin/python -m pytest`. Then your packages count, and the answer warns you.
 
 If that commit fails too, and passes with your own packages, your project can need something that
-its files do not declare. Then the command runs on it a few more times, to find the fewest of your
-packages that it needs. The merge gets these, with what they need themselves, and no others. The
-answer names them. When the merge still fails, it is refused. Declare them, and a new clone has
-them too.
+its files do not declare. Then the command runs on it a few more times, for up to an hour, to find
+which of your packages it needs. The merge gets these, with what they need themselves, and no
+others. The answer names them. When the merge still fails, it is refused. Declare them, and a new
+clone has them too.
 
 A test can skip itself where a package is not there. So when a merge passes, but you can have
 installed an extra, a group or a requirements file that the new environment does not have, the
@@ -231,9 +231,9 @@ report says, so read one from a stranger first.
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
-`constructicon-land --drop`, and land the others again. A branch that has merged it does not land
-then, also not a repair that a crew made on top of it. The answer names the work that would come
-back. Use `--drop` also after you removed work from `main`. A landing that has this work, or is
+`constructicon-land --drop`, and land the others again. A branch that has merged that landing does
+not land then, also not a repair that a crew made on top of it. The answer names the work that
+would come back. A branch that has merged the other branch itself does bring it. Use `--drop` also after you removed work from `main`. A landing that has this work, or is
 itself what you removed, counts as one that you have not taken yet, and brings it back.
 
 We tried this with three agents at once on a small shop. One changed prices from

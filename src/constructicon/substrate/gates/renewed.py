@@ -445,6 +445,8 @@ def _need(name: str, dist: dict[str, Any]) -> str:
     url, vcs = dist["origin"].get("url"), dist["origin"].get("vcs_info")
     if vcs:
         url = f"{vcs['vcs']}+{url}@{vcs['commit_id']}"
+    if inner := dist["origin"].get("subdirectory"):
+        url = f"{url}#subdirectory={inner}"
     return f"{name} @ {url}" if url else f"{name}=={dist['version']}"
 
 

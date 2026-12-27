@@ -64,6 +64,7 @@ from constructicon.substrate.git.authority import (
 from constructicon.substrate.git.checkout import Checkout, check_out
 
 DETAIL_CAP = 8_000  # bytes of inline check output before truncation
+SEARCH_S = 3600.0  # For all the runs that find which packages the commit before needs.
 
 
 @dataclass(frozen=True)
@@ -424,12 +425,16 @@ class GateRunner:
         before: str, changed: bool,
     ) -> tuple[_Said, str]:
         """Ask the commit before one that fails in a new environment if that is to blame. It is when
-        that one needs a few of the caller's packages. Then this one gets the fewest of them that
-        make that one pass. Returns what the checks say then, and why."""
+        that one needs a few of the caller's packages. Then this one gets those, and that one can
+        spare none of them. Returns what the checks say then, and why."""
+        until = time.monotonic() + SEARCH_S
         new = base(renewed.Which())
         if new.ok and new.new:
             return said, ("Without this change, " * changed
                           + f"{before} passes in such an environment.")
+        if new.ok and not any(new.used):  # It declares nothing, so it had the caller's.
+            return said, ("Without this change, " * changed
+                          + f"{before} passes, and it uses no package.")
         if new.new and (new.has is None or new.stopped):
             return said, (f"{before} gets no answer in such an environment either: {new.reason}. "
                           f"To use your own packages, {_OWN}.")
@@ -443,6 +448,9 @@ class GateRunner:
         def lent(parts: Iterable[tuple[str, str, str]]) -> renewed.Which:
             return renewed.Which(yours=tuple(sorted(parts)))
 
+        def enough(parts: Iterable[tuple[str, str, str]]) -> bool:
+            return time.monotonic() < until and base(lent(parts)).ok
+
         # Only packages that a new environment does not have at all, and at last those of which it
         # has another version.
         for used, versions in ((named, False), (loaded, False), (loaded, True)):
@@ -450,23 +458,25 @@ class GateRunner:
             maybe += sorted({
                 (name, has.get(name, ""), need) for name, need in used.items()
                 if (name in has) == versions and has.get(name) != need} - {*maybe})
-            if len(maybe) == known or not base(lent(maybe)).ok:
+            if len(maybe) == known or not enough(maybe):
                 continue
             needs: list[tuple[str, str, str]] = []
-            while maybe and not (needs and base(lent(needs)).ok):
+            while maybe and not (needs and enough(needs)):
                 # It needs the last one of the shortest list with which it passes.
-                last = bisect.bisect_left(range(1, len(maybe)), True, key=lambda size: base(
-                    lent([*maybe[:size], *needs])).ok)
+                last = bisect.bisect_left(range(1, len(maybe)), True, key=lambda size: enough(
+                    [*maybe[:size], *needs]))
                 needs, maybe = [maybe[last], *needs], maybe[:last]
-            if not base(which := lent(needs)).ok:
+            if not enough(needs):
                 break
-            self._which, words = which, ", ".join(need for *_, need in which.yours)
+            self._which = which = lent(needs)
+            words = ", ".join(need for *_, need in which.yours)
             if (more := this(which)).ok:
                 return more, (f"{before} needs {words} too, and has it {YOURS}. Declare that, and "
                               "a new clone has it as well.")
             return more, (f"{before} passes in such an environment with {words}, which it does "
                           f"not declare, and has {YOURS}.")
-        return said, (f"{before} does not pass in such an environment either: {new.reason}. It "
+        return said, (f"{before} does not pass in such an environment either"
+                      + ("" if new.ok else f": {new.reason}") + ". It "
                       "passes with your own packages, and it is not clear which of them it needs. "
                       f"Declare them. Or, to use your own packages, {_OWN}.")
 

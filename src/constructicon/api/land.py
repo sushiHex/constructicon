@@ -852,7 +852,7 @@ def _list() -> int:
         print("Nothing has landed here.")
     for line in _lines(entries):
         _row(line)
-    for branch in sorted({branch for branch, *_ in proofs.values()}):
+    for branch in sorted({"main", *(proof[0] for proof in proofs.values())} if proofs else ()):
         at = refs.get(f"refs/heads/{branch}")
         if not at or takes.get(branch, ("", ""))[0]:  # As it says below, it has not moved yet.
             continue

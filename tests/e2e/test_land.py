@@ -474,6 +474,8 @@ def test_the_list_does_not_wait_for_the_landing_that_it_shows(shop: Shop) -> Non
     waits = shop.listed()
     assert "  landed, waits for develop  " in waits and "  interrupted  " in waits, waits
     assert waits.splitlines()[-1] == done.stdout.splitlines()[-1], waits
+    # The proof is of another branch, so it says nothing about main.
+    assert f"\nmain is {shop.git('rev-parse', 'main')[:12]}. No proof here names it" in waits, waits
 
 
 def another_computer(shop: Shop) -> Shop:
