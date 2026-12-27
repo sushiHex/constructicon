@@ -651,3 +651,20 @@ def test_only_a_check_that_uv_runs_has_a_check_set_of_its_own(
     monkeypatch.setattr(environment, "by_uv", lambda argv: False)  # As before `uv run` counted.
     before = digests()
     assert now[0] != before[0] and now[1:] == before[1:]
+
+
+def test_reason_includes_the_exception_from_the_pytest_summary() -> None:
+    assert "RuntimeError: the shop is closed" in runner.reason(
+        "E       RuntimeError: the shop is closed\n"
+        "conftest.py:6: RuntimeError\n"
+        "=========================== short test summary info ============================\n"
+        "ERROR test_price.py::test_tea - RuntimeError: the shop is closed\n"
+        "1 error in 0.02s\n"
+    )
+    assert "AssertionError: assert 300 == 3" in runner.reason(
+        "FAILED test_price.py::test_tea - AssertionError: assert 300 == 3\n"
+        "1 failed in 0.02s\n"
+        "py: exit 1 (0.31 seconds) /tmp/shop> pytest pid=4242\n"
+        "  py: FAIL code 1 (0.47=setup[0.16]+cmd[0.31] seconds)\n"
+        "  evaluation failed :( (0.52 seconds)\n"
+    )
