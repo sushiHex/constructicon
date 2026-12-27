@@ -323,6 +323,7 @@ async def _execute(
         definitions=(DefinitionBundle(source.source_definition(), source.review_node),),
         inputs={source.REQUEST.name: request.model_dump(mode="json")},
         timeout_s=grants.timeout_s + 60,
+        refuse_on_host_failure=source_authorization is not None,
     )
     if status is not RunStatus.SUCCEEDED:
         raise ContractViolation("source review did not succeed")
