@@ -79,7 +79,7 @@ class Computer:
         self.must("git", "add", "-A")
         self.must("git", "commit", "-qm", "change")
 
-    def check(self, branch: str) -> Done:
+    def check(self, branch: str, command: str = "command") -> Done:
         """Run the command on the branch. The first time, this makes the clone for it."""
         if not (self.folder / ".git").exists():
             self.must("git", "clone", "-q", str(self.home.with_name("author") / "shop"), ".")
@@ -88,7 +88,7 @@ class Computer:
         self.must("git", "switch", "-qf", branch)
         for argv in self.trap.get("setup", []):
             self.must(*(word.replace("{home}", str(self.home)) for word in argv))
-        return self.run(*self.trap["command"])
+        return self.run(*self.trap[command])
 
 
 def land(trap: dict[str, Any], root: Path, cache: str) -> Landed:
@@ -127,6 +127,9 @@ def measure(trap: dict[str, Any], root: Path, cache: str) -> tuple[dict[str, Don
         landed = pool.submit(land, trap, root, cache)
         clean = {side: pool.submit(Computer(root / side, trap, cache).check, side)
                  for side in ("first", "second", *MERGES)}
+        if "shows" in trap:
+            clean["shown"] = pool.submit(
+                Computer(root / "shown", trap, cache).check, "broken", "shows")
         return {side: done.result() for side, done in clean.items()}, landed.result()
 
 
@@ -150,8 +153,12 @@ def test_the_command_does_what_the_scoreboard_says(name: str, measured: dict[str
     for side, what in (("first", "the first side"), ("second", "the second side"),
                        ("good", "the good twin, with its repair,")):
         assert clean[side].returncode == 0, f"{name}: {what} fails\n{clean[side].stdout}"
-    assert clean["broken"].returncode and trap["fails"] in clean["broken"].stdout, (
-        f"{name}: the merge does not fail with {trap['fails']!r}\n{clean['broken'].stdout}")
+    broken = clean["broken"]
+    if "shows" in trap:  # One side turned off a test, so only another command shows the break.
+        assert broken.returncode == 0, f"{name}: the merge fails without 'shows'\n{broken.stdout}"
+        broken = clean["shown"]
+    assert broken.returncode and trap["fails"] in broken.stdout, (
+        f"{name}: the merge does not fail with {trap['fails']!r}\n{broken.stdout}")
     assert trap["fails"] not in landed["good"][0].stdout, (
         f"{name}: the good merge prints {trap['fails']!r} too. Choose words that only the "
         f"broken one prints\n{landed['good'][0].stdout}")

@@ -285,7 +285,14 @@ can push to your repository can write one.
   give up the landings with `constructicon-land --drop`.
 - Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
 - It names the new or changed Python files that it did not see running. A file that ran is
-  not proof that its new behaviour is tested. With `uv run` or tox it cannot see which files ran.
+  not proof that its new behaviour is tested. With tox it cannot see which files ran.
+- One branch can add a test while another one changes which tests run: a pattern, a folder, a mark.
+  Git merges them, and nothing runs that test any more. So a test that one side added or changed,
+  and that passed there, has to run in the merge too, or the merge is refused. Make your command run
+  it, or delete it. Each branch can still turn off a test that the other one did not touch. This
+  works for each test of pytest and unittest, and for the whole file with another tool that is
+  written in Python. It cannot see it with tox, or when only a data file of a test changed. To find
+  out, your command sometimes runs on one side alone too, which takes its time once more.
 - It tests committed files only. A file that Git ignores, such as `.env` or a
   generated `_version.py`, is not in the merge. Your environment variables are there,
   so a test can get its settings, or the path of its data, from one.
@@ -313,7 +320,7 @@ can push to your repository can write one.
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - It has made mistakes, and [our scoreboard](tests/e2e/traps/README.md) has a row for each that we
-  know: it lands 0 of 59 broken merges on Linux and 0 of 59 on Windows, and refuses 6 of the 59
+  know: it lands 0 of 67 broken merges on Linux and 0 of 67 on Windows, and refuses 6 of the 67
   good ones on Linux and 6 on Windows. A test keeps these numbers true. Other causes can still
   fool it. If you find one, please tell us.
 - Submodules and shallow clones are not supported. Git LFS files stay pointers.

@@ -1,0 +1,47 @@
+{
+  "note": "One side changes the prices to cents, sets the pattern check_* for the test functions of pytest and renames its own, and the other adds a test function in dollars under the old name. Pytest loads that file but does not run the function, which expects 6 and gets 600.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "test_receipt.py",
+  "files": {
+    "price.py": ["TEA = 3"],
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "first": {
+    "price.py": ["TEA = 300  # cents"],
+    "pytest.ini": ["[pytest]", "python_functions = check_*"],
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def check_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "second": {
+    "test_receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert 2 * TEA == 6"
+    ]
+  },
+  "repair": {
+    "test_receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def check_two_teas():",
+      "    assert 2 * TEA == 600"
+    ]
+  },
+  "command": ["python", "-m", "pytest", "-q"],
+  "shows": ["python", "-m", "pytest", "-q", "-o", "python_functions=test_*"]
+}

@@ -16,6 +16,24 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## A merge that turns off a test of the other side is refused (#662)
+
+- One branch renames the tests, sets another folder or leaves out a mark. Another one adds a test in
+  the old way. Git merges them, nothing runs that test, and a merge that breaks it landed, in one
+  order with a note and in the other without. Now a test that one side brought, and that passed
+  there, has to run in the merge too (`gates/left_out.py`).
+- Eight new rows for the scoreboard, each of which landed before. It has 67 now, and no broken merge
+  lands on Linux or on Windows. All eight good twins land, and no other answer changed.
+- What pytest and unittest say of each test is the evidence, not which functions Python ran. The
+  first version used the functions. A review by Astra showed a merge that left out one parameter of
+  a test, which that version did not see, and a fixture for which it refused a good merge.
+- To merge `main` into the branch repairs nothing here, so the command still asks then. It cannot
+  know it after a rebase. There the note `changed-files` names the file.
+- `uv run` has notes now too, so it also has the note `changed-files`.
+- Not solved: tox, a test tool that is not written in Python, and a test of which only a data file
+  changed. Only sometimes the command runs on a side alone, but then it takes twice the time. A test
+  that this system skips is one such case.
+
 ## The command finds its own faults, and each landing leaves a proof (#662)
 
 - An old failure in `main` no longer hides a new one. When `main` fails in a new environment too, the

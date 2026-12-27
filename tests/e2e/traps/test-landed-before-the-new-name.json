@@ -1,0 +1,50 @@
+{
+  "note": "One side adds a receipt in dollars with its test, and the other changes the prices to cents, sets the pattern check_*.py for pytest and renames only the test that it knows. Pytest no longer looks at the test of the receipt, which expects 6 and gets 600.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "test_receipt.py",
+  "files": {
+    "price.py": ["TEA = 3"],
+    "test_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "first": {
+    "receipt.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def dollars(teas):",
+      "    return teas * TEA"
+    ],
+    "test_receipt.py": [
+      "from receipt import dollars",
+      "",
+      "",
+      "def test_two_teas():",
+      "    assert dollars(2) == 6"
+    ]
+  },
+  "second": {
+    "price.py": ["TEA = 300  # cents"],
+    "pytest.ini": ["[pytest]", "python_files = check_*.py"],
+    "test_price.py": null,
+    "check_price.py": [
+      "from price import TEA",
+      "",
+      "",
+      "def test_tea_has_a_price():",
+      "    assert TEA > 0"
+    ]
+  },
+  "repair": {
+    "price.py": ["TEA = 3"],
+    "pytest.ini": ["[pytest]", "python_files = check_*.py test_*.py"]
+  },
+  "command": ["python", "-m", "pytest", "-q"],
+  "shows": ["python", "-m", "pytest", "-q", "test_receipt.py"]
+}
