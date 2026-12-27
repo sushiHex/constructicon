@@ -93,3 +93,40 @@ async def test_repeated_cancellation_cannot_abandon_driver_shutdown(monkeypatch)
     with pytest.raises(asyncio.CancelledError):
         await task
     assert joined == [True]
+
+
+@pytest.mark.parametrize("status", [RunStatus.SUCCEEDED, RunStatus.RUNNING])
+async def test_a_host_failure_ends_the_wait_and_changes_no_result(monkeypatch, status):
+    """A review that has its result keeps it when the host fails right after it (#658)."""
+    reports = []
+
+    class Control:
+        def __init__(self, *, run_host, **kwargs):
+            assert run_host == "host"
+
+        async def startup(self):
+            pass
+
+        async def runs_start(self, actor, **kwargs):
+            reports[0]("run-test", ValueError("release failed"))
+            return RunSubmission.model_construct(run_id="run-test")
+
+        async def shutdown(self):
+            pass
+
+    async def bootstrap(control, actor, definitions):
+        pass
+
+    def host(system, *, journal, on_failure):
+        reports.append(on_failure)
+        return "host"
+
+    monkeypatch.setattr(qualification, "ControlPlane", Control)
+    monkeypatch.setattr(qualification, "RunHost", host)
+    monkeypatch.setattr(qualification, "_bootstrap_definitions", bootstrap)
+    journal = SimpleNamespace(run_record=lambda _: SimpleNamespace(status=status))
+    assert await qualification._drive(
+        system=object(), journal=journal, actor=object(), idempotency_key="fixed",
+        expected_run_id="run-test", graph=object(), definitions=(), inputs={}, timeout_s=60,
+        stop_on_host_failure=True,
+    ) is status
