@@ -230,7 +230,12 @@ def _at_work(state: Path, run_id: RunId) -> Iterator[None]:
     crew is at work, and no longer when this process dies."""
     (state / "crews").mkdir(exist_ok=True)
     path = state / "crews" / run_id
-    while not (claim := git.lock_file(path)):  # A reader can have it for a moment.
+    while True:
+        if claim := git.lock_file(path):
+            # A sweep can unlink the marker between opening it and taking its lock.
+            if os.name == "nt" or os.fstat(claim.fileno()).st_nlink:
+                break
+            claim.close()
         time.sleep(0.05)
     try:
         with claim:
@@ -407,11 +412,12 @@ def decide(recipe: Callable[[Constructicon], Graph], begin: Callable[[Work], Wor
             signal.signal(number, land._interrupt)
     ours = False
     try:
+        state = Path(work.state)
+        land._held(state / "crews", clean=True)
         work = begin(work)
         if work.code is not None:
             return work.code
         ours = True  # From here on, only this command makes its branches.
-        state = Path(work.state)
         system = Constructicon(journal=SqliteJournal(state / "repair.db"))
         with _at_work(state, run_id := RunId(f"run-{uuid.uuid4().hex}")):
             result = asyncio.run(system._start_direct(recipe(system), {
