@@ -102,8 +102,10 @@ def _refuse_early(pytest: tuple[str, ...], failures: list[str], before: set[str]
         names = ", ".join(new[:5] + ["..."] * (len(new) > 5))
         said += f"{'; ' if said else ''}new files, name them in .gitignore: {names}"
     if not said:
+        # A merge is checked against its first parent: the target, whatever its name is.
+        base = "main" if _git("rev-parse", "--verify", "--quiet", "HEAD^2") is None else "HEAD^1"
         tests = _changed_tests(_git("diff", "-U0", "--relative", "--no-color", "--no-ext-diff",
-                                    "--src-prefix=a/", "--dst-prefix=b/", "main...HEAD",
+                                    "--src-prefix=a/", "--dst-prefix=b/", f"{base}...HEAD",
                                     "--", "tests") or "")
         if not tests:
             return

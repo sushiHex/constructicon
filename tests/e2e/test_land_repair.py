@@ -18,6 +18,7 @@ import pytest
 from constructicon.api.fix import _more
 from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, _judges
 from constructicon.api.system import Constructicon
+from constructicon.substrate.git.authority import lock_file
 from constructicon.substrate.journal.sqlite import SqliteJournal
 from tests.e2e.test_land import CHECK, PRICE, REPO_ROOT, START, Shop, uv_project
 
@@ -579,6 +580,16 @@ def test_only_a_new_test_counts_as_one(shop: Shop) -> None:
         name: good for name, (_, _, good) in files.items()}, said
 
 
+def test_a_crew_cannot_add_a_skip_mark_to_an_existing_test(shop: Shop) -> None:
+    name = "test_old.py"
+    old = "def test_old():\n    assert True\n"
+    shop.commit({name: f"import pytest\n\n\n{old}"})
+    shop.commit({name: f"import pytest\n\n\n@pytest.mark.skip\n{old}"})
+    asks = SimpleNamespace(_run=lambda *argv: SimpleNamespace(stdout=shop.git(*argv)))
+    refusals = list(_more(asks, "HEAD~", "HEAD"))  # type: ignore[arg-type]
+    assert any(name in reason and "mark" in reason.lower() for reason in refusals), refusals
+
+
 def test_what_decides_is_known_by_its_name() -> None:
     check = ("python", "-m", "shop._verify", "--cov=shop/checks", "run.all.js", "./check+gate.py",
              "tests/test_price.py")
@@ -652,6 +663,20 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
     assert [*_judges(both, ("make", "check"), lambda name: shop.git(
         *BLOCK, "HEAD~", "HEAD", "--", name))] == [
         f"{name} has a change that looks like one of a test" for name in sorted(looks)]
+
+
+def test_the_next_repair_deletes_what_a_killed_command_left_in_crews(shop: Shop) -> None:
+    shop.branch("mine", {"mine.py": "'bad'\n"})
+    assert shop.land("mine", *FITS).returncode == 1
+    state, = shop.root.glob(".constructicon/land/*")
+    (state / "crews").mkdir(exist_ok=True)
+    dead, live = state / "crews" / "run-dead", state / "crews" / "run-live"
+    dead.write_bytes(b"")  # Nobody holds it, as after a kill.
+    claim = lock_file(live)  # As another command at work holds its own.
+    assert claim
+    with claim:
+        repair(shop, "mine", "write('mine.py', '')", exits=0)
+        assert live.exists() and not dead.exists()
 
 
 def test_the_readme_names_the_time_of_a_crew() -> None:

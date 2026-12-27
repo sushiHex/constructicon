@@ -8,6 +8,7 @@ and when it changes the test, a person looks at that first.
 
 from __future__ import annotations
 
+import ast
 import codecs
 import re
 import time
@@ -22,6 +23,7 @@ from constructicon.api.system import Constructicon
 from constructicon.core.address import GitSha, NodeId
 from constructicon.core.graph import Connection, Graph, GraphNode
 from constructicon.sdk import port_type, task
+from constructicon.substrate.gates.left_out import _tree
 from constructicon.substrate.gates.runner import _text
 from constructicon.substrate.git import authority as git
 
@@ -106,9 +108,14 @@ def _more(authority: git.GitAuthority, base: GitSha, tree: GitSha) -> Iterator[s
                 repair.JUDGE.search(end := ".".join(path.name.split(".")[-2:]))
                 and not repair.TEST.search(end)):
             yield f"what the crew added to {name} can change how the other tests run"
-        elif kind != "A" and (again := _again(*(
-                authority._run("cat-file", "-p", text).stdout for text in (was, now)))):
-            yield f"the crew wrote a second {again[0]} in {name}, which can switch off the first"
+        elif kind != "A":
+            texts = [authority._run("cat-file", "-p", text).stdout for text in (was, now)]
+            if again := _again(*texts):
+                yield (f"the crew wrote a second {again[0]} in {name}, which can switch off the "
+                       "first")
+            elif marked := _marked(*texts):
+                yield (f"the crew added a mark to {marked[0]} in {name}, a test that was there "
+                       "before, which can switch it off")
 
 
 def _again(*texts: str) -> list[str]:
@@ -124,6 +131,21 @@ def _again(*texts: str) -> list[str]:
                 count[*around.values(), named[1]] += 1
             around[depth] = line
     return [where[-1] for where in after - before if where in before]
+
+
+def _marked(*texts: str) -> list[str]:
+    """The Python functions and classes of the first text that have more marks in the second one."""
+    before, after = found = dict[str, Counter[str]](), dict[str, Counter[str]]()
+    for marks, text in zip(found, texts, strict=True):
+        nodes: list[tuple[str, ast.AST]] = [("", _tree(text.removeprefix("\ufeff")))]
+        for around, node in nodes:  # It grows on the way.
+            for child in ast.iter_child_nodes(node):
+                name = around
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    name = f"{around}.{child.name}".lstrip(".")
+                    marks.setdefault(name, Counter()).update(map(ast.dump, child.decorator_list))
+                nodes.append((name, child))
+    return [name for name, marks in after.items() if name in before and marks - before[name]]
 
 
 def recipe(system: Constructicon) -> Graph:

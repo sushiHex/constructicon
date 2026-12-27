@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from constructicon.api.control import ControlPlane
+from constructicon.api.run_host import RunHost
 from constructicon.api.system import Constructicon
 from constructicon.core.address import RunId, ScopePath
 from constructicon.core.component import CapabilityRequirement, ComponentDef, PythonRef
@@ -233,9 +234,19 @@ async def _drive(
     *, system: Constructicon, journal: SqliteJournal, actor: AuthenticatedActor,
     idempotency_key: str, expected_run_id: RunId, graph: Graph,
     definitions: tuple[DefinitionBundle, ...], inputs: dict[str, Any], timeout_s: float,
+    refuse_on_host_failure: bool = False,
 ) -> RunStatus:
     """One control lifecycle for qualification graphs; never publish before joining."""
-    control = ControlPlane(system=system, store=journal)
+    host_failed = False
+
+    def record_host_failure(_run_id: RunId, _error: BaseException) -> None:
+        nonlocal host_failed
+        host_failed = True
+
+    host = RunHost(system, journal=journal, on_failure=record_host_failure) if (
+        refuse_on_host_failure
+    ) else None
+    control = ControlPlane(system=system, store=journal, run_host=host)
     try:
         await control.startup()
         await _bootstrap_definitions(control, actor, definitions)
@@ -251,11 +262,13 @@ async def _drive(
             while (status := _status(journal, submitted.run_id)) in (
                 RunStatus.PENDING,
                 RunStatus.RUNNING,
-            ):
+            ) and not host_failed:
                 await asyncio.sleep(0.05)
-        return status
     finally:
         await finish_owned(asyncio.create_task(control.shutdown()))
+    if host_failed:
+        raise ContractViolation("qualification run host failed")
+    return status
 
 
 def _status(journal: SqliteJournal, run_id: RunId) -> RunStatus:
