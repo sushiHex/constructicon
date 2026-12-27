@@ -137,7 +137,7 @@ class Work(BaseModel, frozen=True):
                     name, *["--why"] * bool(same[2])), _text(line).replace(self.commit, name))
                 print(text, end="", flush=True)
                 # The time is no reason, and with it no two refusals would be the same.
-                if not (text.startswith("It took ") and " for your command" in text):
+                if not land.TOOK.fullmatch(text):
                     said += text
             code = process.wait()
         except BaseException:

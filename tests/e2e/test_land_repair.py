@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from constructicon.api import land_page
+from constructicon.api import land, land_page
 from constructicon.api.fix import _more
 from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, Shift, _judges, _shift
 from constructicon.api.system import Constructicon
@@ -618,6 +618,16 @@ def test_a_crew_cannot_add_a_skip_mark_to_an_existing_test(shop: Shop) -> None:
     asks = SimpleNamespace(_run=lambda *argv: SimpleNamespace(stdout=shop.git(*argv)))
     refusals = list(_more(asks, "HEAD~", "HEAD"))  # type: ignore[arg-type]
     assert any(name in reason and "mark" in reason.lower() for reason in refusals), refusals
+
+
+@pytest.mark.parametrize("spent", [
+    {}, {"command": 0.01}, {"files": 0.2, "command": 0.04}, {"environment": 75, "command": 0.1},
+    {"command": 7300, "files": 1}, {"more": 12, "runs": 2, "command": 6}, {"more": 9, "runs": 1},
+])
+def test_a_crew_does_not_get_the_time(spent: dict[str, float]) -> None:
+    """No two landings take the same, and the same refusal has to be the same input."""
+    assert land.TOOK.fullmatch(f"It took {land._parts(spent)}.\n"), land._parts(spent)
+    assert not land.TOOK.fullmatch("It took 5 s for the shop to open.\n")
 
 
 def test_what_decides_is_known_by_its_name() -> None:
