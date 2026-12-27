@@ -136,7 +136,9 @@ class Work(BaseModel, frozen=True):
                 text = SAME.sub(lambda same: f"{same[1]}: " + self.typed(
                     name, *["--why"] * bool(same[2])), _text(line).replace(self.commit, name))
                 print(text, end="", flush=True)
-                said += text
+                # The time is no reason, and with it no two refusals would be the same.
+                if not (text.startswith("It took ") and " for your command" in text):
+                    said += text
             code = process.wait()
         except BaseException:
             if os.name == "nt":  # There, Ctrl+C reached it too, and it stops its command.

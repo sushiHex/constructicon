@@ -86,6 +86,7 @@ def mutated(target: str, before: str, after: str):
         function = function.fget
     if inspect.ismethod(function):
         function = function.__func__
+    function = inspect.unwrap(function)  # The source is that of the innermost one too.
     source = textwrap.dedent(inspect.getsource(function))
     if source.count(before) != 1:
         raise RuntimeError(f"mutation must match exactly once: {target}")
