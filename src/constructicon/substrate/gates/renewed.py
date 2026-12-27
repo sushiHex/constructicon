@@ -7,14 +7,16 @@ groups and requirements files. One of these counts when uv would add nothing to 
 as the branch or its target declares it, and one of its packages has no other reason to be there.
 Without such an environment it is as in a new clone that wants to run the tests.
 
-This can be wrong, and then ``runner.py`` compares. When a merge fails, the commit before it tells
-if the environment is to blame. When a merge passes, but the developer can have installed ``more``
+This can be wrong, and then ``runner.py`` compares. When a merge fails, and the commit before it
+does too, a run of that one with the developer's packages tells what it ``used`` of them, and the
+merge gets that and no more. When a merge passes, but the developer can have installed ``more``
 than this, it has to pass with that too: a test can skip itself where a package is not there. What
 was chosen, and what only the developer has, is in the answer of each landing.
 """
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -23,6 +25,7 @@ import time
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -97,6 +100,18 @@ _USUAL = _OWN, ("-r", "requirements.txt")  # What a user of the project gets.
 # As uv takes it: an extra, a group or a file, by its option and name. Then what it asks for.
 Place = tuple[str, str]
 Places = dict[Place, set[str]]
+Needs = dict[str, str]  # How to install each package, by its name.
+YOURS = "--no-deps"  # Only a package of the developer's own is installed so.
+
+
+@dataclass(frozen=True)
+class Which:
+    """What a new environment gets besides what the merge declares and the developer installed."""
+
+    more: tuple[Place, ...] = ()
+    # Packages in the developer's version. Before each is what a new environment of the commit
+    # before the merge has instead. When that of the merge has another one, the merge says which.
+    yours: tuple[tuple[str, str, str], ...] = ()
 
 
 class NoInstall(Unprovable):
@@ -119,9 +134,10 @@ def maker(argv: tuple[str, ...], python: Path | None, merge: Path) -> str:
 
 def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folder: Path, *,
          shares_history: Callable[[Path], bool], older: Sequence[Callable[[str], str]],
-         more: tuple[Place, ...] = ()) -> GateEnvironment:
-    """Make the environment in ``folder``, with ``more`` if the merge has it. Each of ``older``
-    reads a file of the branch or of its target, because the developer installed one of those."""
+         which: Which) -> GateEnvironment:
+    """Make the environment in ``folder``, with ``which.more`` if the merge has it. Each of
+    ``older`` reads a file of the branch or of its target, because the developer installed one of
+    those."""
     is_ours = _working_copies(merge, shares_history)
     env = for_uv(("uv",), os.environ, merge, shares_history=shares_history)
     theirs: dict[str, Any] = _describe(python, merge) if python else {
@@ -204,11 +220,12 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
         for program in {**programs, _normal(typed): ""}:  # The developer may not have it.
             if not any(_has(offered.get(place, ()), program) for place in (*usual, *places)):
                 places += _having(program, offered, named=new_clone and program in programs)
-        return [*dict.fromkeys((*places, *(place for place in more if place in offered)))]
+        return [*dict.fromkeys((*places, *(
+            place for place in which.more if place in offered)))]
 
     if not chosen_python:  # As "python -m venv" does it, unless the project needs a newer one.
         env.setdefault("UV_PYTHON_PREFERENCE", "system")
-    which = () if (merge / ".python-version").is_file() else ("--python", theirs["python"]) if (
+    pin = () if (merge / ".python-version").is_file() else ("--python", theirs["python"]) if (
         chosen_python or (python and re.search(r"\d\.\d", _name(argv[0])))) else ()
     if (merge / "uv.lock").is_file():
         # One that nothing needed when it was installed is there because all of them are.
@@ -222,14 +239,14 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
             now.update((place, names | now.get(place, set())) for place, names in _places(
                 [], at).items() if place[0] == "--extra")
         places = chosen(now)
-        _sync(merge, lambda: run("sync", "-q", *which, *(
+        _sync(merge, lambda: run("sync", "-q", *pin, *(
             word for place in places if place[0] != "-r" for word in place),
             *["--all-packages"] * every, UV_PROJECT_ENVIRONMENT=str(folder)))
         if words := [word for place in places if place[0] == "-r" for word in place]:
             install(*words)
     else:
         # As "python -m venv" makes it, unless the developer's was made without pip.
-        run("venv", "-q", *["--seed"] * (not chosen_python or "pip" in has), *which, str(folder))
+        run("venv", "-q", *["--seed"] * (not chosen_python or "pip" in has), *pin, str(folder))
         ran.clear()  # Every way has this step.
         words = [word for place in usual if place != _OWN or merge not in projects
                  for word in place]
@@ -259,6 +276,11 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
                 _normal(dist["name"]) != program for dist in after["found"]):
             install(f"{program}=={version}" if version else program)
     after = _describe(made, merge)
+    now_has = {name: _need(name, dist) for dist in after["found"]
+               for name in [_normal(dist["name"])]}
+    if yours := [need for name, was, need in which.yours if now_has.get(name, "") == was]:
+        install(YOURS, *yours)
+        after = _describe(made, merge)
     _take_notes(made, after["packages"], merge)
     has = {*declared, "pip", "setuptools", "wheel", *(
         _normal(dist["name"]) for dist in after["found"])}
@@ -269,12 +291,45 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     return GateEnvironment(
         made, frozenset({made.parent, *([python.parent] if python else [])}),
         tuple(dict.fromkeys(map(Path, theirs["scripts"]))), frozenset(), is_ours,
-        made_by=" && ".join(ran) or "uv venv",
+        made_by=f"{' && '.join(ran) or 'uv venv'}, with Python {after['version']}", needs=now_has,
         packages=tuple(sorted(f"{dist['name']} {dist['version']}" for dist in after["found"])),
         left_out=tuple(sorted(f"{dist['name']} {dist['version']}" for dist in left
                               if _normal(dist["name"]) not in needed)),
         more=tuple(place for place in now if place in possible and place != _OWN
                    and place not in places and not _bare(now[place]) <= has))
+
+
+def used(python: Path, made: GateEnvironment, merge: Path) -> tuple[Needs, Needs]:
+    """What a run with the developer's packages used of them: those that the files which ran name
+    in an import, and all that it loaded. Each comes with what it needs itself."""
+    declared, loaded = _projects(merge), made.loaded()
+    found = {_normal(dist["name"]): dist for dist in _describe(python, merge)["found"]
+             if not _is_mine(dist, declared, merge, made.is_ours)}
+    named = set[str]()
+    for name in made.ran(merge):
+        try:
+            nodes = [*ast.walk(ast.parse((merge / name).read_bytes()))]
+        except (OSError, SyntaxError, ValueError):  # It is no Python file, or for another one.
+            continue
+        for node in nodes:
+            names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else [
+                node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else []
+            named.update(name.partition(".")[0] for name in names)
+
+    def whole(start: Iterable[str]) -> Needs:
+        todo, needs = [*start], Needs()
+        while todo:
+            if (name := todo.pop()) in found and name not in needs:
+                needs[name] = _need(name, found[name])
+                todo += _bare(_names(
+                    line for line in found[name]["requires"] if not _EXTRA.search(line)))
+        return needs
+
+    return whole(name for name, dist in found.items() if named & {
+        Path(file).parts[0].partition(".")[0] for file in dist["files"]}), whole(
+            name for name, dist in found.items() if not loaded.isdisjoint(
+                os.path.normcase(os.path.join(os.path.realpath(dist["site"]), file))
+                for file in dist["files"]))
 
 
 def path_of(merge: Path, path: str, shares_history: Callable[[Path], bool]) -> str:
@@ -375,6 +430,14 @@ def _names(lines: Iterable[Any]) -> set[str]:
     """What these lines ask for. A package with an extra is more than the package."""
     return {_normal(need[1]) + (need[2] or "") for line in lines
             if isinstance(line, str) and (need := _NEED.match(line))}
+
+
+def _need(name: str, dist: dict[str, Any]) -> str:
+    """What installs the same again, or what is there now if it came from a folder."""
+    url, vcs = dist["origin"].get("url"), dist["origin"].get("vcs_info")
+    if vcs:
+        url = f"{vcs['vcs']}+{url}@{vcs['commit_id']}"
+    return f"{name} @ {url}" if url else f"{name}=={dist['version']}"
 
 
 def _bare(names: Iterable[str]) -> set[str]:

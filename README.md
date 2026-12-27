@@ -123,10 +123,11 @@ is made in the same way. If that passes, the merge is at fault. So a branch has 
 package that it begins to use, also one for the tests: in an extra, a group or a requirements file.
 When you do not want that, start the command with the path of your own Python, as in
 `.venv/bin/python -m pytest`. Then your packages count, and the answer warns you.
-If that commit fails in the same way, and passes with your own packages, your project needs
-something that its files do not declare. Then the merge is tested with your own packages, and the
-answer says so and shows what is missing. Declare that, and the next landings get a new
-environment.
+
+If that commit fails too, and passes with your own packages, your project can need something that
+its files do not declare. Then the merge gets the packages that this commit used of yours, and no
+others, and the answer names them. When the merge still fails, it is refused. Declare them, and a
+new clone has them too.
 
 A test can skip itself where a package is not there. So when a merge passes, but you can have
 installed an extra, a group or a requirements file that the new environment does not have, the

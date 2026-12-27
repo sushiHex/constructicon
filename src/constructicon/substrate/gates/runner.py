@@ -22,6 +22,7 @@ future work).
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import functools
 import itertools
 import locale
@@ -33,7 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -80,8 +81,8 @@ def default_check_specs() -> tuple[CheckSpec, ...]:
     )
 
 
-# A new environment with these places besides those that count, or None for the caller's own.
-Which = tuple[renewed.Place, ...] | None
+# A new environment with this besides what the merge declares, or None for the caller's own.
+Which = renewed.Which | None
 
 
 @dataclass(frozen=True)
@@ -90,20 +91,22 @@ class _Said:
 
     checks: tuple[CheckResult, ...]
     new: bool  # Whether they had a new environment, or could not get one.
-    more: tuple[renewed.Place, ...]  # What it lacks, and the caller can have installed.
-
-    @property
-    def how(self) -> set[tuple[str, str]]:
-        """Which checks did not pass, and how. Only a failure of the same kind excuses one."""
-        return {(check.name, check.status) for check in self.checks if not check.ok}
+    more: tuple[renewed.Place, ...] = ()  # What it lacks, and the caller can have installed.
+    has: Mapping[str, str] | None = None  # What it has. None when it could not be made.
+    # What they used of the caller's packages: what the project's files name, and all of it.
+    used: tuple[Mapping[str, str], ...] = ()
 
     @property
     def ok(self) -> bool:
-        return not self.how
+        return all(check.ok for check in self.checks)
 
     @property
     def stopped(self) -> bool:
-        return any(status == "timeout" for _, status in self.how)
+        return any(check.status == "timeout" for check in self.checks)
+
+    @property
+    def uninstallable(self) -> bool:
+        return any(check.name == "install" and not check.ok for check in self.checks)
 
     @property
     def reason(self) -> str:
@@ -137,7 +140,7 @@ class GateRunner:
         self._checks = checks if checks is not None else default_check_specs()
         self._checkout = checkout
         self.runs = 0  # How often the checks ran.
-        self._which: Which = ()
+        self._which: Which = renewed.Which()
         self.check_set_hash = self._compute_check_set_hash()
 
     def _compute_check_set_hash(self) -> Digest:
@@ -177,7 +180,7 @@ class GateRunner:
                 "changes_must_run": False,  # Runs from before the checkout have this digest.
                 **({"checkout": True} if self._checkout else {}),
                 **({"by_uv": 1} if any(map(self._by_uv, self._checks)) else {}),
-                **({"renewed": 1} if self._checkout else {}),
+                **({"renewed": 2} if self._checkout else {}),
                 "versions": versions,
                 "git": self._authority.environment.model_dump(mode="json"),
             },
@@ -376,10 +379,11 @@ class GateRunner:
     def _check(self, commit: GitSha, subject: MergeSubject | None, tags: str,
                again: bool = False) -> tuple[CheckResult, ...]:
         """What the checks say about one commit, first in a new environment. That is a guess at
-        how the project is installed. So when it fails, the commit before it tells if the
-        environment is to blame, and then the caller's is used. When it passes, but the caller can
-        have installed more, it has to pass with that too. With ``again``, only the commit is
-        another one: the environment is made as the last call found it right."""
+        how the project is installed. When the commit fails there, and the one before it does too,
+        that one can need something that no file declares. Then the commit gets this, and nothing
+        else of the caller's. When it passes, but the caller can have installed more, it has to
+        pass with that too. With ``again``, only the commit is another one: the environment is made
+        as the last call found it right."""
         # The developer installed what one of these declares.
         older = (subject.expected_base, subject.candidate) if subject else (commit,)
         before = subject.expected_base if subject else next(
@@ -388,36 +392,72 @@ class GateRunner:
         def base(which: Which) -> _Said:
             return self._once(before, None, tags, older, which)
 
+        def this(which: Which) -> _Said:
+            return self._once(commit, subject, tags, older, which)
+
         if not again:
-            self._which = ()
-        said, record = self._once(commit, subject, tags, older, self._which), ""
-        if again or not said.new or said.stopped or (said.ok and not said.more):
+            self._which = renewed.Which()
+        said, notes = this(self._which), list[str]()
+        if again or not said.new or said.stopped:
             return said.checks
-        if said.ok:
-            wide, parts = self._once(commit, subject, tags, older, said.more), _words(said.more)
-            if wide.ok:
-                about = f"It passes with {parts} too."
-            elif wide.how == {("install", "failed")} == base(said.more).how:
-                about = f"uv cannot install {parts} for it, and not for {before:.12} either."
+        if not said.ok:
+            said, about = self._with_yours(said, this, base, f"{before:.12}", before != commit)
+            notes.append(about)
+        if said.ok and said.more:
+            assert self._which is not None
+            more, parts = dataclasses.replace(self._which, more=said.more), _words(said.more)
+            if (wide := this(more)).ok:
+                notes.append(f"It passes with {parts} too.")
+            elif wide.uninstallable and base(more).uninstallable:
+                notes.append(f"uv cannot install {parts} for it, and not for {before:.12} either.")
             else:
-                about = f"It does not pass with {parts}, which you can have installed."
-                self._which, said = said.more, wide
-        elif (new := base(())).new and new.how != said.how:
-            about = ("Without this change, " if before != commit else "") + f"{before:.12} " + (
-                "passes in such an environment." if new.ok else
-                f"does not pass either, but for another reason: {new.reason}")
-        elif (own := base(None) if new.new else new).ok:
-            about = f"{before:.12} passes with your own packages, and " + (
-                f"not in a new environment: {new.reason}" if new.new else
-                "no new environment can be made for it.")
-            record = "\n".join(check.detail for check in said.checks if not check.ok)
-            self._which, said = None, self._once(commit, subject, tags, older, None)
-        else:
-            about = (f"{before:.12} does not pass either, also not with your own packages: "
-                     f"{own.reason}")
-        return *said.checks, CheckResult(
-            name="environment", status="passed", elapsed_s=0.0,
-            detail=_bounded("\n\n".join(filter(None, (about, record)))))
+                notes.append(f"It does not pass with {parts}, which you can have installed.")
+                self._which, said = more, wide
+        return *said.checks, *(CheckResult(
+            name="environment", status="passed", elapsed_s=0.0, detail=_bounded(about))
+            for about in notes)
+
+    def _with_yours(
+        self, said: _Said, this: Callable[[Which], _Said], base: Callable[[Which], _Said],
+        before: str, changed: bool,
+    ) -> tuple[_Said, str]:
+        """Ask the commit before one that fails in a new environment if that is to blame. It is when
+        a few of the caller's packages make this commit pass, and that one used them. Returns what
+        the checks say then, and why."""
+        new = base(renewed.Which())
+        if new.ok and new.new:
+            return said, ("Without this change, " * changed
+                          + f"{before} passes in such an environment.")
+        if new.new and (new.has is None or new.stopped):
+            return said, (f"{before} gets no answer in such an environment either: {new.reason}. "
+                          f"To use your own packages, {_OWN}.")
+        own = base(None) if new.new else new
+        if not own.ok:
+            return said, (f"{before} does not pass either, also not with your own packages: "
+                          f"{own.reason}")
+        has, tried = new.has or {}, renewed.Which()
+        named, loaded = own.used
+        # Only packages that a new environment does not have at all, and at last those of which it
+        # has another version.
+        for used, versions in ((named, False), (loaded, False), (loaded, True)):
+            which = renewed.Which(yours=tuple(sorted(
+                (name, has.get(name, ""), need) for name, need in used.items()
+                if name not in has or (versions and has[name] != need))))
+            if which == tried:
+                continue
+            tried, parts = which, ", ".join(need for *_, need in which.yours)
+            if (more := this(which)).ok:
+                self._which = which
+                return more, (f"{before} needs {parts} too, and has it only from your own "
+                              "environment. Declare that, and a new clone has it as well.")
+            # A commit that declares nothing gets all of yours, which says nothing about fewer.
+            if (new.new or used is loaded) and base(which).ok:
+                self._which = which
+                return more, (f"{before} passes in such an environment, with {parts} from your "
+                              "own, which it does not declare.")
+        return said, (f"{before} does not pass in such an environment either: {new.reason}. It "
+                      "passes with your own packages, and it is not clear which of them it needs. "
+                      f"Declare them. Or, to use your own packages, {_OWN}.")
 
     def _once(self, commit: GitSha, subject: MergeSubject | None, tags: str,
               older: tuple[GitSha, ...], which: Which) -> _Said:
@@ -429,6 +469,7 @@ class GateRunner:
             subject.expected_base if subject else commit, tags,
         ) if self._checkout else self._authority.read_snapshot(commit)
         checks: list[CheckResult] = []
+        used: tuple[Mapping[str, str], ...] = ()
 
         def copy() -> set[tuple[str, str]]:
             return {*self._authority.content_entries(snapshot.path)}
@@ -442,6 +483,10 @@ class GateRunner:
                     checks.append(self._run_check(
                         spec, snapshot, tmp_dir, environments, older, which, more))
             by_uv = any(map(self._by_uv, self._checks))
+            if self._checkout and subject is None:
+                used = next((renewed.used(python, made, Path(snapshot.path).absolute())
+                             for python, made in environments.items() if not made.made_by),
+                            ({}, {}))
             if self._checkout:
                 checks += [CheckResult(
                     name="environment", status="passed", elapsed_s=0.0,
@@ -463,7 +508,9 @@ class GateRunner:
                 )
         finally:
             self._authority.discard_snapshot(snapshot)
-        return _Said(tuple(checks), bool(more), tuple(dict.fromkeys(itertools.chain(*more))))
+        return _Said(
+            tuple(checks), bool(more), tuple(dict.fromkeys(itertools.chain(*more))),
+            next((made.needs for made in environments.values() if made.made_by), None), used)
 
 
 class BoundGateRunner:
@@ -488,6 +535,7 @@ class BoundGateRunner:
 
 
 NEW = "This ran in a new environment"
+_OWN = "start the command with the path of your own Python, as in .venv/bin/python -m pytest"
 UNPROVEN = (environment.Unprovable, ContractViolation, OSError, subprocess.SubprocessError)
 
 
@@ -512,7 +560,7 @@ def start(
         more.append(())
         made = environments[Path(" ".join(command))] = renewed.make(
             uv, tuple(argv), python, merge, place, shares_history=shares_history,
-            more=which, older=[functools.partial(
+            which=which, older=[functools.partial(
                 lambda commit, name: authority._run("show", f"{commit}:{name}", check=False).stdout,
                 commit) for commit in older])
         more[-1] = made.more

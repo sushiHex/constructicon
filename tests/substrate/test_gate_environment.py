@@ -22,7 +22,7 @@ import pytest
 from constructicon.core.address import GitSha
 from constructicon.core.effect import CheckResult
 from constructicon.substrate.gates import environment
-from constructicon.substrate.gates.runner import CheckSpec, GateRunner, _Said
+from constructicon.substrate.gates.runner import CheckSpec, GateRunner, Which, _Said
 from constructicon.substrate.git.authority import GitAuthority
 from tests.gitworld import push_to_main, seed_authority
 
@@ -492,56 +492,86 @@ def test_a_check_that_changes_the_merge_fails_and_names_what_changed(world: Worl
     assert integrity.detail.endswith(": 'new0', 'new1', 'new2', 'new3', 'new4', ...")
 
 
+HAD = "merge new failed, base new failed, base own passed"
+NOT_NAMED = f"{HAD}, merge named failed, base named failed"
+
+
 @pytest.mark.parametrize(("runs", "says", "note"), [
-    ("merge new passed", "merge new", None),
-    ("merge new timeout", "merge new", None),
-    ("merge new failed, base new passed", "merge new", "base passes in such an environment"),
-    ("merge new failed, base new failed, base own passed, merge own passed", "merge own",
-     "base passes with your own packages, and not in a new environment: why: base new"),
-    ("merge new failed, base new failed, base own passed, merge own failed", "merge own",
-     "base passes with your own packages"),
-    ("merge new failed, base new failed, base own failed", "merge new", "does not pass either"),
-    ("merge new failed, base new none passed, merge own passed", "merge own", "no new env"),
+    ("merge new passed", "merge new", ""),
+    ("merge new timeout", "merge new", ""),
+    ("merge new failed, base new passed", "merge new", "Without this change, base passes in such"),
+    ("merge new install, base new passed", "merge new", "Without this change, base passes in such"),
+    ("merge new failed, base new failed, base own failed", "merge new", "also not with your own"),
+    # What the commit before used of the developer's packages is all that the merge gets of them.
+    (f"{HAD}, merge named passed", "merge named", "base needs named==1 too, and has it only from"),
+    (f"{HAD}, merge named failed, base named passed", "merge named",
+     "base passes in such an environment, with named==1 from your"),
+    (f"{HAD}, merge named install, base named passed", "merge named", "with named==1 from your"),
+    (f"{NOT_NAMED}, merge loaded passed", "merge loaded", "base needs loaded==1, named==1 too"),
+    (f"{NOT_NAMED}, merge loaded failed, base loaded passed", "merge loaded",
+     "passes in such an environment, with loaded==1, named==1 from"),
+    (f"{NOT_NAMED}, merge loaded failed, base loaded failed, merge versions passed",
+     "merge versions", "base needs loaded==1, named==1, old==1 too"),
+    (f"{NOT_NAMED}, merge loaded failed, base loaded install, merge versions failed, "
+     "base versions passed", "merge versions", "with loaded==1, named==1, old==1 from"),
+    (f"{NOT_NAMED}, merge loaded failed, base loaded failed, merge versions install, "
+     "base versions install", "merge new", "does not pass in such an environment either: why: "
+     "base new. It passes with"),
+    # Without an answer nothing tells what the merge may have.
+    ("merge new failed, base new timeout", "merge new", "gets no answer in such an environment"),
+    ("merge new failed, base new infrastructure_error", "merge new", "gets no answer in such an"),
+    ("merge new install, base new install", "merge new", "either: why: base new. To use your own"),
+    # It has no file that declares a package, so it always has the developer's.
     ("merge new failed, base new none failed", "merge new", "does not pass either"),
-    # Only a failure of the same kind says that the environment is to blame.
-    ("merge new failed, base new timeout", "merge new", "for another reason"),
-    ("merge new failed, base new infrastructure_error", "merge new", "for another reason"),
-    ("merge new install, base new failed", "merge new", "for another reason"),
-    ("merge new install, base new install, base own passed, merge own passed", "merge own",
-     "base passes with your own packages"),
+    ("merge new failed, base new none passed, merge named passed", "merge named", "needs named==1"),
+    ("merge new failed, base new none passed, merge named failed, merge loaded passed",
+     "merge loaded", "base needs loaded==1, named==1, old==1 too"),
+    ("merge new failed, base new none passed, merge named failed, merge loaded failed, "
+     "base loaded none passed", "merge loaded", "base passes in such an environment, with"),
     ("merge new more passed, merge yaml passed", "merge new", "passes with --extra yaml too."),
     ("merge new more passed, merge yaml failed", "merge yaml", "not pass with --extra yaml"),
     ("merge new more passed, merge yaml timeout", "merge yaml", "not pass with --extra yaml"),
     ("merge new more passed, merge yaml install, base yaml passed", "merge yaml", "not pass with"),
     ("merge new more passed, merge yaml install, base yaml timeout", "merge yaml", "not pass wi"),
     ("merge new more passed, merge yaml install, base yaml install", "merge new", "not for base"),
+    ("merge new more passed, merge yaml infrastructure_error", "merge yaml", "not pass with"),
     ("merge new more failed, base new passed", "merge new", "base passes in such an environment"),
+    (f"{HAD}, merge named more passed, merge named+yaml failed", "merge named+yaml",
+     "base needs named==1 too|It does not pass with --extra yaml"),
 ])
-def test_a_comparison_tells_if_the_environment_is_to_blame(
-    monkeypatch: pytest.MonkeyPatch, runs: str, says: str, note: str | None,
+def test_a_comparison_tells_what_the_merge_may_have(
+    monkeypatch: pytest.MonkeyPatch, runs: str, says: str, note: str,
 ) -> None:
     monkeypatch.setattr(GateRunner, "_compute_check_set_hash", lambda _: "")
     gates = GateRunner(journal=cast(Any, None), authority=cast(Any, None),
                        target_ref="refs/heads/main", checks=(), checkout=True)
     left = [run.split() for run in runs.split(", ")]
+    named = {"named": "named==1"}
 
-    def once(commit: str, _subject: object, _tags: str, older: object, which: object) -> _Said:
+    def once(commit: str, _subject: object, _tags: str, older: object, which: Which) -> _Said:
         assert older == ("base", "mine")  # Each looks for the same extras.
-        kind = {(): "new", None: "own"}.get(which, "yaml")  # type: ignore[call-overload]
+        kinds = [{"": "", "named": "named", "loaded named": "loaded", "loaded named old":
+                  "versions" if had else "loaded"}[" ".join(name for name, *_ in which.yours)]
+                 ] * bool(which.yours) + ["yaml"] * bool(which.more) if which else ["own"]
+        assert which is None or {need[0]: need[1] for need in which.yours}.get("old", had) == had
         who, asked, *more, status = left.pop(0)
-        assert (commit, kind) == (who, asked)
+        assert (commit, "+".join(kinds) or "new") == (who, asked)
+        made = asked != "own" and more != ["none"]
         return _Said((CheckResult.model_validate({
             "name": "install" if status == "install" else "check", "elapsed_s": 0,
             "status": "failed" if status == "install" else status, "detail": f"why: {who} {asked}",
-        }),), asked != "own" and more != ["none"], (("--extra", "yaml"),) * (more == ["more"]))
+        }),), made, (("--extra", "yaml"),) * (more == ["more"]),
+            {"old": "old==2"} if made and status in ("passed", "failed", "timeout") else None,
+            () if made else (named, {**named, "loaded": "loaded==1", "old": "old==1"}))
 
+    had = "" if "base new none" in runs else "old==2"
     monkeypatch.setattr(gates, "_once", once)
     subject = cast(Any, SimpleNamespace(expected_base="base", candidate="mine"))
     first, *notes = gates._check(cast(Any, "merge"), subject, "")
     assert first.detail == f"why: {says}" and not left
-    assert [str(note) in each.detail for each in notes] == [True] * (note is not None)
-    if says == "merge own":  # The first line is for people, and the rest for the record.
-        assert notes[0].detail.partition("\n")[2].strip() == "why: merge new"
+    words = [*filter(None, note.split("|"))]
+    assert len(notes) == len(words), notes
+    assert all(word in each.detail for word, each in zip(words, notes, strict=True)), notes
 
     # To compare it with other commits, --why keeps the environment. A landing asks anew.
     left.append([*says.split(), "failed"])
