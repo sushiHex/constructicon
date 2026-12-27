@@ -96,7 +96,8 @@ def test_every_mutant_names_live_code(harness, name):
         assert isinstance(entry, tuple) and len(entry) == 5, (name, entry)
         label, target, before, after, _test = entry
         try:
-            harness.mutated(target, before, after)
+            function, tree = harness.mutated(target, before, after)
+            assert function.__code__.co_name == tree.body[0].name, target  # It is no wrapper.
         except Exception as exc:  # name the mutant, whatever failed
             pytest.fail(f"{name}: {label}: {exc!r}")
 
