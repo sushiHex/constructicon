@@ -3,7 +3,9 @@ that are small Python scripts."""
 
 from __future__ import annotations
 
+import html
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -15,8 +17,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from constructicon.api import land_page
 from constructicon.api.fix import _more
-from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, _judges
+from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, Shift, _judges, _shift
 from constructicon.api.system import Constructicon
 from constructicon.substrate.git.authority import lock_file
 from constructicon.substrate.journal.sqlite import SqliteJournal
@@ -351,7 +354,7 @@ def test_no_repair_says_why_and_the_recipe_is_the_same_for_every_crew(shop: Shop
     state, = shop.root.glob(".constructicon/land/*")
     journal = SqliteJournal(state / "repair.db")
     runs = [run.run_id for run in journal.run_records()]
-    recorded = {Constructicon(journal=journal).manifest_for_run(run).model_dump_json()
+    recorded = {Constructicon(journal=journal).manifest_for_run(run).source_graph.model_dump_json()
                 for run in runs}
     assert len(runs) == 5 and len(recorded) == 1
     kept = str([journal.checkpoint(run, event.path) for run in runs
@@ -431,11 +434,11 @@ def test_a_report_leads_to_a_test_and_a_repair_that_land(shop: Shop) -> None:
     asked = f"assert {TOLD!a} in said and {line(*CHECK)!r} in said, said\n"
     said = fix(shop, "coffee", f"""{asked}
 assert '300' in pathlib.Path('price.py').read_text() and git('diff', 'main') == ''
-{SHOWS}print('It shows the missing price.')""", f"""{asked}
+{SHOWS}{SPENDS}print('It shows the missing price.')""", f"""{asked}
 assert "KeyError: 'coffee'" in said and 'You need not' in said, said
 assert 'itself is wrong, change nothing, and say so' in said, said
 assert git('diff', '--name-only', 'main...HEAD') == 'test_coffee.py\\n'
-{PAYS}""", exits=0)
+{PAYS}{SPENDS}""", exits=0)
     assert crews(shop) == "tester coffee " and "    It shows the missing price." in said
     assert "Your command fails with it, and passes without it. Read above why." in "\n".join(said)
     assert said[-1] == f"    git merge --ff-only {shop.merges()[0]}", said
@@ -460,7 +463,34 @@ assert git('diff', '--name-only', 'main...HEAD') == 'test_coffee.py\\n'
     for run, printed in zip(runs, ("It shows the missing price.\n", "I cannot\n"), strict=True):
         tested = next(done.outputs["tested"].payload for event in journal.events(run, limit=400)
                       if event.path and (done := journal.checkpoint(run, event.path)))
-        assert tested["printed"] == printed and tested["seconds"] > 0
+        assert tested["printed"].endswith(printed) and tested["shifts"][0]["seconds"] > 0
+    page = html.unescape(land_page._page(shop.repo, state, {}))
+    assert re.search(r"coffee, landed after \d+ \w+: \d+ s for 2 crews, \d+ \w+ for what tests "
+                     r"their work\. They read 2,350 tokens, 1,700 of these from a cache, and wrote "
+                     r"70<br>.* other, did not land after \d+ \w+: \d+ s for 1 crew, ", page), page
+
+
+# Claude Code counts the cache beside its input, and Codex counts it as a part of that.
+SPENDS = """
+print('{"type": "result", "usage": {"input_tokens": 5, "cache_read_input_tokens": 50, '
+      '"cache_creation_input_tokens": 20, "output_tokens": 15}}')
+print('{"type": "turn.completed", "usage": {"input_tokens": 1100, "cached_input_tokens": 800, '
+      '"output_tokens": 20}}')
+"""
+
+
+@pytest.mark.parametrize("line", [
+    "{", "{}", '{"type": "result"}', '{"type": "result", "usage": null}', "{no json}",
+    '{"type": "result", "usage": {"input_tokens": 5}}', '{"type": "message", "usage": {}}',
+    '{"type": "result", "usage": {"input_tokens": "5", "output_tokens": 5}}',
+    '{"type": "result", "usage": {"input_tokens": 0.5, "output_tokens": 5}}',
+    '{"type": "result", "usage": {"input_tokens": -5, "output_tokens": 5}}',
+])
+def test_a_line_that_names_no_tokens_counts_for_none(line: str) -> None:
+    good = '{"type": "result", "usage": {"input_tokens": 5, "output_tokens": 7}}'
+    assert _shift(1.5, f"{line}\n  {good}\n{line}") == Shift(
+        seconds=1.5, read=5, cached=0, wrote=7)
+    assert _shift(1.5, line) == Shift(seconds=1.5)  # Not known, which is not zero.
 
 
 @pytest.mark.parametrize(("shows", "exits", "why"), [

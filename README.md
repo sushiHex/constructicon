@@ -192,9 +192,11 @@ file in a browser. It says first what needs you, such as a repair or a doubted l
 waits, what is tested now and for how long, what was refused and why, what landed, and which
 command to type next. While a crew of `--repair` works, the page and the list name its branch,
 what it does now, the round and its command line, and the page asks you to do nothing with that
-branch. The command rewrites the file every 2 seconds until you press Ctrl+C. It changes nothing
-in your repository. There is no server, and the page loads nothing from the network. When nobody
-rewrites it any more, it says so.
+branch. It also says what the time of each landing went to, such as your command, its environment
+or the record, and how long each crew worked. Of Claude Code and Codex it can say the tokens too,
+when the crew's command prints their JSON. The command rewrites the file every 2 seconds until you
+press Ctrl+C. It changes nothing in your repository. There is no server, and the page loads nothing
+from the network. When nobody rewrites it any more, it says so.
 
 When a branch is refused, `constructicon-land my-branch --why -- pytest` looks for the change
 that it fails with. It tests the branch with some of the others at a time. It names a change only

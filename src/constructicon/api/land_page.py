@@ -13,6 +13,7 @@ import sqlite3
 import tempfile
 import time
 from base64 import b64encode
+from collections import Counter
 from datetime import datetime
 from hashlib import sha256
 from html import escape
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from constructicon.api.land import (
+    LOST,
     Entry,
     Unready,
     _crews,
@@ -28,9 +30,12 @@ from constructicon.api.land import (
     _has,
     _lines,
     _long,
+    _parts,
     _places,
     _plain,
+    _repairs,
 )
+from constructicon.core.errors import ConstructiconError
 
 NEWEST = 8  # Of the branches that nobody tried. A repository can have hundreds.
 _OURS = '<meta name="generator" content="constructicon-land">'
@@ -93,10 +98,14 @@ def _item(kind: str, name: str, *lines: str, todo: str = "") -> str:
         * bool(todo) + "</li>")
 
 
-def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool = False) -> str:
+def _page(repo: Path, state: Path, known: dict[str, Any], ended: bool = False) -> str:
     read = datetime.now().astimezone()
     entries, takes, held, refs = _entries(repo, state, known)
     crews, lost = _crews(state)
+    try:
+        done = _repairs(state, known)
+    except (ConstructiconError, sqlite3.Error):
+        done, lost = [], LOST
     busy = {name for crew in crews for name in crew.names}
     targets = [entry.target for entry in entries if entry.target]
     target = "refs/heads/main" if "refs/heads/main" in refs or not targets else targets[-1]
@@ -160,7 +169,8 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
         cards[kind].append(_item(
             f"card {kind}", name, now, entry.subject, entry.why, f"{entry.commit[:12]}, "
             f"{entry.began:%d %b %H:%M}" + (
-                "" if entry.took is None else f", took {_long(entry.took)}"), todo=todo))
+                "" if entry.took is None else f", took {_long(entry.took)}") + (
+                f": {_parts(entry.spent, entry.took)}" if entry.spent else ""), todo=todo))
 
     def cars(state: str, said: str) -> str:
         return "<ul>" + "".join(_item(
@@ -190,8 +200,22 @@ def _page(repo: Path, state: Path, known: dict[str, dict[str, Any]], ended: bool
     working = f"<div><h3>Crews at work</h3><ul>{working}</ul></div>" if crews else ""
     stops = "".join(f'<div class="end"><h3>{_text(at[0].upper() + at[1:])}</h3>{cars(at, "tested")}'
                     "</div>" for at in dict.fromkeys((f"landed, waits for {main}", *ends)))
-    good, bad = ([entry.took for entry in entries if entry.took is not None
+    good, bad = ([entry for entry in entries if entry.took is not None
                   and ("landed" in entry.state) == landed] for landed in (True, False))
+
+    def together(some: list[Entry]) -> str:
+        """The time of some landings, and of those that say it, what it went to."""
+        parts, told = Counter[str](), [entry for entry in some if entry.spent]
+        for entry in told:
+            parts.update(entry.spent)
+        parts["runs"] -= len(told) - 1  # So it says how often the command ran once more.
+        return _long(sum(entry.took or 0 for entry in some)) + (
+            f" ({_parts(parts, sum(entry.took or 0 for entry in told))})" if told else "")
+
+    crewed = "<br>".join(_text(
+        f"{each.began:%d %b %H:%M}  {each.branch}, {'landed' if each.landed else 'did not land'} "
+        f"after {_long(each.took)}: {each.used}") for each in done)
+    crewed = f"<h3>Repairs by crews</h3><pre>{crewed}</pre>" * bool(done)
     died = sum(entry.state == "interrupted" and entry.took is None for entry in entries)
     more = (f"There is no branch {main}, so this cannot say which branches were not tried."
             if target not in refs else f"{len(fresh) - most} more branches were not tried. These "
@@ -211,9 +235,10 @@ than 10 seconds ago, nobody rewrites this page any more.</noscript></small><h1>{
 <h2>The lane</h2><div class="lane">{working}<div><h3>Waiting, in no fixed order</h3>
 {cars("waiting", "came")}</div><div><h3>Tested now</h3>{cars("running", "began")}<p>{lane}</p></div>
 {stops}</div><h2>Branches</h2><ul class="cards">{"".join(map("".join, cards.values()))}</ul>
-<p>{_text(more)}</p><h2>Where the time went</h2><p>{len(good)} landed, in {_long(sum(good))}
-together. {len(bad)} did not, in {_long(sum(bad))}.{f" {died} died at some moment." * bool(died)}
-</p><details><summary>All {len(entries)} landings, the newest last</summary><pre>{"<br>".join(
+<p>{_text(more)}</p><h2>Where the time went</h2><p>{len(good)} landed, in {together(good)}
+together. {len(bad)} did not, in {together(bad)}.{f" {died} died at some moment." * bool(died)}
+</p>{crewed}<details><summary>All {len(entries)} landings, the newest last</summary>
+<pre>{"<br>".join(
     map(_text, _lines(entries)))}</pre></details></main><script>{_SCRIPT}</script></html>
 """
 
@@ -237,7 +262,7 @@ def _write(file: Path, page: str) -> None:
 
 def watch(file: Path) -> None:
     """Rewrite the page until Ctrl+C. It only reads the repository and the landings."""
-    (repo, _, state), known = _places(), dict[str, dict[str, Any]]()
+    (repo, _, state), known = _places(), dict[str, Any]()
     began = time.monotonic()
     try:
         _write(file, _page(repo, state, known))

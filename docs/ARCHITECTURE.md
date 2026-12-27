@@ -957,7 +957,10 @@ or historical witnesses. Its migration validates the retained inventory and
 requires an empty disposal inventory before advancing the version atomically.
 Receipt, event, command and accounting readers share one relationship projector.
 A complete read may reuse its proven histories and receipts within that owned
-SQLite snapshot; no proof cache survives a writer or an `await`.
+SQLite snapshot; no proof cache survives a writer or an `await`. What a pure
+function says of the exact values of a row is no such proof, because it says
+nothing about a store. Each check reads its rows again, and
+`once_per_value` asks the function once for the same values.
 
 The synchronous `read_snapshot` owner also retains at most one most-recent
 successful immutable run-world proof. Its exact sealed run fields key the

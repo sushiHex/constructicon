@@ -23,12 +23,11 @@ from constructicon.core.effect import (
 from constructicon.core.errors import JournalDamaged
 from constructicon.core.identity import Digest, canonical_json, parse_json_value
 from constructicon.substrate.journal._sqlite_base import _durable_text, _read_snapshot_proofs
-from constructicon.substrate.journal._sqlite_effects import (
-    effect_attestation_id_from_json,
-)
+from constructicon.substrate.journal._sqlite_effects import effect_attestation_id_from_json
 from constructicon.substrate.journal._sqlite_fact_seals import (
     durable_fact_hash,
     durable_fact_seal,
+    once_per_value,
     require_durable_fact_seal,
     sealed_fact_hash,
     store_durable_fact_seal,
@@ -47,6 +46,7 @@ AttestationProvenance = Literal[
 _PRE_V10_CONNECTION: ContextVar[sqlite3.Connection | None] = ContextVar(
     "_pre_v10_attestation_connection", default=None,
 )
+
 
 
 def _pre_v10_reader(connection: sqlite3.Connection) -> bool:
@@ -212,6 +212,7 @@ def _attestation_id_from_json(raw: object) -> str | None:
         return None
 
 
+@once_per_value
 def _attestation_seals_match(
     identity: object, raw: object, primary: object, legacy: object, witness: object,
     pre_v10: object,
@@ -282,6 +283,7 @@ def attestation_seal_anomaly(alias: str, prefix: str) -> str:
     )
 
 
+@once_per_value
 def _attestation_creator_id(raw: object) -> str | None:
     try:
         creator = attestation_from_json(raw).created_by_run
@@ -290,6 +292,7 @@ def _attestation_creator_id(raw: object) -> str | None:
         return None
 
 
+@once_per_value
 def _attestation_creator_matches(raw: object, run_id: object, manifest_hash: object) -> int:
     """Pure selector relation; creator worlds are proven before filtering."""
 
@@ -305,6 +308,7 @@ def _attestation_creator_matches(raw: object, run_id: object, manifest_hash: obj
         return 0
 
 
+@once_per_value
 def _attestation_current_creator_id(raw: object) -> str | None:
     try:
         stored = _stored_attestation_from_json(raw)

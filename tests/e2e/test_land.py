@@ -194,6 +194,7 @@ def test_the_second_of_two_branches_that_break_together_is_refused(shop: Shop) -
     commit, = shop.merges()
     assert f"git merge --ff-only {commit}" in first.stdout
     assert "with no sandbox" in first.stdout and "does not prove" in first.stdout
+    assert re.search(r"(?m)^It took .*\d s for your command", first.stdout), first.stdout
     assert "First this checks out the merge" in first.stdout  # Nothing else says it waits.
     assert "landed earlier" not in first.stdout
 
@@ -1248,6 +1249,18 @@ RIGHT = {
         {"test_a.py": "def test_one():\n    one = 1\n\n\n\n\n    assert one\n"},
         {"test_a.py": "def test_a():\n    one = 1\n\n\n\n\n    assert one == 1\n"}, ()),
 }
+
+
+def test_a_program_can_have_the_name_of_one_of_our_checks(shop: Shop) -> None:
+    program = shop.root / "bin" / ("time.cmd" if os.name == "nt" else "time")
+    program.parent.mkdir()
+    program.write_text("@echo okay\n" if os.name == "nt" else "#!/bin/sh\necho okay\n", "utf-8")
+    program.chmod(0o755)
+    shop.env["PATH"] = os.pathsep.join((str(program.parent), shop.env["PATH"]))
+    done = shop.land("cents", "time")
+    assert done.returncode == 0 and "\ntime: passed: okay" in done.stdout, done.stdout + done.stderr
+    assert "\nIt took " in done.stdout, done.stdout
+    assert "okay" in shop.listed()
 
 
 @pytest.mark.parametrize("name", RIGHT)

@@ -63,6 +63,7 @@ from constructicon.substrate.journal._sqlite_fact_seals import (
     durable_fact_hash,
     durable_fact_seal,
     keyed_seal_hash,
+    once_per_value,
     require_durable_fact_seal,
     store_durable_fact_seal,
 )
@@ -152,6 +153,7 @@ def run_world_fact_hash(row: sqlite3.Row) -> Digest:
     )
 
 
+@once_per_value
 def _sqlite_run_world_fact_hash(
     run_id: object,
     manifest_hash: object,
@@ -269,6 +271,7 @@ def _retained_manifest(
     return manifest
 
 
+@once_per_value
 def _manifest_identity(raw: object) -> str | None:
     """Return a manifest's content-derived locator for identity-first SQL."""
 
@@ -627,6 +630,7 @@ RUN_CHILD_ORPHAN_ANOMALY = (
 )
 
 
+@once_per_value
 def _run_origin_matches(
     raw_run_id: object,
     raw_command_id: object,
@@ -648,6 +652,7 @@ def _run_origin_matches(
         return 0
 
 
+@once_per_value
 def _run_id_for_creation_command(raw: object) -> str | None:
     try:
         return str(run_id_for_command(_durable_text(raw, fact="run creation command identity")))

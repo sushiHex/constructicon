@@ -17,6 +17,7 @@ import sqlite3
 import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,7 @@ from constructicon.core.run import RunLease, RunStatus
 from constructicon.core.workspace import lease_id_for
 from constructicon.substrate.journal import _sqlite_execution_facts, _sqlite_runs
 from constructicon.substrate.journal._sqlite_execution_facts import event_fact_hash, event_fact_key
+from constructicon.substrate.journal._sqlite_fact_seals import once_per_value
 from constructicon.substrate.journal.sqlite import SqliteJournal
 
 
@@ -255,11 +257,46 @@ def test_every_further_run_adds_the_same_work(tmp_path: Path, clock: FakeClock, 
         counts.append(calls)
 
     few, more, most = counts
-    assert most["_attestation_seals_match"] >= 9  # It did look at all of them.
+    assert most["ask"] >= 9  # It did look at all of them (once_per_value).
     assert {
         name: (few[name], more[name], most[name]) for name in most
         if most[name] - more[name] > more[name] - few[name]
     } == {}
+
+
+def test_what_was_right_once_is_read_again(tmp_path: Path, clock: FakeClock) -> None:
+    """A pure answer is remembered by the exact values, so damaged ones are another question."""
+
+    path = tmp_path / "again.db"
+    lease = _run_with_every_fact(SqliteJournal(path, now_fn=clock.now), "run-0")
+
+    def write(sql: str) -> None:
+        with closing(sqlite3.connect(path)) as other, other:
+            assert other.execute(sql).rowcount == 1
+
+    for table, column in (("attestations", "attestation_json"), ("manifests", "manifest_json"),
+                          ("runs", "inputs_json")):
+        journal = SqliteJournal(path, now_fn=clock.now)  # All of it is right, and known.
+        write(f"UPDATE {table} SET {column} = {column} || ' '")
+        with pytest.raises(JournalDamaged):
+            SqliteJournal(path, now_fn=clock.now)
+        with pytest.raises(JournalDamaged):
+            journal.append_event(lease, "MustNotBeWritten")
+        write(f"UPDATE {table} SET {column} = rtrim({column})")
+
+
+def test_other_values_are_another_question() -> None:
+    asked = []
+
+    @once_per_value
+    def count(*values: object) -> int:
+        asked.append(values)
+        return len(values)
+
+    questions = [("1",), (1,), (None,), ("None",), ("a", "b"), ("ab",), ("a", "b", ""), (b"1",),
+                 ("a', 'b",), ("\ud800",), ("\\ud800",)]
+    assert [count(*each) for each in questions * 2] == [len(each) for each in questions * 2]
+    assert asked == questions
 
 
 def test_all_reads_of_a_block_see_the_same_moment(tmp_path: Path, clock: FakeClock) -> None:

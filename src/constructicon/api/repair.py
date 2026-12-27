@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import functools
 import itertools
+import json
 import os
 import re
 import signal
@@ -86,6 +87,15 @@ TESTED = re.compile(
 SAME = re.compile(r"(?i)(type|with) the same command( with --why after the branch)?( again)?\.?$")
 
 
+class Shift(BaseModel, frozen=True):
+    """What one crew took. Only Claude Code and Codex say how many tokens."""
+
+    seconds: float
+    read: int | None = None
+    cached: int | None = None  # Of those that it read.
+    wrote: int | None = None
+
+
 class Work(BaseModel, frozen=True):
     """What goes around: the task, the refused commit, and what was decided about it."""
 
@@ -99,7 +109,7 @@ class Work(BaseModel, frozen=True):
     report: str = ""  # With --fix: what is wrong, for both crews.
     test: str = ""  # The crew that writes a test of it.
     refusal: str = ""
-    seconds: float = 0.0
+    shifts: tuple[Shift, ...] = ()  # Of each crew that worked.
     printed: str = ""
     code: int | None = None  # The exit code, when nothing more is to do.
 
@@ -256,6 +266,24 @@ def _room(state: Path) -> Iterator[Path]:
             return
 
 
+def _shift(seconds: float, printed: str) -> Shift:
+    """Add up the tokens that the crew's program says it used, one JSON object to a line."""
+    found = []
+    for line in map(str.strip, printed.splitlines()):
+        with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
+            said = json.loads(line) if line.startswith("{") else {}
+            used = said["usage"] if said.get("type") in ("result", "turn.completed") else {}
+            hit = used.get("cached_input_tokens", used.get("cache_read_input_tokens", 0))
+            # Claude Code counts what comes from a cache, or goes to it, beside the other input.
+            beside = hit + used.get("cache_creation_input_tokens", 0) if (
+                "cache_read_input_tokens" in used) else 0
+            counts = used["input_tokens"] + beside, hit, used["output_tokens"]
+            if all(type(count) is int and count >= 0 for count in counts):
+                found.append(counts)
+    return Shift(seconds=seconds, **dict(zip(
+        ("read", "cached", "wrote"), map(sum, zip(*found, strict=True)), strict=False)))
+
+
 def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha, crew: str,
           does: str, told: str) -> tuple[Work, GitSha, str]:
     """Run a crew in a checkout of the commit. Returns the tree that it made of it, and why that
@@ -294,7 +322,8 @@ def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha,
             process.wait()
         seconds = time.monotonic() - began
         out.seek(0)
-        printed = _bounded(_text(out.read()))
+        printed = _text(out.read())
+        shift, printed = _shift(seconds, printed), _bounded(printed)
         lines = [line for line in printed.splitlines() if line.strip()][-15:] or ["(nothing)"]
         print(f"The crew worked for {seconds:.0f} s. Its last lines:", *lines, sep="\n    ",
               flush=True)
@@ -304,7 +333,8 @@ def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha,
                 tree = checkout.tree()
             except ContractViolation as exc:  # Such as a file that this user cannot read.
                 left = f"Git cannot add what the crew left: {'; '.join(str(exc).splitlines())}"
-    return work.model_copy(update={"seconds": seconds, "printed": printed}), tree, left or (
+    done = {"shifts": (*work.shifts, shift), "printed": printed}
+    return work.model_copy(update=done), tree, left or (
         f"the crew was stopped after {CREW_TIMEOUT_S / 60:g} minutes" if code is None else
         f"the crew ended with exit code {code}" if code else
         "the crew changed nothing" if tree == same else "")
