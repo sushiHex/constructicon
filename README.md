@@ -297,10 +297,10 @@ can push to your repository can write one.
 - Your command may leave a new file in the project's folder, such as a `test.db`, only when a
   committed `.gitignore` names it. Any other new file is refused, and so is a changed or
   deleted file of the merge. The command looks at the end, so it does not see a file that was
-  changed and put back. With `uv run` or in a new environment, these need no line in `.gitignore`:
-  `.venv`, a missing `uv.lock`, `__pycache__`, and the folders `.egg-info`, `.pdm-build`,
-  `build/lib` and `build/temp` of a build. Its other files do, such as a `.so`. When a build
-  changes a committed file, such as a `_version.py`, the merge is refused.
+  changed and put back. `__pycache__` never counts. With `uv run` or in a new environment, these
+  need no line in `.gitignore`: `.venv`, a missing `uv.lock`, and the folders `.egg-info`,
+  `.pdm-build`, `build/lib` and `build/temp` of a build. Its other files do, such as a `.so`.
+  When a build changes a committed file, such as a `_version.py`, the merge is refused.
 - An ignored file that your command makes can come from outside the merge, such as from a
   cache on your computer. Then the tests can pass here and fail elsewhere.
 - Your command may test another folder than the checkout, such as one that a container has
@@ -313,7 +313,7 @@ can push to your repository can write one.
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - It has made mistakes, and [our scoreboard](tests/e2e/traps/README.md) has a row for each that we
-  know: it lands 0 of 57 broken merges on Linux and 0 of 57 on Windows, and refuses 6 of the 57
+  know: it lands 0 of 59 broken merges on Linux and 0 of 59 on Windows, and refuses 6 of the 59
   good ones on Linux and 6 on Windows. A test keeps these numbers true. Other causes can still
   fool it. If you find one, please tell us.
 - Submodules and shallow clones are not supported. Git LFS files stay pointers.

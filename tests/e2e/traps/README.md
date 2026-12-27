@@ -24,6 +24,7 @@ already has the other side.
 
 | Merge | What breaks it | Broken, Linux | Broken, Windows | Good, Linux | Good, Windows |
 | --- | --- | --- | --- | --- | --- |
+| [compiled-files-in-a-data-folder](compiled-files-in-a-data-folder.json) | In a clone Python keeps the compiled module in a new folder __pycache__ there, which has no price. | refused | refused | lands | lands |
 | [constraints-file-typed](constraints-file-typed.json) | The test expects 3 and gets 300. | refused for another reason | refused for another reason | **refused** | **refused** |
 | [editable-install](editable-install.json) | The basket expects 6 and gets 600, but the developer's own folder still gives it 6. | refused | refused | lands | lands |
 | [entry-points-of-a-new-install](entry-points-of-a-new-install.json) | Uv installs the project again, with the gift, and the sum fails. | refused | refused | lands | lands |
@@ -78,6 +79,7 @@ already has the other side.
 | [second-folder-at-top](second-folder-at-top.json) | The test expects 3 and gets 300. | refused for another reason | refused for another reason | **refused** | **refused** |
 | [test-needs-git](test-needs-git.json) | The new module is not in the list, and the test needs a Git repository to see that. | refused | refused | lands | lands |
 | [test-runs-pip](test-runs-pip.json) | The basket expects 6 and gets 600. | refused | refused | lands | lands |
+| [test-skips-without-docs-requirements](test-skips-without-docs-requirements.json) | With markdown the test runs, and expects the page to say 300, but it says 3. | refused | refused | lands | lands |
 | [test-skips-without-git](test-skips-without-git.json) | The new module is not in the list, but the test skips itself where there is no Git repository. | refused | refused | lands | lands |
 | [test-writes-a-file](test-writes-a-file.json) | The report that the test writes into the ignored folder has 300, and the test expects 3. | refused | refused | lands | lands |
 | [workspace-member-nobody-needs](workspace-member-nobody-needs.json) | A new environment has only what the project needs, so it is not there. | refused | refused | lands | lands |

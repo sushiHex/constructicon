@@ -1601,6 +1601,16 @@ def test_a_lock_file_that_does_not_fit_is_refused_with_the_reason_of_uv(shop: Sh
                                 "type the same command again.\n"), done.stdout
 
 
+def test_the_cache_of_python_is_there_and_is_no_change(shop: Shop) -> None:
+    shop.env.pop("PYTHONDONTWRITEBYTECODE", None)
+    old = f"__pycache__/price.{sys.implementation.cache_tag}.pyc"
+    shop.commit({old: "from another computer"})
+    shop.branch("words", {"note.txt": "words\n"})
+    done = shop.land("words", sys.executable, "-c", "import pathlib, price, sys; "
+                     "assert b'another' not in pathlib.Path(price.__cached__).read_bytes()")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 def test_only_what_uv_makes_needs_no_line_in_gitignore(shop: Shop) -> None:
     uv_project(shop, lock=False)
     shop.env["UV_CACHE_DIR"] = ".uv-cache"
