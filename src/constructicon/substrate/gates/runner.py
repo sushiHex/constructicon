@@ -21,6 +21,7 @@ future work).
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import dataclasses
 import functools
@@ -93,8 +94,9 @@ class _Said:
     new: bool  # Whether they had a new environment, or could not get one.
     more: tuple[renewed.Place, ...] = ()  # What it lacks, and the caller can have installed.
     has: Mapping[str, str] | None = None  # What it has. None when it could not be made.
-    # What they used of the caller's packages: what the project's files name, and all of it.
-    used: tuple[Mapping[str, str], ...] = ()
+    # What they used of the caller's packages, each with what it needs itself: those that the
+    # project's files name, and all.
+    used: tuple[tuple[Mapping[str, str], ...], ...] = ((), ())
 
     @property
     def ok(self) -> bool:
@@ -180,7 +182,7 @@ class GateRunner:
                 "changes_must_run": False,  # Runs from before the checkout have this digest.
                 **({"checkout": True} if self._checkout else {}),
                 **({"by_uv": 1} if any(map(self._by_uv, self._checks)) else {}),
-                **({"renewed": 2} if self._checkout else {}),
+                **({"renewed": 3} if self._checkout else {}),
                 "versions": versions,
                 "git": self._authority.environment.model_dump(mode="json"),
             },
@@ -389,6 +391,7 @@ class GateRunner:
         before = subject.expected_base if subject else next(
             iter(self._authority.parents_of(commit)), commit)
 
+        @functools.cache
         def base(which: Which) -> _Said:
             return self._once(before, None, tags, older, which)
 
@@ -422,8 +425,8 @@ class GateRunner:
         before: str, changed: bool,
     ) -> tuple[_Said, str]:
         """Ask the commit before one that fails in a new environment if that is to blame. It is when
-        a few of the caller's packages make this commit pass, and that one used them. Returns what
-        the checks say then, and why."""
+        that one needs a few of the caller's packages. Then this one gets the fewest of them that
+        make that one pass. Returns what the checks say then, and why."""
         new = base(renewed.Which())
         if new.ok and new.new:
             return said, ("Without this change, " * changed
@@ -435,26 +438,40 @@ class GateRunner:
         if not own.ok:
             return said, (f"{before} does not pass either, also not with your own packages: "
                           f"{own.reason}")
-        has, tried = new.has or {}, renewed.Which()
+        has, maybe = new.has or {}, list[Mapping[str, str]]()
+
+        def lent(parts: Iterable[Mapping[str, str]]) -> renewed.Which:
+            return renewed.Which(yours=tuple(sorted({
+                (name, has.get(name, ""), need) for part in parts for name, need in part.items()})))
+
         named, loaded = own.used
         # Only packages that a new environment does not have at all, and at last those of which it
         # has another version.
-        for used, versions in ((named, False), (loaded, False), (loaded, True)):
-            which = renewed.Which(yours=tuple(sorted(
-                (name, has.get(name, ""), need) for name, need in used.items()
-                if name not in has or (versions and has[name] != need))))
-            if which == tried:
+        for parts in (
+                [{name: part[name] for name in part if name not in has} for part in named],
+                [{name: part[name] for name in part if name not in has} for part in loaded],
+                [{name: part[name]} for part in loaded for name in part if name in has
+                 and has[name] != part[name]]):
+            known = len(maybe)
+            for part in sorted(parts, key=len, reverse=True):
+                if not any(part.items() <= other.items() for other in maybe) and part:
+                    maybe.append(part)
+            if len(maybe) == known or not base(lent(maybe)).ok:
                 continue
-            tried, parts = which, ", ".join(need for *_, need in which.yours)
+            needs: list[Mapping[str, str]] = []
+            while maybe and not (needs and base(lent(needs)).ok):
+                # It needs the last one of the shortest list with which it passes.
+                last = bisect.bisect_left(range(1, len(maybe)), True, key=lambda size: base(
+                    lent([*maybe[:size], *needs])).ok)
+                needs, maybe = [maybe[last], *needs], maybe[:last]
+            if not base(which := lent(needs)).ok:
+                break
+            self._which, words = which, ", ".join(need for *_, need in which.yours)
             if (more := this(which)).ok:
-                self._which = which
-                return more, (f"{before} needs {parts} too, and has it only from your own "
+                return more, (f"{before} needs {words} too, and has it only from your own "
                               "environment. Declare that, and a new clone has it as well.")
-            # A commit that declares nothing gets all of yours, which says nothing about fewer.
-            if (new.new or used is loaded) and base(which).ok:
-                self._which = which
-                return more, (f"{before} passes in such an environment, with {parts} from your "
-                              "own, which it does not declare.")
+            return more, (f"{before} passes in such an environment, with {words} from your "
+                          "own, which it does not declare.")
         return said, (f"{before} does not pass in such an environment either: {new.reason}. It "
                       "passes with your own packages, and it is not clear which of them it needs. "
                       f"Declare them. Or, to use your own packages, {_OWN}.")
@@ -469,7 +486,7 @@ class GateRunner:
             subject.expected_base if subject else commit, tags,
         ) if self._checkout else self._authority.read_snapshot(commit)
         checks: list[CheckResult] = []
-        used: tuple[Mapping[str, str], ...] = ()
+        used: tuple[tuple[Mapping[str, str], ...], ...] = ((), ())
 
         def copy() -> set[tuple[str, str]]:
             return {*self._authority.content_entries(snapshot.path)}
@@ -486,7 +503,7 @@ class GateRunner:
             if self._checkout and subject is None:
                 used = next((renewed.used(python, made, Path(snapshot.path).absolute())
                              for python, made in environments.items() if not made.made_by),
-                            ({}, {}))
+                            used)
             if self._checkout:
                 checks += [CheckResult(
                     name="environment", status="passed", elapsed_s=0.0,
@@ -556,7 +573,8 @@ def start(
             return argv, environment.for_uv(
                 tuple(argv), env, merge, shares_history=shares_history)
     python = environment.python_of(tuple(argv))
-    if checkout and which is not None and (uv := renewed.maker(tuple(argv), python, merge)):
+    if checkout and which is not None and (uv := renewed.maker(
+            tuple(argv), python, merge, declares=bool(which.yours))):
         more.append(())
         made = environments[Path(" ".join(command))] = renewed.make(
             uv, tuple(argv), python, merge, place, shares_history=shares_history,

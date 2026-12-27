@@ -118,7 +118,8 @@ class NoInstall(Unprovable):
     """What the merge declares cannot be installed. The author of a branch can repair it."""
 
 
-def maker(argv: tuple[str, ...], python: Path | None, merge: Path) -> str:
+def maker(argv: tuple[str, ...], python: Path | None, merge: Path, *,
+          declares: bool = False) -> str:
     """The uv that can make a new environment for this command, or nothing. A path to a program
     outside the merge names an environment. uv does not read other lock files, and has no
     packages of conda."""
@@ -127,7 +128,7 @@ def maker(argv: tuple[str, ...], python: Path | None, merge: Path) -> str:
             "uv.lock" not in files and files & {*LOCKS}) or (
             python and any((place / "conda-meta").exists() for place in python.parents[:2])):
         return ""
-    if not files & {"pyproject.toml", "requirements.txt", "setup.py"}:
+    if not declares and not files & {"pyproject.toml", "requirements.txt", "setup.py"}:
         return ""  # Nothing says what a new clone needs.
     return shutil.which("uv") or os.environ.get("UV", "")  # Where uvx names its own.
 
@@ -311,7 +312,8 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
                    and place not in places and not _bare(now[place]) <= has))
 
 
-def used(python: Path, made: GateEnvironment, merge: Path) -> tuple[Needs, Needs]:
+def used(python: Path, made: GateEnvironment, merge: Path,
+         ) -> tuple[tuple[Needs, ...], tuple[Needs, ...]]:
     """What a run with the developer's packages used of them: those that the files which ran name
     in an import, and all that it loaded. Each comes with what it needs itself."""
     declared, loaded = _projects(merge), made.loaded()
@@ -328,8 +330,8 @@ def used(python: Path, made: GateEnvironment, merge: Path) -> tuple[Needs, Needs
                 node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else []
             named.update(name.partition(".")[0] for name in names)
 
-    def whole(start: Iterable[str]) -> Needs:
-        todo, needs = [*start], Needs()
+    def whole(start: str) -> Needs:
+        todo, needs = [start], Needs()
         while todo:
             if (name := todo.pop()) in found and name not in needs:
                 needs[name] = _need(name, found[name])
@@ -337,9 +339,9 @@ def used(python: Path, made: GateEnvironment, merge: Path) -> tuple[Needs, Needs
                     line for line in found[name]["requires"] if not _EXTRA.search(line)))
         return needs
 
-    return whole(name for name, dist in found.items() if named & {
-        Path(file).parts[0].partition(".")[0] for file in dist["files"]}), whole(
-            name for name, dist in found.items() if not loaded.isdisjoint(
+    return tuple(whole(name) for name, dist in sorted(found.items()) if named & {
+        Path(file).parts[0].partition(".")[0] for file in dist["files"]}), tuple(
+            whole(name) for name, dist in sorted(found.items()) if not loaded.isdisjoint(
                 os.path.normcase(os.path.join(os.path.realpath(dist["site"]), file))
                 for file in dist["files"]))
 

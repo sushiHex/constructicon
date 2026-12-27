@@ -125,9 +125,9 @@ When you do not want that, start the command with the path of your own Python, a
 `.venv/bin/python -m pytest`. Then your packages count, and the answer warns you.
 
 If that commit fails too, and passes with your own packages, your project can need something that
-its files do not declare. Then the merge gets the packages that this commit used of yours, and no
-others, and the answer names them. When the merge still fails, it is refused. Declare them, and a
-new clone has them too.
+its files do not declare. Then the command runs on it a few more times, to find the fewest of your
+packages that it needs. The merge gets these and no others, and the answer names them. When the
+merge still fails, it is refused. Declare them, and a new clone has them too.
 
 A test can skip itself where a package is not there. So when a merge passes, but you can have
 installed an extra, a group or a requirements file that the new environment does not have, the

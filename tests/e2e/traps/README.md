@@ -125,10 +125,6 @@ What this list does not say:
   - You install with a constraints file, and only the README says so.
   - The branch adds a second folder at the top of a project whose `pyproject.toml` does not name its
     packages. Then setuptools cannot install it, also not in a new clone.
-- When `main` itself needs something that no file names, the merge gets what `main` used of your
-  own packages. If `main` needs one of them only because of how it starts, such as a plugin of
-  pytest, then the merge gets every such plugin that you have. One that only the branch needs, and
-  forgot, is then not noticed.
 - When your PATH has a folder of a tool that Git cloned without its history, as `bin` of pyenv, and
   the project has a folder with that name too, the command refuses. It says how to complete the
   clone.

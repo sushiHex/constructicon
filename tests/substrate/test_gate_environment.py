@@ -493,7 +493,8 @@ def test_a_check_that_changes_the_merge_fails_and_names_what_changed(world: Worl
 
 
 HAD = "merge new failed, base new failed, base own passed"
-NOT_NAMED = f"{HAD}, merge named failed, base named failed"
+NOT_NAMED = f"{HAD}, base named failed"
+NOT_MISSING = f"{NOT_NAMED}, base loaded+named failed, base loaded+named+old"
 
 
 @pytest.mark.parametrize(("runs", "says", "note"), [
@@ -502,32 +503,35 @@ NOT_NAMED = f"{HAD}, merge named failed, base named failed"
     ("merge new failed, base new passed", "merge new", "Without this change, base passes in such"),
     ("merge new install, base new passed", "merge new", "Without this change, base passes in such"),
     ("merge new failed, base new failed, base own failed", "merge new", "also not with your own"),
-    # What the commit before used of the developer's packages is all that the merge gets of them.
-    (f"{HAD}, merge named passed", "merge named", "base needs named==1 too, and has it only from"),
-    (f"{HAD}, merge named failed, base named passed", "merge named",
+    # The fewest of the developer's packages that the commit before needs are all that the merge
+    # gets of them.
+    (f"{HAD}, base named passed, merge named passed", "merge named",
+     "base needs named==1 too, and has it only from"),
+    (f"{HAD}, base named passed, merge named failed", "merge named",
      "base passes in such an environment, with named==1 from your"),
-    (f"{HAD}, merge named install, base named passed", "merge named", "with named==1 from your"),
-    (f"{NOT_NAMED}, merge loaded passed", "merge loaded", "base needs loaded==1, named==1 too"),
-    (f"{NOT_NAMED}, merge loaded failed, base loaded passed", "merge loaded",
-     "passes in such an environment, with loaded==1, named==1 from"),
-    (f"{NOT_NAMED}, merge loaded failed, base loaded failed, merge versions passed",
-     "merge versions", "base needs loaded==1, named==1, old==1 too"),
-    (f"{NOT_NAMED}, merge loaded failed, base loaded install, merge versions failed, "
-     "base versions passed", "merge versions", "with loaded==1, named==1, old==1 from"),
-    (f"{NOT_NAMED}, merge loaded failed, base loaded failed, merge versions install, "
-     "base versions install", "merge new", "does not pass in such an environment either: why: "
-     "base new. It passes with"),
+    (f"{HAD}, base named passed, merge named install", "merge named", "with named==1 from your"),
+    (f"{NOT_NAMED}, base loaded+named passed, base loaded passed, merge loaded passed",
+     "merge loaded", "base needs loaded==1 too"),
+    (f"{NOT_NAMED}, base loaded+named passed, base loaded failed, merge loaded+named failed",
+     "merge loaded+named", "passes in such an environment, with loaded==1, named==1 from"),
+    (f"{NOT_MISSING} passed, base old passed, merge old passed", "merge old",
+     "base needs old==1 too"),
+    (f"{NOT_MISSING} passed, base old failed, base named+old install, base loaded+old passed, "
+     "merge loaded+old failed", "merge loaded+old", "with loaded==1, old==1 from"),
+    (f"{NOT_MISSING} install", "merge new",
+     "does not pass in such an environment either: why: base new. It passes with"),
     # Without an answer nothing tells what the merge may have.
     ("merge new failed, base new timeout", "merge new", "gets no answer in such an environment"),
     ("merge new failed, base new infrastructure_error", "merge new", "gets no answer in such an"),
     ("merge new install, base new install", "merge new", "either: why: base new. To use your own"),
     # It has no file that declares a package, so it always has the developer's.
     ("merge new failed, base new none failed", "merge new", "does not pass either"),
-    ("merge new failed, base new none passed, merge named passed", "merge named", "needs named==1"),
-    ("merge new failed, base new none passed, merge named failed, merge loaded passed",
-     "merge loaded", "base needs loaded==1, named==1, old==1 too"),
-    ("merge new failed, base new none passed, merge named failed, merge loaded failed, "
-     "base loaded none passed", "merge loaded", "base passes in such an environment, with"),
+    ("merge new failed, base new none passed, base named passed, merge named passed",
+     "merge named", "needs named==1"),
+    ("merge new failed, base new none passed, base named failed, base loaded+named+old passed, "
+     "base loaded+named failed, base old failed, base named+old passed, merge named+old passed",
+     "merge named+old",
+     "base needs named==1, old==1 too"),
     ("merge new more passed, merge yaml passed", "merge new", "passes with --extra yaml too."),
     ("merge new more passed, merge yaml failed", "merge yaml", "not pass with --extra yaml"),
     ("merge new more passed, merge yaml timeout", "merge yaml", "not pass with --extra yaml"),
@@ -536,7 +540,8 @@ NOT_NAMED = f"{HAD}, merge named failed, base named failed"
     ("merge new more passed, merge yaml install, base yaml install", "merge new", "not for base"),
     ("merge new more passed, merge yaml infrastructure_error", "merge yaml", "not pass with"),
     ("merge new more failed, base new passed", "merge new", "base passes in such an environment"),
-    (f"{HAD}, merge named more passed, merge named+yaml failed", "merge named+yaml",
+    (f"{HAD}, base named passed, merge named more passed, merge named+yaml failed",
+     "merge named+yaml",
      "base needs named==1 too|It does not pass with --extra yaml"),
 ])
 def test_a_comparison_tells_what_the_merge_may_have(
@@ -546,13 +551,12 @@ def test_a_comparison_tells_what_the_merge_may_have(
     gates = GateRunner(journal=cast(Any, None), authority=cast(Any, None),
                        target_ref="refs/heads/main", checks=(), checkout=True)
     left = [run.split() for run in runs.split(", ")]
-    named = {"named": "named==1"}
+    named, loaded, old = ({name: f"{name}==1"} for name in ("named", "loaded", "old"))
 
     def once(commit: str, _subject: object, _tags: str, older: object, which: Which) -> _Said:
         assert older == ("base", "mine")  # Each looks for the same extras.
-        kinds = [{"": "", "named": "named", "loaded named": "loaded", "loaded named old":
-                  "versions" if had else "loaded"}[" ".join(name for name, *_ in which.yours)]
-                 ] * bool(which.yours) + ["yaml"] * bool(which.more) if which else ["own"]
+        kinds = [*(name for name, *_ in which.yours), *["yaml"] * bool(which.more)
+                 ] if which else ["own"]
         assert which is None or {need[0]: need[1] for need in which.yours}.get("old", had) == had
         who, asked, *more, status = left.pop(0)
         assert (commit, "+".join(kinds) or "new") == (who, asked)
@@ -562,7 +566,7 @@ def test_a_comparison_tells_what_the_merge_may_have(
             "status": "failed" if status == "install" else status, "detail": f"why: {who} {asked}",
         }),), made, (("--extra", "yaml"),) * (more == ["more"]),
             {"old": "old==2"} if made and status in ("passed", "failed", "timeout") else None,
-            () if made else (named, {**named, "loaded": "loaded==1", "old": "old==1"}))
+            ((), ()) if made else ((named,), (named, loaded, old)))
 
     had = "" if "base new none" in runs else "old==2"
     monkeypatch.setattr(gates, "_once", once)
@@ -579,6 +583,35 @@ def test_a_comparison_tells_what_the_merge_may_have(
     assert only.detail == f"why: {says}"
     left += [["merge", "new", "passed"]]
     assert [each.ok for each in gates._check(cast(Any, "merge"), subject, "")] == [True]
+
+
+@pytest.mark.parametrize("needs", [{0}, {11}, {4, 5}, {0, 6, 11}, {*range(12)}])
+def test_a_merge_gets_no_package_that_the_commit_before_does_not_need(
+    monkeypatch: pytest.MonkeyPatch, needs: set[int],
+) -> None:
+    """Regression for issue #662. pytest loads each plugin that is installed. A merge landed that
+    had forgotten one, because the commit before it had forgotten another one."""
+    monkeypatch.setattr(GateRunner, "_compute_check_set_hash", lambda _: "")
+    gates = GateRunner(journal=cast(Any, None), authority=cast(Any, None),
+                       target_ref="refs/heads/main", checks=(), checkout=True)
+    ran: list[set[int]] = []
+    # Each brings another one with it.
+    plugins = tuple({f"p{at:02}": f"p{at:02}==1", f"q{at:02}": "q"} for at in range(12))
+
+    def once(commit: str, _subject: object, _tags: str, _older: object, which: Which) -> _Said:
+        has = {int(name[1:]) for name, *_ in which.yours} if which else needs
+        ran.append(has)
+        assert which is None or len(which.yours) == 2 * len(has)
+        # The merge needs all, so it passes only if it gets too many.
+        ok = has >= (needs if commit == "base" else {*range(12)})
+        return _Said((CheckResult(name="check", status="passed" if ok else "failed", elapsed_s=0,
+                                  detail="why: it"),), which is not None, (), {}, ((), plugins))
+
+    monkeypatch.setattr(gates, "_once", once)
+    subject = cast(Any, SimpleNamespace(expected_base="base", candidate="mine"))
+    first, _ = gates._check(cast(Any, "merge"), subject, "")
+    assert ran[-1] == needs and first.ok == (len(needs) == 12)
+    assert len(ran) <= 5 + 5 * len(needs)
 
 
 def test_the_import_rule_is_part_of_the_check_set(
