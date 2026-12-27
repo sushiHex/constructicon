@@ -252,9 +252,10 @@ its own, a test that needed the Python of one computer, and others for gaps that
 
 Each landing leaves a proof in your repository: a Git tag under `refs/proofs/` that names the
 landed commit. It has your command, the last line that it printed, and how its environment was
-made, with the packages. It has no folders of your computer. Look at the proofs before you push
-them the first time, because the command and that line can have anything in them. The push also
-publishes the landed commits themselves, even those that wait or were dropped:
+made, with the packages. Folders of your computer are left out, but one with a space in its name
+can keep a part of that. The command and that line can have anything else in them too, so look at
+the proofs before you push them the first time. The push also publishes the landed commits
+themselves, even those that wait or were dropped:
 
 ```bash
 git for-each-ref --format="%(refname) %(contents)" refs/proofs

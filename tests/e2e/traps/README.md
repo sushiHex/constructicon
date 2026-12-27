@@ -84,8 +84,8 @@ both systems, and fails when an answer changes. Nobody has measured macOS.
 
 ## The same merges without constructicon-land
 
-`git worktree add`, `git merge` and your tests are the cheap way. We tried it with all 31 rows on
-Linux:
+`git worktree add`, `git merge` and your tests are the cheap way. We tried it with the 31 rows that
+there were then, on Linux:
 
 | How the merge is tested | Broken ones that land | Good ones refused | Seconds |
 | --- | --- | --- | --- |
@@ -114,19 +114,21 @@ What this list does not say:
   projects, so the numbers are not a rate.
 - When Poetry or PDM locks your packages, and yours are others, the command refuses before any
   test runs. Then it refuses a good merge too. No row shows that yet.
-- These good merges are refused too, each with its reason, and no row shows them yet. We
-  tried nine such merges, and all land when the command starts with the path of your own Python,
-  as in `.venv/bin/python -m pytest`:
-  - A branch begins to use a package for its tests, and names it only in `tox.ini`, in the README or
-    in no file. Name it in an extra, a group or a requirements file.
-  - A branch adds the first extra or requirements file that has a package, and it is not clear if
-    you installed that.
-  - A branch asks for a newer Python than yours, or your project needs a package index that only
-    your own environment was made with.
-  - `pyproject.toml` names a version that only your old environment still has.
-  - You install with a constraints file or in several steps, and the files do not say so.
-  - A branch adds a second folder at the top of a project whose `pyproject.toml` does not name its
+- Six good merges are refused, because no file says what they need in a way that uv reads. Each
+  lands when the command starts with the path of your own Python, as in
+  `.venv/bin/python -m pytest`, and then the answer warns:
+  - The branch begins to use a package for its tests, and names it only in `tox.ini`, in the README
+    or in no file. Name it in an extra, a group or a requirements file. With tox, land with
+    `uvx tox -e py`.
+  - Your project needs a package index that only your own environment was made with.
+  - Two files ask for versions that do not go together, and you installed them one after the other.
+  - You install with a constraints file, and only the README says so.
+  - The branch adds a second folder at the top of a project whose `pyproject.toml` does not name its
     packages. Then setuptools cannot install it, also not in a new clone.
+- When `main` itself needs something that no file names, the merge gets what `main` used of your
+  own packages. If `main` needs one of them only because of how it starts, such as a plugin of
+  pytest, then the merge gets every such plugin that you have. One that only the branch needs, and
+  forgot, is then not noticed.
 - When your PATH has a folder of a tool that Git cloned without its history, as `bin` of pyenv, and
   the project has a folder with that name too, the command refuses. It says how to complete the
   clone.
