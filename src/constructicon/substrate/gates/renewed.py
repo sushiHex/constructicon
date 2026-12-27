@@ -56,6 +56,11 @@ from constructicon.substrate.gates.environment import (
 _START = '''
 import os, sys
 MERGE, ROOTS, HERE = {merge!r}, {roots!r}, os.path.dirname(os.path.abspath(__file__))
+try:  # The compiled copy of this file. Only those of the merge are as in a clone.
+    os.remove(__spec__.cached)
+    os.rmdir(os.path.dirname(__spec__.cached))
+except (OSError, TypeError):  # There is none, or another Python uses the folder.
+    pass
 def real(place):
     return os.path.normcase(os.path.realpath(place))
 def copy_of(place):
@@ -297,7 +302,7 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     if yours := [need for name, was, need in which.yours if now_has.get(name, "") == was]:
         install(*yours)
         after = _describe(made, merge)
-    _take_notes(made, after["packages"], merge)
+    _take_notes(made, after["packages"], merge, read_only=False)
     has = {*declared, "pip", "setuptools", "wheel", *(
         _normal(dist["name"]) for dist in after["found"])}
     # Without either, these are the packages of the operating system.

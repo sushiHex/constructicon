@@ -176,7 +176,8 @@ class GateRunner:
                     {"name": s.name, "argv": list(s.argv), "timeout_s": s.timeout_s}
                     for s in self._checks
                 ],
-                "env": {"PYTHONDONTWRITEBYTECODE": "1", "isolated_tmp": True,
+                "env": {"PYTHONDONTWRITEBYTECODE": "" if self._checkout else "1",
+                        "isolated_tmp": True,
                         "caches_in_tmp": True,
                         "merge_environment": environment.RULE},
                 "changes_must_run": False,  # Runs from before the checkout have this digest.
@@ -257,7 +258,8 @@ class GateRunner:
             renewed.watch(merge, merge.parent / "start", roots.split(), env)
         env.update(
             PWD=os.path.abspath(snapshot.path),  # The caller's names the caller's folder.
-            PYTHONDONTWRITEBYTECODE="1",
+            # In a clone Python writes its cache, and a test can find that.
+            **({} if self._checkout else {"PYTHONDONTWRITEBYTECODE": "1"}),
             TMPDIR=tmp_dir,
             # What the usual tools would write into the tree, which no check may change.
             RUFF_CACHE_DIR=os.path.join(tmp_dir, "ruff"),
@@ -591,7 +593,7 @@ def start(
         return argv, env
     else:
         made = environments[python] = environments.get(python) or environment.build(
-            python, merge, place, shares_history=shares_history)
+            python, merge, place, shares_history=shares_history, read_only=not checkout)
     return made.start(tuple(argv), env)
 
 
