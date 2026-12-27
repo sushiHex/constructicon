@@ -1,0 +1,30 @@
+{
+  "note": "One side changes the price from dollars to cents. The other adds a folder migrations beside the package, which pyproject.toml does not name, and a test that expects dollars. The test expects 3 and gets 300.",
+  "broken": {"linux": "refused for another reason", "windows": "refused for another reason"},
+  "good": {"linux": "refused", "windows": "refused"},
+  "fails": "assert 300 == 3",
+  "files": {
+    ".gitignore": [".venv", "*.egg-info", "build"],
+    "pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\""
+    ],
+    "shop/__init__.py": ["def price():", "    return 3"],
+    "shop/rate.py": ["TEA = 3"],
+    "tests/test_price.py": ["import shop", "", "", "def test_price():", "    assert shop.price() == 3"]
+  },
+  "first": {"shop/rate.py": ["TEA = 300  # cents"]},
+  "second": {
+    "migrations/001.sql": ["select 1;"],
+    "tests/test_rate.py": ["from shop.rate import TEA", "", "", "def test_rate():", "    assert TEA == 3"]
+  },
+  "repair": {
+    "tests/test_rate.py": ["from shop.rate import TEA", "", "", "def test_rate():", "    assert TEA == 300"]
+  },
+  "setup": [["uv", "pip", "install", "-q", "pytest"]],
+  "command": ["python", "-m", "pytest", "-q"]
+}

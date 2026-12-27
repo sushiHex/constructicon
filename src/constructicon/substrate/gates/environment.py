@@ -29,7 +29,7 @@ import tomllib
 from collections.abc import Callable, Iterator, Mapping
 from configparser import ConfigParser
 from configparser import Error as ConfigError
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -70,7 +70,8 @@ found = [{
                 if entry.group in ("console_scripts", "gui_scripts")],
 } for place in sites for dist in distributions(path=[place])]
 print(json.dumps({"sites": sites, "found": found, "packages": sysconfig.get_path("purelib"),
-                  "scripts": scripts, "python": sys.executable}))
+                  "scripts": scripts, "python": sys.executable,
+                  "version": sys.version.split()[0]}))
 """
 # A Windows launcher names its own Python, so the gate runs its entry point instead.
 _LAUNCH = """
@@ -84,21 +85,22 @@ for dist in distributions():
             sys.exit(entry.load()())
 sys.exit(f"no console script {name!r}")
 """
-# Notes each file of the merge that a Python of this environment runs. It is evidence for
-# the reader, never a guard: other programs and a Python with -S leave no note.
+# Notes each file of the merge that a Python of this environment runs, and of the installed
+# packages that it finds in another folder. Other programs and a Python with -S leave no note.
 _NOTE = """
 import os, sys
-sys.dont_write_bytecode = True  # No check may write into the merge that it tests.
-MERGE, NOTES, seen = {merge!r}, {notes!r}, set()
+if {read_only!r}:
+    sys.dont_write_bytecode = True  # No check may write into the merge that it tests.
+FOLDERS, NOTES, seen = {folders!r}, {notes!r}, set()
 def note(event, args):
-    if event == "exec":
-        name = getattr(args[0], "co_filename", "")
-        if name not in seen:
+    if event in ("exec", "import"):  # A module without Python code has only an import.
+        name = getattr(args[0], "co_filename", "") if event == "exec" else args[1]
+        if name and name not in seen and name[0] != "<":
             seen.add(name)
             try:
                 folder, base = os.path.split(name)
                 path = os.path.normcase(os.path.join(os.path.realpath(folder), base))
-                if path.startswith(MERGE):
+                if path.startswith(FOLDERS):
                     with open(os.path.join(NOTES, str(os.getpid())), "a", encoding="utf-8") as out:
                         # A link, and the file behind it.
                         out.write(path + "\\0" + os.path.normcase(os.path.realpath(path)) + "\\0")
@@ -130,16 +132,21 @@ class GateEnvironment:
     # A new one (``renewed.py``) has none of the caller's packages, and names those it left out.
     made_by: str = ""
     packages: tuple[str, ...] = ()
+    needs: Mapping[str, str] = field(default_factory=dict)  # How to install each, by its name.
     left_out: tuple[str, ...] = ()
     # The extras, groups and requirements files that it lacks, and the caller can have installed.
     more: tuple[tuple[str, str], ...] = ()
 
+    def loaded(self) -> set[str]:
+        """The files that a Python of this environment ran, of the merge or of a package."""
+        return {line for file in _notes(self.python).iterdir()
+                for line in file.read_text("utf-8").split("\0") if line}
+
     def ran(self, merge: Path) -> set[str]:
         """The files of the merge that ran, as Git names them."""
-        lines = (line for file in _notes(self.python).iterdir()
-                 for line in file.read_text("utf-8").split("\0") if line)
-        root = os.path.normcase(os.path.realpath(merge))
-        return {Path(os.path.relpath(line, root)).as_posix() for line in lines}
+        root = os.path.join(os.path.normcase(os.path.realpath(merge)), "")
+        return {Path(os.path.relpath(line, root)).as_posix()
+                for line in self.loaded() if line.startswith(root)}
 
     def start(self, argv: tuple[str, ...],
               caller: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
@@ -267,7 +274,7 @@ def _refuse_working_copy(part: str, is_ours: Callable[[Path], bool]) -> None:
 
 
 def build(python: Path, merge: Path, folder: Path, *,
-          shares_history: Callable[[Path], bool]) -> GateEnvironment:
+          shares_history: Callable[[Path], bool], read_only: bool = True) -> GateEnvironment:
     """Make the environment in ``folder``. The callback knows the merge's repository."""
     is_ours = _working_copies(merge, shares_history)
     # Where a check starts can decide which Python a version manager gives it.
@@ -287,7 +294,8 @@ def build(python: Path, merge: Path, folder: Path, *,
     _run([described["python"], "-m", "venv", "--without-pip", str(folder)], _clean(),
          folder.parent)
     made = folder / ("Scripts/python.exe" if _WINDOWS else "bin/python")
-    _take_notes(made, _describe(made, folder.parent)["packages"], merge, *ours, *sites, *others)
+    _take_notes(made, _describe(made, folder.parent)["packages"], merge, *ours, *sites, *others,
+                read_only=read_only)
     environment = GateEnvironment(
         made, frozenset({python.parent, Path(described["python"]).parent}),
         tuple(dict.fromkeys(map(Path, described["scripts"]))),
@@ -307,12 +315,13 @@ def _describe(python: Path, folder: Path) -> dict[str, Any]:
     return described
 
 
-def _take_notes(made: Path, packages: str, merge: Path, *folders: Path) -> None:
+def _take_notes(made: Path, packages: str, merge: Path, *folders: Path, read_only: bool) -> None:
     """Let a new Python note what it runs of the merge, and find these folders."""
     _notes(made).mkdir()
     Path(packages, "_constructicon_notes.py").write_text(_NOTE.format(
-        merge=os.path.join(os.path.normcase(os.path.realpath(merge)), ""),
-        notes=str(_notes(made))), "utf-8")
+        read_only=read_only,
+        folders=tuple(os.path.join(os.path.normcase(os.path.realpath(folder)), "")
+                      for folder in (merge, *folders)), notes=str(_notes(made))), "utf-8")
     # The first line also holds in a child whose variables were cleared.
     lines = ["import _constructicon_notes", *map(str, folders)]
     Path(packages, "merge.pth").write_text("\n".join(dict.fromkeys(lines)) + "\n", "utf-8")

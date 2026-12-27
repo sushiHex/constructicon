@@ -1,5 +1,5 @@
 {
-  "note": "The tests need pytest-mock, and no file of the project says so. One side changes the prices to cents, and the other adds a basket that expects dollars. A new environment fails for main too, so the packages of the developer are used, and the basket expects 6 and gets 600.",
+  "note": "The tests need pytest-mock, and no file of the project says so. One side changes the prices to cents, and the other adds a basket that expects dollars. A new environment fails for main too, so it gets the plugin from the developer, and the basket expects 6 and gets 600.",
   "broken": {
     "linux": "refused",
     "windows": "refused"

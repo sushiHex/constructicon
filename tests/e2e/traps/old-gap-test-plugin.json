@@ -1,0 +1,25 @@
+{
+  "note": "A test of main uses the mocker fixture of pytest-mock, which no file declares. One side takes certifi out of requirements.txt, and the other starts to use it. A new environment does not have certifi, but the developer still has it.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'certifi'",
+  "files": {
+    "requirements.txt": ["certifi", "", "# tests", "pytest"],
+    "test_amount.py": [
+      "def test_amount(mocker):",
+      "    assert mocker.Mock(return_value=3)() == 3"
+    ]
+  },
+  "first": {"requirements.txt": ["", "# tests", "pytest"]},
+  "second": {
+    "test_web.py": [
+      "def test_web():",
+      "    import certifi",
+      "",
+      "    assert certifi.where()"
+    ]
+  },
+  "repair": {"requirements.txt": ["certifi", "", "# tests", "pytest", "certifi"]},
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "pytest-mock"]],
+  "command": ["python", "-m", "pytest", "-q"]
+}

@@ -115,18 +115,21 @@ extras, groups and requirements files. One of these counts when you have all of 
 not each of them for another reason. When that is not clear, the answer says so. Your own
 environment is the active one, or else the `.venv` in your project's folder. If you have none of
 these extras, groups and files, the command takes one that has the program that you typed, or
-those that are named after tests. An answer that a new environment gave says how that was made,
-and which packages only your own has.
+pytest if you have that. In a clone where nothing is installed yet, it takes those that are named
+after tests. An answer that a new environment gave says how that was made, and which packages only
+your own has.
 
 When a merge fails there, the same command runs on the commit before it, in an environment that
 is made in the same way. If that passes, the merge is at fault. So a branch has to declare each
 package that it begins to use, also one for the tests: in an extra, a group or a requirements file.
 When you do not want that, start the command with the path of your own Python, as in
 `.venv/bin/python -m pytest`. Then your packages count, and the answer warns you.
-If that commit fails in the same way, and passes with your own packages, your project needs
-something that its files do not declare. Then the merge is tested with your own packages, and the
-answer says so and shows what is missing. Declare that, and the next landings get a new
-environment.
+
+If that commit fails too, and passes with your own packages, your project can need something that
+its files do not declare. Then the command runs on it a few more times, for up to an hour, to find
+which of your packages it needs. The merge gets these, with what they need themselves, and no
+others. The answer names them. When the merge still fails, it is refused. Declare them, and a new
+clone has them too.
 
 A test can skip itself where a package is not there. So when a merge passes, but you can have
 installed an extra, a group or a requirements file that the new environment does not have, the
@@ -228,9 +231,10 @@ report says, so read one from a stranger first.
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
-`constructicon-land --drop`, and land the others again. A branch that has merged it brings
-it back. Use `--drop` also after you removed work from `main`. A landing that has this work,
-or is itself what you removed, counts as one that you have not taken yet, and brings it back.
+`constructicon-land --drop`, and land the others again. A branch that has merged that landing does
+not land then, also not a repair that a crew made on top of it. The answer names the work that
+would come back. A branch that has merged the other branch itself does bring it. Use `--drop` also after you removed work from `main`. A landing that has this work, or is
+itself what you removed, counts as one that you have not taken yet, and brings it back.
 
 We tried this with three agents at once on a small shop. One changed prices from
 dollars to cents. The others added a discount and a receipt, in dollars, with tests that
@@ -245,6 +249,27 @@ each tested with the whole suite of about 1,500 tests, the second on top of the 
 The agents of this repository land their branches with it too, each with the whole suite of about
 14,000 tests. No two of these branches broke each other. The command refused one for a mistake of
 its own, a test that needed the Python of one computer, and others for gaps that `main` already had.
+
+## Show in every clone what was tested
+
+Each landing leaves a proof in your repository: a Git tag under `refs/proofs/` that names the
+landed commit. It has your command, the last line that it printed, and how its environment was
+made, with the packages. Folders of your computer are left out, but one with a space in its name
+can keep a part of that. The command and that line can have anything else in them too, so look at
+the proofs before you push them the first time. The push also publishes the landed commits
+themselves, even those that wait or were dropped:
+
+```bash
+git for-each-ref --format="%(refname) %(contents)" refs/proofs
+git push origin 'refs/proofs/*:refs/proofs/*'
+```
+
+In another clone, `git fetch origin 'refs/proofs/*:refs/proofs/*'` gets them. When Git refuses the
+push, fetch first. Then `constructicon-land --list` works there without a network. It shows the
+landings, and says of the newest commit of `main` that a proof names exactly this commit, or only
+another one with the same files, as after a squash, or neither. Neither does not mean that it is
+bad: nothing here shows that it was tested. A proof is a record and not a signature. Everybody who
+can push to your repository can write one.
 
 ## What it does and does not do
 
@@ -272,10 +297,10 @@ its own, a test that needed the Python of one computer, and others for gaps that
 - Your command may leave a new file in the project's folder, such as a `test.db`, only when a
   committed `.gitignore` names it. Any other new file is refused, and so is a changed or
   deleted file of the merge. The command looks at the end, so it does not see a file that was
-  changed and put back. With `uv run` or in a new environment, these need no line in `.gitignore`:
-  `.venv`, a missing `uv.lock`, `__pycache__`, and the folders `.egg-info`, `.pdm-build`,
-  `build/lib` and `build/temp` of a build. Its other files do, such as a `.so`. When a build
-  changes a committed file, such as a `_version.py`, the merge is refused.
+  changed and put back. `__pycache__` never counts. With `uv run` or in a new environment, these
+  need no line in `.gitignore`: `.venv`, a missing `uv.lock`, and the folders `.egg-info`,
+  `.pdm-build`, `build/lib` and `build/temp` of a build. Its other files do, such as a `.so`.
+  When a build changes a committed file, such as a `_version.py`, the merge is refused.
 - An ignored file that your command makes can come from outside the merge, such as from a
   cache on your computer. Then the tests can pass here and fail elsewhere.
 - Your command may test another folder than the checkout, such as one that a container has
@@ -288,13 +313,14 @@ its own, a test that needed the Python of one computer, and others for gaps that
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - It has made mistakes, and [our scoreboard](tests/e2e/traps/README.md) has a row for each that we
-  know: it lands 0 of 31 broken merges on Linux and 0 of 31 on Windows, and refuses 0 of the 31
-  good ones on Linux and 0 on Windows. A test keeps these numbers true. Other causes can still
+  know: it lands 0 of 59 broken merges on Linux and 0 of 59 on Windows, and refuses 6 of the 59
+  good ones on Linux and 6 on Windows. A test keeps these numbers true. Other causes can still
   fool it. If you find one, please tell us.
 - Submodules and shallow clones are not supported. Git LFS files stay pointers.
 - It keeps its state in `.constructicon/land` in your home folder, with your commands and
-  their output, and the landed commits under `refs/constructicon/` in your repository. The
-  checkout is in the folder `constructicon-land` in your home folder while your command runs.
+  their output, and the landed commits under `refs/constructicon/` and `refs/proofs/` in your
+  repository. The checkout is in the folder `constructicon-land` in your home folder while your
+  command runs.
 
 This is a developer preview. If it refuses a good branch, please
 [open an issue](https://github.com/sushiHex/constructicon/issues/new/choose).

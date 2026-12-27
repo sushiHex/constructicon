@@ -64,6 +64,13 @@ jobs:
     needs: classify
     if: needs.classify.outputs.scope == 'full'
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        landing:
+          - tests/e2e/test_land.py
+          - tests/e2e/test_land_page.py tests/e2e/test_land_repair.py
+          - tests/e2e/test_traps.py
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,9 +103,7 @@ jobs:
       - name: Prove the landing command on Windows
         env:
           PYTHONIOENCODING: utf-8
-        run: >-
-          uv run pytest -q --durations=10 tests/e2e/test_land.py tests/e2e/test_land_page.py
-          tests/e2e/test_land_repair.py tests/e2e/test_traps.py
+        run: uv run pytest -q --durations=10 ${{ matrix.landing }}
 
   macos:
     # constructicon-land runs on each developer's own computer. The shards run Linux.
@@ -106,6 +111,12 @@ jobs:
     if: needs.classify.outputs.scope == 'full'
     runs-on: macos-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        landing:
+          - tests/e2e/test_land.py
+          - tests/e2e/test_land_page.py tests/e2e/test_land_repair.py
     steps:
       - uses: actions/checkout@v4
         with:
@@ -120,9 +131,7 @@ jobs:
           activate-environment: true
           prune-cache: true
       - run: uv sync --dev
-      - run: >-
-          uv run pytest -q --durations=10 tests/e2e/test_land.py tests/e2e/test_land_page.py
-          tests/e2e/test_land_repair.py
+      - run: uv run pytest -q --durations=10 ${{ matrix.landing }}
 
   verify:
     needs: classify

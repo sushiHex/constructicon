@@ -1,0 +1,27 @@
+{
+  "note": "The first test of main needs a package that no file declares, and pytest -x stops at the first failure. One side takes certifi out of requirements.txt, and the other starts to use it in a later test. That test never runs without the undeclared package, and the developer still has certifi.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'certifi'",
+  "files": {
+    "requirements.txt": ["certifi", "", "# tests", "pytest"],
+    "test_amount.py": [
+      "def test_amount():",
+      "    import humanize",
+      "",
+      "    assert humanize.intcomma(1000) == \"1,000\""
+    ]
+  },
+  "first": {"requirements.txt": ["", "# tests", "pytest"]},
+  "second": {
+    "test_web.py": [
+      "def test_web():",
+      "    import certifi",
+      "",
+      "    assert certifi.where()"
+    ]
+  },
+  "repair": {"requirements.txt": ["certifi", "", "# tests", "pytest", "certifi"]},
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "humanize"]],
+  "command": ["python", "-m", "pytest", "-x", "-q"]
+}

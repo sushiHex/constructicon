@@ -1,0 +1,43 @@
+{
+  "note": "main has exact pins in requirements.txt and uses a package that no pin names. One side drops requests with the packages that came with it, and the other starts to use certifi, one of them. A new environment does not have certifi, but the developer still has it.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'certifi'",
+  "files": {
+    "requirements.txt": [
+      "certifi==2024.8.30",
+      "charset-normalizer==3.4.0",
+      "idna==3.10",
+      "requests==2.32.3",
+      "urllib3==2.2.3",
+      "",
+      "# more",
+      "iniconfig==2.0.0"
+    ],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in sorted(glob.glob(\"check_*.py\")):",
+      "    runpy.run_path(file)"
+    ],
+    "check_amount.py": ["import humanize", "", "assert humanize.intcomma(1000) == \"1,000\""]
+  },
+  "first": {"requirements.txt": ["", "# more", "iniconfig==2.0.0"]},
+  "second": {"check_web.py": ["import certifi", "", "assert certifi.where()"]},
+  "repair": {
+    "requirements.txt": [
+      "certifi==2024.8.30",
+      "charset-normalizer==3.4.0",
+      "idna==3.10",
+      "requests==2.32.3",
+      "urllib3==2.2.3",
+      "",
+      "# more",
+      "iniconfig==2.0.0",
+      "certifi==2024.8.30"
+    ]
+  },
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "humanize"]],
+  "command": ["python", "checks.py"]
+}

@@ -1,0 +1,43 @@
+{
+  "note": "main needs a click older than 8.2, and no file says so. One side takes the limit off packaging<22, and the other begins to use LegacyVersion. The developer still has the old release of both, but a new environment gets the newest packaging, which has no LegacyVersion.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "cannot import name 'LegacyVersion'",
+  "files": {
+    "requirements.txt": ["click", "packaging<22"],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in sorted(glob.glob(\"check_*.py\")):",
+      "    runpy.run_path(file)"
+    ],
+    "check_errors.py": [
+      "from click.testing import CliRunner",
+      "",
+      "assert CliRunner(mix_stderr=False)"
+    ],
+    "check_release.py": [
+      "from packaging.version import Version",
+      "",
+      "assert Version(\"1.10\") > Version(\"1.9\")"
+    ]
+  },
+  "first": {"requirements.txt": ["click", "packaging"]},
+  "second": {
+    "check_version.py": [
+      "from packaging.version import LegacyVersion",
+      "",
+      "assert str(LegacyVersion(\"one\")) == \"one\""
+    ]
+  },
+  "repair": {
+    "check_version.py": [
+      "from packaging.version import Version",
+      "",
+      "assert str(Version(\"1.0\")) == \"1.0\""
+    ]
+  },
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "click<8.2"]],
+  "command": ["python", "checks.py"]
+}

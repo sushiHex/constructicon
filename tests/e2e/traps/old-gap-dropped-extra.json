@@ -1,0 +1,22 @@
+{
+  "note": "main uses a package that no file declares. One side turns requests[socks] into requests, and the other starts to use the socks module of that extra. A new environment does not have it, but the developer still does.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'socks'",
+  "files": {
+    "requirements.txt": ["requests[socks]", "", "# more", "iniconfig"],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in sorted(glob.glob(\"check_*.py\")):",
+      "    runpy.run_path(file)"
+    ],
+    "check_amount.py": ["import humanize", "", "assert humanize.intcomma(1000) == \"1,000\""]
+  },
+  "first": {"requirements.txt": ["requests", "", "# more", "iniconfig"]},
+  "second": {"check_web.py": ["import socks", "", "assert socks.SOCKS5"]},
+  "repair": {"requirements.txt": ["requests[socks]", "", "# more", "iniconfig", "PySocks"]},
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "humanize"]],
+  "command": ["python", "checks.py"]
+}

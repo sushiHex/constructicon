@@ -7,14 +7,17 @@ groups and requirements files. One of these counts when uv would add nothing to 
 as the branch or its target declares it, and one of its packages has no other reason to be there.
 Without such an environment it is as in a new clone that wants to run the tests.
 
-This can be wrong, and then ``runner.py`` compares. When a merge fails, the commit before it tells
-if the environment is to blame. When a merge passes, but the developer can have installed ``more``
-than this, it has to pass with that too: a test can skip itself where a package is not there. What
-was chosen, and what only the developer has, is in the answer of each landing.
+This can be wrong, and then ``runner.py`` compares. When a merge fails, and the commit before it
+does too, a run of that one with the developer's packages tells what it ``used`` of them. The merge
+gets the fewest of these that the commit before needs. When a merge passes, but the developer can
+have installed ``more`` than this, it has to pass with that too: a test can skip itself where a
+package is not there. What was chosen, and what only the developer has, is in the answer of each
+landing.
 """
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -23,6 +26,7 @@ import time
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -52,6 +56,11 @@ from constructicon.substrate.gates.environment import (
 _START = '''
 import os, sys
 MERGE, ROOTS, HERE = {merge!r}, {roots!r}, os.path.dirname(os.path.abspath(__file__))
+try:  # The compiled copy of this file. Only those of the merge are as in a clone.
+    os.remove(__spec__.cached)
+    os.rmdir(os.path.dirname(__spec__.cached))
+except (OSError, TypeError):  # There is none, or another Python uses the folder.
+    pass
 def real(place):
     return os.path.normcase(os.path.realpath(place))
 def copy_of(place):
@@ -85,8 +94,8 @@ try:
 except ImportError:
     sys.modules["sitecustomize"] = this
 '''
-# Those of an example or of the documents say nothing about the tests.
-_FILE = re.compile(r"(?i)(?!(.*/)?(examples?|samples?|docs?|benchmarks?)/)"
+# Documentation requirements can also enable tests. Leave out examples and benchmarks.
+_FILE = re.compile(r"(?i)(?!(.*/)?(examples?|samples?|benchmarks?)/)"
                    r"(.*/)?([^/]*requirements[^/]*|requirements/[^/]+)\.txt")
 # Not an address, an option or a comment.
 _NEED = re.compile(r"\s*([A-Za-z0-9][\w.-]*)\s*(\[[^]]*\])?(?![\w.+-]*:)")
@@ -97,13 +106,25 @@ _USUAL = _OWN, ("-r", "requirements.txt")  # What a user of the project gets.
 # As uv takes it: an extra, a group or a file, by its option and name. Then what it asks for.
 Place = tuple[str, str]
 Places = dict[Place, set[str]]
+Needs = dict[str, str]  # How to install each package, by its name.
+
+
+@dataclass(frozen=True)
+class Which:
+    """What a new environment gets besides what the merge declares and the developer installed."""
+
+    more: tuple[Place, ...] = ()
+    # Packages in the developer's version. Before each is what a new environment of the commit
+    # before the merge has instead. When that of the merge has another one, the merge says which.
+    yours: tuple[tuple[str, str, str], ...] = ()
 
 
 class NoInstall(Unprovable):
     """What the merge declares cannot be installed. The author of a branch can repair it."""
 
 
-def maker(argv: tuple[str, ...], python: Path | None, merge: Path) -> str:
+def maker(argv: tuple[str, ...], python: Path | None, merge: Path, *,
+          declares: bool = False) -> str:
     """The uv that can make a new environment for this command, or nothing. A path to a program
     outside the merge names an environment. uv does not read other lock files, and has no
     packages of conda."""
@@ -112,16 +133,17 @@ def maker(argv: tuple[str, ...], python: Path | None, merge: Path) -> str:
             "uv.lock" not in files and files & {*LOCKS}) or (
             python and any((place / "conda-meta").exists() for place in python.parents[:2])):
         return ""
-    if not files & {"pyproject.toml", "requirements.txt", "setup.py"}:
+    if not declares and not files & {"pyproject.toml", "requirements.txt", "setup.py"}:
         return ""  # Nothing says what a new clone needs.
     return shutil.which("uv") or os.environ.get("UV", "")  # Where uvx names its own.
 
 
 def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folder: Path, *,
          shares_history: Callable[[Path], bool], older: Sequence[Callable[[str], str]],
-         more: tuple[Place, ...] = ()) -> GateEnvironment:
-    """Make the environment in ``folder``, with ``more`` if the merge has it. Each of ``older``
-    reads a file of the branch or of its target, because the developer installed one of those."""
+         which: Which) -> GateEnvironment:
+    """Make the environment in ``folder``, with ``which.more`` if the merge has it. Each of
+    ``older`` reads a file of the branch or of its target, because the developer installed one of
+    those."""
     is_ours = _working_copies(merge, shares_history)
     env = for_uv(("uv",), os.environ, merge, shares_history=shares_history)
     theirs: dict[str, Any] = _describe(python, merge) if python else {
@@ -194,22 +216,38 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
         line for dist in found if dist not in mine for line in dist["requires"]
         if not _EXTRA.search(line)) if _bare([name]) <= needed}.union(
             *(asked[place] for place in usual))
+    # The branch adds such a place for a package that its target does not name anywhere. Then that
+    # is why the developer has it, also when another package needs it.
+    target = _places(files, was / "0") if (was / "0").is_dir() else now
+    added = {place for place in now if place not in target and _bare(now[place]).isdisjoint(
+        _bare(set().union(*target.values())))}
     extra = [] if new_clone else [
-        place for place in ways if place in full and place not in _USUAL and asked[place] - other]
+        place for place in ways if place in full and place not in _USUAL and (
+            place in added or asked[place] - other)]
+    for gone in _no_longer_needed(mine, declared, merge, (*extra, *which.more)):
+        del projects[gone]
     typed, programs = _programs(argv, found)
 
     def chosen(offered: Places) -> list[Place]:
         """What to install for the tests, with one place that has each program."""
         places = [place for place in extra if place in offered]
-        for program in {**programs, _normal(typed): ""}:  # The developer may not have it.
+        wants = [*programs, *["pytest"] * new_clone]
+        for program in dict.fromkeys((*wants, _normal(typed))):  # The developer may not have it.
             if not any(_has(offered.get(place, ()), program) for place in (*usual, *places)):
-                places += _having(program, offered, named=new_clone and program in programs)
-        return [*dict.fromkeys((*places, *(place for place in more if place in offered)))]
+                places += _having(program, offered, named=new_clone and program in wants)
+        return [*dict.fromkeys((*places, *(
+            place for place in which.more if place in offered)))]
 
     if not chosen_python:  # As "python -m venv" does it, unless the project needs a newer one.
         env.setdefault("UV_PYTHON_PREFERENCE", "system")
-    which = () if (merge / ".python-version").is_file() else ("--python", theirs["python"]) if (
-        chosen_python or (python and re.search(r"\d\.\d", _name(argv[0])))) else ()
+    # The merge can ask for a newer one than the developer has here.
+    least = re.search(r">=\s*(\d+)\.(\d+)", str(
+        _toml(merge).get("project", {}).get("requires-python", "")))
+    old = least and python and [*map(int, theirs["version"].split(".")[:2])] < [
+        *map(int, least.groups())]
+    pin = () if old or (merge / ".python-version").is_file() else (
+        "--python", theirs["python"]) if chosen_python or (
+            python and re.search(r"\d\.\d", _name(argv[0]))) else ()
     if (merge / "uv.lock").is_file():
         # One that nothing needed when it was installed is there because all of them are.
         alone = {_normal(dist["name"]) for dist in mine
@@ -222,14 +260,14 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
             now.update((place, names | now.get(place, set())) for place, names in _places(
                 [], at).items() if place[0] == "--extra")
         places = chosen(now)
-        _sync(merge, lambda: run("sync", "-q", *which, *(
+        _sync(merge, lambda: run("sync", "-q", *pin, *(
             word for place in places if place[0] != "-r" for word in place),
             *["--all-packages"] * every, UV_PROJECT_ENVIRONMENT=str(folder)))
         if words := [word for place in places if place[0] == "-r" for word in place]:
             install(*words)
     else:
         # As "python -m venv" makes it, unless the developer's was made without pip.
-        run("venv", "-q", *["--seed"] * (not chosen_python or "pip" in has), *which, str(folder))
+        run("venv", "-q", *["--seed"] * (not chosen_python or "pip" in has), *pin, str(folder))
         ran.clear()  # Every way has this step.
         words = [word for place in usual if place != _OWN or merge not in projects
                  for word in place]
@@ -259,7 +297,12 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
                 _normal(dist["name"]) != program for dist in after["found"]):
             install(f"{program}=={version}" if version else program)
     after = _describe(made, merge)
-    _take_notes(made, after["packages"], merge)
+    now_has = {name: _need(name, dist) for dist in after["found"]
+               for name in [_normal(dist["name"])]}
+    if yours := [need for name, was, need in which.yours if now_has.get(name, "") == was]:
+        install(*yours)
+        after = _describe(made, merge)
+    _take_notes(made, after["packages"], merge, read_only=False)
     has = {*declared, "pip", "setuptools", "wheel", *(
         _normal(dist["name"]) for dist in after["found"])}
     # Without either, these are the packages of the operating system.
@@ -269,12 +312,37 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     return GateEnvironment(
         made, frozenset({made.parent, *([python.parent] if python else [])}),
         tuple(dict.fromkeys(map(Path, theirs["scripts"]))), frozenset(), is_ours,
-        made_by=" && ".join(ran) or "uv venv",
+        made_by=f"{' && '.join(ran) or 'uv venv'}, with Python {after['version']}", needs=now_has,
         packages=tuple(sorted(f"{dist['name']} {dist['version']}" for dist in after["found"])),
         left_out=tuple(sorted(f"{dist['name']} {dist['version']}" for dist in left
                               if _normal(dist["name"]) not in needed)),
         more=tuple(place for place in now if place in possible and place != _OWN
                    and place not in places and not _bare(now[place]) <= has))
+
+
+def used(python: Path, made: GateEnvironment, merge: Path,
+         ) -> tuple[Needs, Needs]:
+    """What a run with the developer's packages used of them: those that the files which ran name
+    in an import, and all that it loaded."""
+    declared, loaded = _projects(merge), made.loaded()
+    found = {_normal(dist["name"]): dist for dist in _describe(python, merge)["found"]
+             if not _is_mine(dist, declared, merge, made.is_ours)}
+    named = set[str]()
+    for name in made.ran(merge):
+        try:
+            nodes = [*ast.walk(ast.parse((merge / name).read_bytes()))]
+        except (OSError, SyntaxError, ValueError):  # It is no Python file, or for another one.
+            continue
+        for node in nodes:
+            names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else [
+                node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else []
+            named.update(name.partition(".")[0] for name in names)
+
+    return {name: _need(name, dist) for name, dist in found.items() if named & {
+        Path(file).parts[0].partition(".")[0] for file in dist["files"]}}, {
+            name: _need(name, dist) for name, dist in found.items() if not loaded.isdisjoint(
+                os.path.normcase(os.path.join(os.path.realpath(dist["site"]), file))
+                for file in dist["files"])}
 
 
 def path_of(merge: Path, path: str, shares_history: Callable[[Path], bool]) -> str:
@@ -377,6 +445,16 @@ def _names(lines: Iterable[Any]) -> set[str]:
             if isinstance(line, str) and (need := _NEED.match(line))}
 
 
+def _need(name: str, dist: dict[str, Any]) -> str:
+    """What installs the same again, or what is there now if it came from a folder."""
+    url, vcs = dist["origin"].get("url"), dist["origin"].get("vcs_info")
+    if vcs:
+        url = f"{vcs['vcs']}+{url}@{vcs['commit_id']}"
+    if inner := dist["origin"].get("subdirectory"):
+        url = f"{url}#subdirectory={inner}"
+    return f"{name} @ {url}" if url else f"{name}=={dist['version']}"
+
+
 def _bare(names: Iterable[str]) -> set[str]:
     return {name.partition("[")[0] for name in names}
 
@@ -425,17 +503,17 @@ def _having(program: str, places: Places, named: bool) -> list[Place]:
 
 
 def _programs(argv: tuple[str, ...], found: list[dict[str, Any]]) -> tuple[str, dict[str, str]]:
-    """The program that was typed, and the distributions that the command needs, in the
-    developer's version: that of the program, and pytest, which a script or "make" can start."""
+    """The program that was typed, and what the developer has of the distributions that the command
+    can need: that of the program, and pytest, which a script or "make" can start."""
     name = _name(argv[0])
     if _PYTHON.fullmatch(name):
         name = argv[argv.index("-m") + 1] if "-m" in argv[:-1] else ""
     programs = {_normal(dist["name"]): dist["version"] for dist in found
-                if name and "dir_info" not in dist["origin"] and (name in dist["scripts"] or any(
+                if _normal(dist["name"]) == "pytest" or (name and (
+                    "dir_info" not in dist["origin"]) and (name in dist["scripts"] or any(
                     Path(file).as_posix() in (f"{name}.py", f"{name}/__init__.py")
-                    for file in dist["files"]))}
-    return name, {**programs, "pytest": next(
-        (dist["version"] for dist in found if _normal(dist["name"]) == "pytest"), "")}
+                    for file in dist["files"])))}
+    return name, {"pytest": "", **programs} if name == "pytest" else programs
 
 
 def _place(dist: dict[str, Any], declared: dict[str, list[Path]],
@@ -450,3 +528,31 @@ def _place(dist: dict[str, Any], declared: dict[str, list[Path]],
             return place, bool(local.get("editable"))
     places = declared.get(_normal(dist["name"]), [])  # The merge can have it elsewhere.
     return (merge if merge in places else places[0] if places else None), True
+
+
+def _no_longer_needed(mine: list[dict[str, Any]], declared: dict[str, list[Path]], merge: Path,
+                      extra: tuple[Place, ...]) -> set[Path]:
+    """The projects that came only with another one, and that no other one in the merge needs now.
+    A new install does not have them."""
+    names, needed = dict[Path, str](), dict[Path, set[str]]()  # When they were installed.
+    for dist in mine:
+        if place := _place(dist, declared, merge)[0]:
+            names[place] = _normal(dist["name"])
+            needed[place] = _bare(_names(
+                line for line in dist["requires"] if not (asked := _EXTRA.findall(line)) or any(
+                    ("--extra", _normal(name)) in extra for name in asked)))
+
+    def needs(place: Path) -> set[str]:
+        project = _toml(place).get("project", {})
+        if not project or {"dependencies", "optional-dependencies"} & {*project.get("dynamic", ())}:
+            return needed[place]  # Only a build can tell.
+        places = _places([], place)
+        return _bare(set[str]().union(*(places.get(one, ()) for one in (_OWN, *extra))))
+
+    left = {*names}
+    came = {place for place in left if place != merge and any(
+        names[place] in needed[other] for other in left - {place})}
+    while gone := {place for place in came & left if not any(
+            names[place] in needs(other) for other in left - {place})}:
+        left -= gone
+    return {*names} - left

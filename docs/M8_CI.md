@@ -234,13 +234,13 @@ matrix entries:
 
 | Check | Required successful evidence |
 | --- | --- |
-| `verify-complete` | `windows-discovery`, `macos`, all four `verify` shards with receipts that agree (one unsplit shard after a merge), and every entry of the portable `mutations` matrix (including the host-artifact inventory) |
+| `verify-complete` | every `windows-discovery` and `macos` job, all four `verify` shards with receipts that agree (one unsplit shard after a merge), and every entry of the portable `mutations` matrix (including the host-artifact inventory) |
 | `qualify` | The unconditional hosted-runner qualification job, including evidence publication |
 | `containment` | Successful exact-base classification and either successful docs validation with physical lanes skipped, or all four successful physical lanes with docs validation skipped |
 
 The portable aggregate runs with `always()` and accepts only explicit success
 from every dependency. Failed, cancelled, skipped, missing or unknown portable
-results refuse; both matrices keep `fail-fast: false`. Qualification runs on
+results refuse; every matrix keeps `fail-fast: false`. Qualification runs on
 every PR, including prose-only changes. The containment exemption remains the
 exact-base policy described above. None of the workflows has a PR path filter,
 so these stable contexts are emitted for both code and documentation changes.

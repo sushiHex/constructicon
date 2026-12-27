@@ -1,0 +1,64 @@
+{
+  "note": "One side moves a package to the extra for the tests, and the other starts to use it in a check that needs no pytest. A new clone does not install that extra, although it names pytest.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'humanize'",
+  "files": {
+    ".gitignore": [".venv", "uv.lock"],
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = [\"humanize\"]",
+      "",
+      "[project.optional-dependencies]",
+      "test = [\"pytest\"]"
+    ],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in glob.glob(\"check_*.py\"):",
+      "    runpy.run_path(file)"
+    ],
+    "check_price.py": ["assert {\"tea\": 3}[\"tea\"] > 0"],
+    "check_number.py": [
+      "import humanize",
+      "",
+      "assert humanize.intcomma(1000) == \"1,000\""
+    ]
+  },
+  "first": {
+    "pyproject.toml": [
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "requires-python = \">=3.11\"",
+      "dependencies = []",
+      "",
+      "[project.optional-dependencies]",
+      "test = [\"pytest\", \"humanize\"]"
+    ],
+    "check_number.py": null,
+    "tests/test_number.py": [
+      "import humanize",
+      "",
+      "",
+      "def test_number():",
+      "    assert humanize.intcomma(1000) == \"1,000\""
+    ]
+  },
+  "second": {
+    "check_size.py": [
+      "import humanize",
+      "",
+      "assert humanize.naturalsize(1000) == \"1.0 kB\""
+    ]
+  },
+  "repair": {
+    "check_size.py": ["assert f\"{1000 / 1000} kB\" == \"1.0 kB\""]
+  },
+  "setup": [["uv", "sync", "-q"]],
+  "command": ["python", "checks.py"]
+}

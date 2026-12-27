@@ -1,0 +1,36 @@
+{
+  "note": "requirements.txt names a package that no index has, and the developer installs it from a folder of the repository. One side takes certifi out of requirements.txt, and the other starts to use it. A new environment does not have certifi, but the developer still has it.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'certifi'",
+  "files": {
+    ".gitignore": ["build", "*.egg-info"],
+    "vendor/pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"shop-rates-internal\"",
+      "version = \"1.0\"",
+      "",
+      "[tool.setuptools]",
+      "py-modules = [\"rates\"]"
+    ],
+    "vendor/rates.py": ["TEA = 3"],
+    "requirements.txt": ["certifi", "", "# ours", "shop-rates-internal"],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in sorted(glob.glob(\"check_*.py\")):",
+      "    runpy.run_path(file)"
+    ],
+    "check_amount.py": ["import rates", "", "assert rates.TEA == 3"]
+  },
+  "first": {"requirements.txt": ["", "# ours", "shop-rates-internal"]},
+  "second": {"check_web.py": ["import certifi", "", "assert certifi.where()"]},
+  "repair": {"requirements.txt": ["certifi", "", "# ours", "shop-rates-internal", "certifi"]},
+  "setup": [["uv", "pip", "install", "-q", "./vendor", "-r", "requirements.txt"]],
+  "command": ["python", "checks.py"]
+}

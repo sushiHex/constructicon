@@ -34,9 +34,11 @@ from constructicon.core.manifest import CONTINUE_TYPE
 from constructicon.core.run import RunStatus
 from constructicon.runtime.context import NodeContext
 from constructicon.sdk import flow, loop, port_type, task
+from constructicon.substrate.gates.renewed import Which
 from constructicon.substrate.gates.runner import (
     NEW,
     UNPROVEN,
+    YOURS,
     _bounded,
     _text,
     start,
@@ -261,10 +263,13 @@ def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha,
     print(f"\nThe crew {does} now, as you, with no sandbox, for at most "
           f"{CREW_TIMEOUT_S / 60:g} minutes: {crew}", flush=True)
     # The crew runs its checkout as the check did, and what it installs is gone with that.
-    env = dict(os.environ)
+    # What the command printed comes before the notes, and after them comes the command itself.
+    _, new, after = work.refusal.rpartition(f"\nNote: {NEW}")
+    yours = any(YOURS in line for line in after.splitlines() if line.startswith("Note: "))
+    env, which = dict(os.environ), Which() if new and not yours else None
     with contextlib.suppress(*UNPROVEN):
         _, env = start(authority, work.check, Path(checkout.path).absolute(), {},
-                       (base, GitSha(work.commit)), () if NEW in told else None, [])
+                       (base, GitSha(work.commit)), which, [])
     # The crew itself can be a program of the developer's environment.
     env.update(PWD=checkout.path, PATH=os.pathsep.join((env["PATH"], os.environ["PATH"])))
     # Files, because a process that the crew leaves can keep a pipe open.

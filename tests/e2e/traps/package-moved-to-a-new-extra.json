@@ -1,0 +1,67 @@
+{
+  "note": "One side starts to use a package, and the other moves it to a new extra together with its last use there. A new clone does not install the extra, but the developer still has the package.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'humanize'",
+  "files": {
+    ".gitignore": [".venv", "*.egg-info", "build"],
+    "pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "dependencies = [\"humanize\"]",
+      "",
+      "[tool.setuptools]",
+      "py-modules = [\"shop\"]"
+    ],
+    "shop.py": ["def price():", "    return 3"],
+    "checks.py": ["import glob", "import runpy", "", "for file in glob.glob(\"check_*.py\"):", "    runpy.run_path(file)"],
+    "check_price.py": ["import shop", "", "assert shop.price() == 3"],
+    "check_number.py": ["import humanize", "", "assert humanize.intcomma(1000) == \"1,000\""]
+  },
+  "first": {
+    "check_size.py": ["import humanize", "", "assert humanize.naturalsize(1000) == \"1.0 kB\""]
+  },
+  "second": {
+    "pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "",
+      "[project.optional-dependencies]",
+      "pretty = [\"humanize\"]",
+      "",
+      "[tool.setuptools]",
+      "py-modules = [\"shop\"]"
+    ],
+    "check_number.py": null
+  },
+  "repair": {
+    "pyproject.toml": [
+      "[build-system]",
+      "requires = [\"setuptools\"]",
+      "build-backend = \"setuptools.build_meta\"",
+      "",
+      "[project]",
+      "name = \"shop\"",
+      "version = \"1.0\"",
+      "dependencies = [\"humanize\"]",
+      "",
+      "[project.optional-dependencies]",
+      "pretty = [\"humanize\"]",
+      "",
+      "[tool.setuptools]",
+      "py-modules = [\"shop\"]"
+    ]
+  },
+  "setup": [["uv", "pip", "install", "-q", "-e", "."]],
+  "command": ["python", "checks.py"]
+}

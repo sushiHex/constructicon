@@ -1,0 +1,48 @@
+{
+  "note": "A test of main uses the mocker fixture of pytest-mock, which no file declares. pytest-mock needs pytest, and that needs tomli, but only for a Python before 3.11. One side reads the prices with tomllib and takes tomli out of requirements.txt, and the other starts to use tomli in a test. A new environment does not have tomli, but the developer still has it.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'tomli'",
+  "files": {
+    "requirements.txt": ["tomli", "", "# tests", "pytest"],
+    "prices.toml": ["tea = 3"],
+    "price.py": [
+      "from pathlib import Path",
+      "",
+      "import tomli",
+      "",
+      "PRICES = tomli.loads(Path(\"prices.toml\").read_text())"
+    ],
+    "test_price.py": [
+      "import price",
+      "",
+      "",
+      "def test_price(mocker):",
+      "    mocker.patch.dict(price.PRICES, tea=4)",
+      "    assert price.PRICES[\"tea\"] == 4"
+    ]
+  },
+  "first": {
+    "requirements.txt": ["", "# tests", "pytest"],
+    "price.py": [
+      "import tomllib",
+      "from pathlib import Path",
+      "",
+      "PRICES = tomllib.loads(Path(\"prices.toml\").read_text())"
+    ]
+  },
+  "second": {
+    "test_file.py": [
+      "from pathlib import Path",
+      "",
+      "import tomli",
+      "",
+      "",
+      "def test_file():",
+      "    assert tomli.loads(Path(\"prices.toml\").read_text()) == {\"tea\": 3}"
+    ]
+  },
+  "repair": {"requirements.txt": ["tomli", "", "# tests", "pytest", "tomli"]},
+  "setup": [["uv", "pip", "install", "-q", "-r", "requirements.txt", "pytest-mock"]],
+  "command": ["python", "-m", "pytest", "-q"]
+}
