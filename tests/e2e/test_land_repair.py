@@ -354,7 +354,7 @@ def test_no_repair_says_why_and_the_recipe_is_the_same_for_every_crew(shop: Shop
     state, = shop.root.glob(".constructicon/land/*")
     journal = SqliteJournal(state / "repair.db")
     runs = [run.run_id for run in journal.run_records()]
-    recorded = {Constructicon(journal=journal).manifest_for_run(run).source_graph.model_dump_json()
+    recorded = {Constructicon(journal=journal).manifest_for_run(run).model_dump_json()
                 for run in runs}
     assert len(runs) == 5 and len(recorded) == 1
     kept = str([journal.checkpoint(run, event.path) for run in runs
