@@ -128,18 +128,21 @@ def missing(doubts: Mapping[Part, Was], alone: Ran, ok: bool, ran: Ran) -> set[s
 def hidden(side: Mapping[str, str], before: Mapping[str, str], merge: Mapping[str, str],
            ran: Ran) -> set[str]:
     """The tests of a side that the merge has before another one with the same name. When both sides
-    add one, Git can keep both. Then Python has only the last one."""
+    add one, Git can keep both. Then Python has only the last one. Nobody knows if one in an ``if``
+    is there, so that hides nothing."""
     tests = {(file, name) for word in ("passed", "left") for file, name, _ in _tests(ran, word)}
     found = set[str]()
     for file, text in side.items():
         there = _named(merge.get(file, ""))
         if len(there) == len(dict(there)):
             continue
-        its = _named(text)
-        old, often, last = {*_named(before.get(file, ""))}, Counter(n for n, _ in its), dict(there)
+        its, always = _named(text), {*_named(merge.get(file, ""), False)}
+        at = {each: place for place, each in enumerate(there)}
+        old, often = {*_named(before.get(file, ""))}, Counter(name for name, _ in its)
         found |= {f"{file}::{name.replace('.', '::')}" for name, code in its if (
             (fold(file), name) in tests and often[name] == 1 and (name, code) not in old
-            and (name, code) in there and last[name] != code)}
+            and (name, code) in at and any(
+                each[0] == name and at[each] > at[name, code] for each in always))}
     return found
 
 
@@ -173,9 +176,10 @@ def _parts(source: str) -> dict[str, str]:
 
 
 @functools.lru_cache(1024)
-def _named(source: str) -> tuple[tuple[str, str], ...]:
+def _named(source: str, everywhere: bool = True) -> tuple[tuple[str, str], ...]:
     """The name of each function and method, and its code without that. A list in the file that a
-    decorator names belongs to it. Of a class there is what comes before its body."""
+    decorator names belongs to it. Of a class there is what comes before its body. Not everywhere
+    is without those that are in another statement, such as an ``if``."""
     body = _tree(source).body
     values = {target.id: ast.dump(node.value) for node in body if isinstance(node, ast.Assign)
               for target in node.targets if isinstance(target, ast.Name)}
@@ -191,7 +195,7 @@ def _named(source: str) -> tuple[tuple[str, str], ...]:
                 yield f"{before}{node.name}.", "".join(map(ast.dump, (
                     *node.bases, *node.keywords, *node.decorator_list)))
                 yield from inside(node.body, f"{before}{node.name}.")
-            elif isinstance(node, (ast.stmt, ast.excepthandler, ast.match_case)):
+            elif everywhere and isinstance(node, (ast.stmt, ast.excepthandler, ast.match_case)):
                 yield from inside(ast.iter_child_nodes(node), before)
 
     return tuple(inside(body, ""))
