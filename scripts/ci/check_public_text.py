@@ -6,15 +6,15 @@ Run by ``.github/workflows/public-text.yml`` from the default branch only:
   (commit comments raise no workflow event; only the sweep sees them);
 - ``sweep`` (hourly) scans everything updated since its cursor, less an
   overlap: every commit a branch update exposed, with its own diff (including
-  squash and merge messages), every tag, commit comments, issue and
+  squash and merge messages), every tag and proof, commit comments, issue and
   pull-request titles and bodies, issue comments, reviews, review dismissals,
   review comments, and every commit of an updated pull request with its own
   diff. It also covers text that no event reaches, such as reviews and
   anything posted with ``GITHUB_TOKEN``. A delayed or dropped schedule widens
   the next window; it never skips one.
 - ``sweep --since TIME --all-history`` is a manual backfill, run locally with
-  a personal token; it reads all reachable branch and tag history without a
-  commit-date filter, plus both endpoints of destructive branch updates
+  a personal token; it reads all reachable branch, tag and proof history
+  without a commit-date filter, plus both endpoints of destructive branch updates
   selected by TIME. TIME still selects activity and non-Git text. Without
   ``--all-history``, ``--since`` selects the normal sweep's time window.
 
@@ -67,7 +67,8 @@ only, so tags are scanned in full on every sweep: each name, each annotated
 tag's own name, message and tagger, and every commit a tag reaches that the
 default branch does not. Every existing tag is also an unconditional finding
 reported by digest, supporting the repository's tag restriction. A tag naming
-anything but a commit fails the run. A pull request's commits are all scanned
+anything but a commit fails the run. Every proof (``refs/proofs/``) is read the
+same way, but is no finding in itself. A pull request's commits are all scanned
 whenever it is updated. Commit comments
 cannot be filtered by the API, so all of them are listed each sweep, within the
 page bound.
@@ -482,6 +483,30 @@ def pushed(github: GitHub, since_time: datetime, now: datetime, default: str,
             yield from _unseen(github, github.pages(f"commits?sha={after}"), "branch", seen)
 
 
+def _reached(github: GitHub, named: dict, kind: str, ident: str, default: str,
+             seen: set[str], all_history: bool) -> Iterator[Item]:
+    """What a tag or proof names: each annotated tag's own name, message and
+    tagger, then every commit it reaches that the default branch does not. It
+    must end at a commit, after at most ``MAX_TAG_DEPTH`` annotated tags."""
+    for _ in range(MAX_TAG_DEPTH):
+        if named.get("type") != "tag":
+            break
+        annotated = github.get(f"git/tags/{_sha(named.get('sha'))}")
+        assert isinstance(annotated, dict)
+        tagger = annotated.get("tagger") or {}
+        # The object's own name can differ from the ref's: scan it too.
+        yield f"{kind} message", ident, "\n".join([
+            str(annotated.get("tag") or ""), str(annotated.get("message") or ""),
+            f"{tagger.get('name', '')} {tagger.get('email', '')}"])
+        named = annotated.get("object") or {}
+    if named.get("type") != "commit":
+        raise Incomplete(f"a {kind} names something other than a commit")
+    head = _sha(named.get("sha"))
+    commits = (github.pages(f"commits?sha={head}") if all_history
+               else compared(github, default, head))
+    yield from _unseen(github, commits, kind, seen)
+
+
 def tagged(github: GitHub, default: str, seen: set[str],
            all_history: bool = False) -> Iterator[Item]:
     """Every tag, in full: its name, each annotated tag's message and tagger,
@@ -496,23 +521,22 @@ def tagged(github: GitHub, default: str, seen: set[str],
         yield "tag name", _digest(name), name
         target = github.get(f"git/ref/tags/{urllib.parse.quote(name)}")
         named = (target.get("object") if isinstance(target, dict) else None) or {}
-        for _ in range(MAX_TAG_DEPTH):
-            if named.get("type") != "tag":
-                break
-            annotated = github.get(f"git/tags/{_sha(named.get('sha'))}")
-            assert isinstance(annotated, dict)
-            tagger = annotated.get("tagger") or {}
-            # The object's own name can differ from the ref's: scan it too.
-            yield "tag message", _digest(name), "\n".join([
-                str(annotated.get("tag") or ""), str(annotated.get("message") or ""),
-                f"{tagger.get('name', '')} {tagger.get('email', '')}"])
-            named = annotated.get("object") or {}
-        if named.get("type") != "commit":
-            raise Incomplete("a tag names something other than a commit")
-        head = _sha(named.get("sha"))
-        commits = (github.pages(f"commits?sha={head}") if all_history
-                   else compared(github, default, head))
-        yield from _unseen(github, commits, "tag", seen)
+        yield from _reached(github, named, "tag", _digest(name), default, seen, all_history)
+
+
+def proved(github: GitHub, default: str, seen: set[str],
+           all_history: bool = False) -> Iterator[Item]:
+    """Every ``refs/proofs/`` reference, read in full as a tag is: its name and
+    what it names. A proof is no finding in itself: only tags are restricted."""
+    # This listing ignores paging and returns everything at once.
+    proofs = github.get("git/matching-refs/proofs/")
+    if not isinstance(proofs, list):
+        raise Incomplete("the proof listing is not complete")
+    for proof in proofs:
+        name = str(proof.get("ref", "")).removeprefix("refs/proofs/")
+        yield "proof name", _digest(name), name
+        yield from _reached(github, proof.get("object") or {}, "proof", _digest(name),
+                            default, seen, all_history)
 
 
 def sweep(github: GitHub, since_time: datetime, now: datetime | None = None,
@@ -553,6 +577,9 @@ def sweep(github: GitHub, since_time: datetime, now: datetime | None = None,
     def tags() -> Iterator[Item]:
         yield from tagged(github, default(), seen, all_history)
 
+    def proofs() -> Iterator[Item]:
+        yield from proved(github, default(), seen, all_history)
+
     def commit_comments() -> Iterator[Item]:
         for comment in github.pages("comments"):
             if str(comment.get("updated_at", "")) >= since:
@@ -586,7 +613,7 @@ def sweep(github: GitHub, since_time: datetime, now: datetime | None = None,
     # for as long as it lasts. The first failure then fails the sweep. A stop
     # (``Cancelled``) is not an ``Exception``: it ends the sweep at once.
     failures: list[Exception] = []
-    for surface in (branches, updates, tags, commit_comments, issues, issue_comments,
+    for surface in (branches, updates, tags, proofs, commit_comments, issues, issue_comments,
                     review_comments):
         try:
             yield from surface()

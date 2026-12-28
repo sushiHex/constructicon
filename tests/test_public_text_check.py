@@ -32,8 +32,9 @@ class Response(io.BytesIO):
         self.headers = {"Link": link} if link else {}
 
 
-# The repository and an empty activity listing, unless a test routes its own.
-DEFAULT_ROUTES = {"": {"default_branch": "main"}, "activity": {"linked": [[]]}}
+# The repository, an empty activity listing and no proofs, unless a test routes its own.
+DEFAULT_ROUTES = {"": {"default_branch": "main"}, "activity": {"linked": [[]]},
+                  "git/matching-refs/proofs/": []}
 
 
 class FakeAPI:
@@ -633,6 +634,78 @@ def test_every_tag_is_scanned_in_full():
                      ("existing tag", digest("signed")), ("tag message", digest("signed")),
                      ("existing tag", digest("renamed")), ("tag message", digest("renamed"))]
     assert "tags?per_page=100&page=1" in api.seen
+
+
+def proof(name: str, kind: str, sha: str) -> dict:
+    return {"ref": f"refs/proofs/{name}", "object": {"type": kind, "sha": sha}}
+
+
+def test_a_clean_proof_is_no_finding():
+    found, api = swept({
+        "git/matching-refs/proofs/": [proof(X, "tag", "5" * 40)],
+        f"git/tags/{'5' * 40}": {"tag": "proof", "message": "clean",
+                                 "object": {"type": "commit", "sha": X}},
+        f"compare/main...{X}": comparison(),
+    })
+    assert found == []
+    assert "git/matching-refs/proofs/" in api.seen
+    assert f"git/tags/{'5' * 40}" in api.seen
+    assert not any(path.startswith("git/ref/") for path in api.seen)
+
+
+def test_every_proof_is_scanned_in_full():
+    """A proof's reference name, its tag object and each commit only it reaches."""
+    leaky_name = f"rel-{SECRET}"
+    found, _ = swept({
+        "git/matching-refs/proofs/": [proof(leaky_name, "commit", Y),
+                                      proof(P, "tag", "5" * 40),
+                                      proof(Q, "tag", "7" * 40),
+                                      proof("8" * 40, "tag", "9" * 40)],
+        f"git/tags/{'5' * 40}": {"tag": "clean", "message": f"release {LEAK}",
+                                 "object": {"type": "commit", "sha": Q}},
+        f"git/tags/{'7' * 40}": {"tag": f"internal-{SECRET}", "message": "clean",
+                                 "object": {"type": "commit", "sha": X}},
+        f"git/tags/{'9' * 40}": {"tag": "clean", "message": "clean",
+                                 "tagger": {"name": "t", "email": f"{SECRET}@test.invalid"},
+                                 "object": {"type": "commit", "sha": Q}},
+        f"compare/main...{Y}": comparison(),
+        f"compare/main...{Q}": comparison(),
+        f"compare/main...{X}": comparison(X),
+        **leaky_commit(X),
+    })
+
+    def digest(name: str) -> str:
+        return hashlib.sha256(name.encode()).hexdigest()[:12]
+
+    assert found == [("proof name", digest(leaky_name)), ("proof message", digest(P)),
+                     ("proof message", digest(Q)), ("proof file", X[:12]),
+                     ("proof message", digest("8" * 40))]
+
+
+def test_a_proof_listing_that_is_not_a_list_fails_closed(tmp_path, monkeypatch, capsys):
+    status, out, _ = run(tmp_path, monkeypatch, capsys,
+                         ["sweep", "--since", "2026-10-16T00:00:00Z"],
+                         {"git/matching-refs/proofs/": {}})
+    assert status == 1 and "public text check incomplete (Incomplete)" in out
+
+
+def test_a_proof_that_names_a_blob_fails_closed(tmp_path, monkeypatch, capsys):
+    routes = {"git/matching-refs/proofs/": [proof(X, "blob", "6" * 40)],
+              # Comparable if accepted: only the refusal itself fails it.
+              f"compare/main...{'6' * 40}": comparison()}
+    status, out, _ = run(tmp_path, monkeypatch, capsys,
+                         ["sweep", "--since", "2026-10-16T00:00:00Z"], routes)
+    assert status == 1 and "public text check incomplete (Incomplete)" in out
+
+
+def test_all_history_lists_the_full_history_of_a_proof(tmp_path, monkeypatch, capsys):
+    routes = {"git/matching-refs/proofs/": [proof(X, "commit", X)],
+              "commits": [merge_commit(P, "old")], f"commits/{P}": {"files": []}}
+    status, out, api = run(tmp_path, monkeypatch, capsys,
+                           ["sweep", "--since", "2026-10-16T00:00:00Z", "--all-history"], routes)
+    assert status == 0 and "::error::" not in out
+    assert f"commits?sha={X}&per_page=100&page=1" in api.seen
+    assert not any(path.startswith("compare/") for path in api.seen)
 
 
 def missing(status=404):
