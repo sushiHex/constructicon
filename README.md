@@ -256,24 +256,29 @@ its own, a test that needed the Python of one computer, and others for gaps that
 
 ## Show in every clone what was tested
 
-Each landing leaves a proof in your repository: a Git tag under `refs/proofs/` that names the
-landed commit. It has your command, the last line that it printed, and how its environment was
-made, with the packages. Folders of your computer are left out, but one with a space in its name
+Each landing leaves a proof in your repository: a commit under `refs/proofs/` on top of the landed
+one, with the same files. It has your command, the last line that it printed, and how its environment
+was made, with the packages. Folders of your computer are left out, but one with a space in its name
 can keep a part of that. The command and that line can have anything else in them too, so look at
 the proofs before you push them the first time. The push also publishes the landed commits
 themselves, even those that wait or were dropped:
 
 ```bash
-git for-each-ref --format="%(refname) %(contents)" refs/proofs
-git push origin 'refs/proofs/*:refs/proofs/*'
+git for-each-ref --format="%(parent) %(contents)" refs/proofs/v2
+git push origin 'refs/proofs/v2/*:refs/proofs/v2/*'
 ```
 
-In another clone, `git fetch origin 'refs/proofs/*:refs/proofs/*'` gets them. When Git refuses the
-push, fetch first. Then `constructicon-land --list` works there without a network. It shows the
-landings, and says of the newest commit of `main` that a proof names exactly this commit, or only
-another one with the same files, as after a squash, or neither. Neither does not mean that it is
-bad: nothing here shows that it was tested. A proof is a record and not a signature. Everybody who
-can push to your repository can write one.
+This gets them in another clone:
+
+```bash
+git fetch --no-prune origin 'refs/proofs/v2/*:refs/proofs/v2/*'
+```
+
+Then `constructicon-land --list` works there without a network. It shows the landings, and says of
+the newest commit of `main` that a proof names exactly this commit, or only another one with the
+same files, as after a squash, or neither. Neither does not mean that it is bad: nothing here shows
+that it was tested. A proof is a record and not a signature. Everybody who can push to your
+repository can write one.
 
 ## What it does and does not do
 

@@ -16,6 +16,46 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## A proof is a commit, and anyone can fetch ours from GitHub (#662)
+
+- The first push of our own proofs failed. GitHub takes only commits outside of branches and tags,
+  and a proof was a tag object under `refs/proofs/`. So the line of the README never worked there.
+  The tests push to a local repository, which takes everything. One of them refuses it now, too.
+- Now a proof is a commit on top of the landed one, with the same files and the same text. Its name
+  is its own id, `refs/proofs/v2/<id>`, so two proofs of one landing never meet, and nothing has to
+  compare dates. `--list` reads only one that has its own name, one parent, the files of that
+  parent, and a landing as its parent. The older tags are not read. The journal still has those
+  landings.
+- Not solved: the merge commit of a landing has a fixed date, so that the same merge has the same
+  name everywhere. Git trusts dates, so `git log main..branch` can show commits that `main` has. We
+  saw that for a landed repair in this repository. `--repair` asks Git the same question before it
+  says that the name of a repair is taken.
+
+## What an objector is worth: it can advise, and must not decide (#662, #658)
+
+- An experiment, with no change of the product. Sol and Sonnet each wrote one test against twenty
+  repairs: ten good ones, and the same ten with a fault. Nine faults were planted, and the one of
+  #658 is what a review had found. The models saw the report and the project with the repair, and
+  nothing that says which is which. We had called the good ones good, so Astra judged each alarm on
+  them, without the names of the models.
+
+  | | Sol | Sonnet |
+  | --- | --- | --- |
+  | faults caught, of 10 | 8 | 7 |
+  | alarms on the 10 good repairs | 7 | 6 |
+  | of these: real, real but rare, open | 3, 2, 2 | 4, 1, 1 |
+  | time for each look | 363 s | 52 s |
+
+  Neither caught the fault of #658. One look of Sol at a good repair read the main checkout, so it
+  does not count. No alarm is known to be false. One of the open ones comes from our setup, which
+  left a file of the repair out.
+- A rule that holds a landing for a test that passed before the repair and fails after it would have
+  held 3 of the 20 looks at a fault, and 3 of the 20 at a good repair. So this is no gate.
+- What the alarms found, and is still there: a helper of a crew that has a session of its own outlives
+  the crew. One bad byte spoils the whole output of a check when the locale is not UTF-8. After
+  Ctrl+C at one moment, a wheel of the M8 controller stays empty. The traceback of #658 is known. The
+  missing reason with a tox that packages the project is corrected in #687.
+
 ## Several reports at once, and a word in a comment holds no repair (#662)
 
 - `--repair` and `--fix` hold a repair for a person when a changed line looks like one of a test. A
