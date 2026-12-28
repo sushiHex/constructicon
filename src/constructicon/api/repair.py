@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
-import itertools
 import json
 import os
 import re
@@ -83,6 +82,8 @@ TESTED = re.compile(
     r"^[-+ ][ \t]*((describe|it|test|TEST\w*)(\.\w+)*\s*[(\"'`]|[^\w\n]*>>>|"
     r"(async )?def test[_A-Z]|#\[([\w:]*test|cfg\(test|should_panic|ignore).*\n[-+ ]|"
     r"[\[@](\w*Test|Fact|Theory)\b|func .*\btesting\.[TBF]\b)")
+# A comment of Python, which tests nothing. After a # in a string comes a quote, or no code.
+COMMENT = re.compile(r"""(?m)#[^\n"']*$""")
 # How a landing speaks of itself, at the end of a line.
 SAME = re.compile(r"(?i)(type|with) the same command( with --why after the branch)?( again)?\.?$")
 
@@ -110,6 +111,7 @@ class Work(BaseModel, frozen=True):
     test: str = ""  # The crew that writes a test of it.
     refusal: str = ""
     shifts: tuple[Shift, ...] = ()  # Of each crew that worked.
+    waited: float = 0.0  # Seconds, for the landings of others.
     printed: str = ""
     code: int | None = None  # The exit code, when nothing more is to do.
 
@@ -122,20 +124,23 @@ class Work(BaseModel, frozen=True):
         onto = () if self.onto == "main" else ("--onto", self.onto)
         return land._typed("constructicon-land", name, *options, *onto, "--", *self.check)
 
-    def land(self, name: str, *options: str) -> tuple[int, str]:
+    def land(self, name: str, *options: str) -> tuple[Work, int, str]:
         """Type the ordinary command. Its tests see the environment, so that is as it was."""
         process = subprocess.Popen(
             [sys.executable, "-X", "utf8", "-P", "-m", "constructicon.api.land", self.commit,
              *options, "--onto", self.onto, "--", *self.check],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-        said = ""
+        said, waited, waits = "", self.waited, 0.0
         try:
             for line in process.stdout or ():
+                waited, waits = waited + (time.monotonic() - waits if waits else 0.0), 0.0
                 # The name can be of a new commit soon, and people want to read it. The same
                 # command would have a crew.
                 text = SAME.sub(lambda same: f"{same[1]}: " + self.typed(
                     name, *["--why"] * bool(same[2])), _text(line).replace(self.commit, name))
                 print(text, end="", flush=True)
+                if text.strip() == land.WAITS:  # Until it says something else.
+                    waits = time.monotonic()
                 # The time is no reason, and with it no two refusals would be the same.
                 if not land.TOOK.fullmatch(text):
                     said += text
@@ -152,7 +157,7 @@ class Work(BaseModel, frozen=True):
         if code not in (0, 2) and (code != 1 or not re.search(r"\nTo go on, | too:\n", said)):
             print(f"\nThe landing died with exit code {code}. Nothing was decided.")
             code = 2
-        return code, said
+        return self.model_copy(update={"waited": waited}), code, said
 
 
 @task("repair/mend", output="mended")
@@ -168,7 +173,7 @@ async def mend(
 
     if work.code is not None:  # No test shows a fault.
         return work
-    with _room(Path(work.state)) as place:
+    with land._room(Path(work.state)) as place:
         authority = git.GitAuthority(Path(work.state, "authority.git"), place)
         prepared = authority.prepare_merge(GitSha(work.commit), f"refs/heads/{work.onto}")
         if not isinstance(prepared, git.PreparedMerge):
@@ -219,7 +224,7 @@ async def judge(
     """Land the repair as any other branch. When it is refused, say whether a crew tries again."""
     if mended.code is not None:
         return {"work": mended, "again": False}
-    code, said = mended.land(mended.name)
+    mended, code, said = mended.land(mended.name)
     # A loop that ends while it wants to go on has no output.
     again = code == 1 and ctx.path.iterations[-1].index + 1 < ROUNDS
     if code == 0:
@@ -255,17 +260,6 @@ def _at_work(state: Path, run_id: RunId) -> Iterator[None]:
     finally:
         with contextlib.suppress(OSError):  # A reader can have it open.
             path.unlink()
-
-
-@contextlib.contextmanager
-def _room(state: Path) -> Iterator[Path]:
-    """A folder of its own for each crew at work, so that it can go away as a whole."""
-    for number in itertools.count(1):
-        if held := git.lock_file(state / f"repair-{number}.lock"):
-            name = f"{state.name}-repair" + f"-{number}" * (number > 1)
-            with held, land._place(state.with_name(name)) as place:
-                yield place
-            return
 
 
 def _shift(seconds: float, printed: str) -> Shift:
@@ -384,6 +378,11 @@ def _words(text: str) -> set[str]:  # One such as check+gate is one.
         r"""[\s/\\.,:;=!?*$&|()<>{}\[\]"'`]+""", text.lower())} - {""}
 
 
+def tested(path: PurePosixPath, lines: str) -> bool:
+    """If this change of a file looks like one of a test in it."""
+    return bool(TESTED.search(COMMENT.sub("", lines) if path.suffix == ".py" else lines))
+
+
 def _judges(changed: Iterable[str], check: tuple[str, ...], lines: Callable[[str], str],
             tests: Collection[str] = ()) -> Iterator[str]:
     """The changed files that can decide whether a merge passes, as far as this can tell."""
@@ -394,7 +393,7 @@ def _judges(changed: Iterable[str], check: tuple[str, ...], lines: Callable[[str
                    "looks like a test or a setting" if any(map(JUDGE.search, path.parts)) else
                    "is named by your command" if set() < _words(module) <= words else
                    "came with the new test" if str(path) in tests else
-                   "has a change that looks like one of a test" if TESTED.search(lines(str(path)))
+                   "has a change that looks like one of a test" if tested(path, lines(str(path)))
                    else ""):
             yield f"{path} {why}"
 
@@ -423,7 +422,7 @@ def run(branch: str, onto: str, check: tuple[str, ...], crew: str) -> int:
 def _refused(work: Work) -> Work:
     """Land the branch. When it is refused, make the name of the repair free."""
     repo = Path(work.repo)
-    code, said = work.land(work.branch)
+    _, code, said = work.land(work.branch)  # The recipe has not begun, so its time has not.
     if code == 1 and (old := land._refs(repo, f"refs/heads/{work.name}")):
         names = [name.removeprefix("refs/heads/") for name in old]
         if land._git(repo, "rev-list", "-1", *old, "--not", *land._refs(

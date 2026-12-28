@@ -16,6 +16,31 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Several reports at once, and a word in a comment holds no repair (#662)
+
+- `--repair` and `--fix` hold a repair for a person when a changed line looks like one of a test. A
+  comment of Python that speaks of `pytest` counted as such a line. It does not count now. Imports,
+  decorators and commands still do. Both repairs that the last wave held for this land in a replay.
+  In 3,721 program changes of six projects the rule held 483 and holds 477, and in all six the word
+  is only in a comment.
+- The search of `--why`, with which `--fix` begins and ends, held the lane. So a second `--fix` waited
+  for all of the first. Now each search works in a room of its own, on the commits that it began
+  with, and only landings wait for each other. The page shows that wait apart.
+- The same six reports, with crews and commands that wait a tenth of the recorded time:
+
+  | Tests | One after another, before | Side by side, before | Side by side, now |
+  | --- | --- | --- | --- |
+  | a small test for each report | 559 s | 452 s | 202 s |
+  | the real tests, on a busy computer | 2,036 s | not finished | 580 s |
+
+  All six landed in each complete run.
+- Git may tidy up while a search works, and would delete commits that no branch has after two weeks,
+  or at once if the settings say so. The landing command always keeps them two weeks. The test for this
+  first passed without that too, because Git never tidied up in it. Now it fails without it.
+- Not solved, and older: after a hard kill of a search, the next command can use the same room while
+  a test of the dead one still works there. And a merge that a crew begins can read the attributes
+  of another target branch, if somebody lands on that one in the same moment.
+
 ## The hourly scan for private text reads the proofs (#662)
 
 - A landing leaves a proof under `refs/proofs/`. To publish one also publishes its text and the commits
@@ -51,8 +76,9 @@ contains the original freeze cited in the revision-unit decision.
   | no reason with tox | Sol, Sonnet | held | 158 s | 503 000, 5 700 |
   | `PYTEST_ADDOPTS` names the own folder | Opus, Opus | held | 101 s | 674 000, 10 300 |
 
-- One run for each pair says little about the models. The user's own command took most of the time of
-  each run, not the crews. A first run for #658 proved nothing, because its command named tests that
+- One run for each pair says little about the models. The crews took 23% of the time of the six runs.
+  The rest was the tests, and waiting for the other runs. (This said before that the tests took most
+  of it, which nobody had measured.) A first run for #658 proved nothing, because its command named tests that
   could not run on that computer.
 - Not solved: `test_old = pytest.mark.skip(test_old)` below an old test is no mark on it, so a crew
   that writes tests can still turn one off in that way. And when the part of the run host that looks

@@ -10,8 +10,10 @@ import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +21,7 @@ import pytest
 
 from constructicon.api import land, land_page
 from constructicon.api.fix import _more
-from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, Shift, _judges, _shift
+from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, Shift, Work, _judges, _shift
 from constructicon.api.system import Constructicon
 from constructicon.substrate.git.authority import lock_file
 from constructicon.substrate.journal.sqlite import SqliteJournal
@@ -535,16 +537,17 @@ else:
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows sends Ctrl+C to a whole console")
 @pytest.mark.parametrize(("sent", "works"), [
-    ("SIGINT", "tester"), ("SIGTERM", "tester"), ("SIGHUP", "coffee")])
+    ("SIGINT", "tester"), ("SIGTERM", "tester"), ("SIGTERM", "search"), ("SIGHUP", "coffee")])
 def test_an_interrupted_fix_leaves_nobody_at_work(shop: Shop, sent: str, works: str) -> None:
     beats = shop.root / "beats"
     beat = (f"for _ in range(0 if os.path.exists(r'{beats}') else 80):\n"
             f"  open(r'{beats}', 'a').write('.')\n  time.sleep(.05)\n")
-    argv = *two(shop, "coffee", beat * (works == "tester") + SHOWS,
-                beat * (works == "coffee") + PAYS), "--", *CHECK
+    argv = *two(shop, "coffee", beat * (works == "tester") + SHOWS + (
+        f"write('test_beat.py', {'import os, time' + chr(10) + beat!r})\n" * (works == "search")),
+        beat * (works == "coffee") + PAYS), "--", *CHECK
     said, then = interrupt(shop, argv, beats, sent)
     made = shop.git("for-each-ref", "--format=%(refname:short)", "refs/heads").split()
-    if works == "tester":
+    if works != "coffee":
         assert made == ["basket", "cents", "main"] and then == " the same command again.", said
     else:
         argv = "coffee", *argv[5:]  # The test is there, so only the repair is left.
@@ -620,6 +623,37 @@ def test_a_crew_cannot_add_a_skip_mark_to_an_existing_test(shop: Shop) -> None:
     assert any(name in reason and "mark" in reason.lower() for reason in refusals), refusals
 
 
+def test_the_wait_for_another_landing_counts_for_itself(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name, value in shop.env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(shop.repo)
+    shop.branch("mine", {"mine.py": ""})
+    repo, _, state = land._places()
+    state.mkdir(parents=True)
+    lane = lock_file(state / "lane.lock")
+    assert lane
+
+    def other() -> None:
+        while not land._waits(state):
+            time.sleep(0.05)
+        time.sleep(2)
+        lane.close()
+
+    thread = threading.Thread(target=other)
+    thread.start()
+    work, code, said = Work(
+        repo=str(repo), state=str(state), branch="mine", onto="main", check=FITS, crew="",
+        commit=shop.git("rev-parse", "mine")).land("mine")
+    thread.join()
+    assert code == 0 and land.WAITS in said and 1.5 < work.waited < 60, said
+    assert work.land("mine")[0].waited == work.waited
+    shown = land.Repair("mine", datetime.now(), True, 100, 40, (Shift(seconds=10).model_dump(),))
+    assert shown.used == ("10 s for 1 crew, 50 s for what tests their work, 40 s of waiting for "
+                          "other landings")
+
+
 @pytest.mark.parametrize("spent", [
     {}, {"command": 0.01}, {"files": 0.2, "command": 0.04}, {"environment": 75, "command": 0.1},
     {"command": 7300, "files": 1}, {"more": 12, "runs": 2, "command": 6}, {"more": 9, "runs": 1},
@@ -685,6 +719,12 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
         "check_tea.py": ("def test_tea():\n    x = 1\n    same(tea, 3)\n", "3", "4"),
         "raises.py": ("def no(f):\n    with pytest.raises(E):\n        f()\n",
                       "    with pytest.raises(E):\n        f()\n", "    f()\n"),
+        "mark.py": ("x = load('#', pytest.param(3))  # Three.\n", "3)", "4)"),
+        "quote.py": ("x = 'it\\'s # 1', [\"pytest\", 3]\n", "3", "4"),
+        "open.py": ("x = \"\"\"It's # 1\"\"\", pytest.param(3)\n", "3", "4"),
+        "close.py": ("x = \"\"\"\n# 1\"\"\", pytest.param(3)\n", "3", "4"),
+        "inner.py": ("x = f\"{f(\"#\", pytest.param(3))}\"  # Three.\n", "3)", "4)"),
+        "goes_on.py": ("x = \"1 \\\n# 2\", pytest.param(3)\n", "3", "4"),
         "qa/price.py": ("x = 1\nassert price('tea') == 3\n", "3", "4"),
         "a.cs": ("class A {\n  [Test]\n  void Tea() {\n    Same(3);\n  }\n}\n", "3", "4"),
         "a.cc": ("TEST_F(Shop, Tea) {\n  same(tea, 3);\n}\n", "3", "4")}
@@ -694,6 +734,8 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
         "words.py": ("# What the test wants.\nlatest = contest(3)\ntest = load(3)\n", "3", "4"),
         "above.py": ("def tea():\n    assert ok\n    return 3\n\n\ndef test_it():\n    x()\n",
                      "3", "4"),
+        "says.py": ("x = '#', 3  # An assert of pytest wants 3.\n# Then pytest ends.\n", "3", "4"),
+        "said.py": ("x = '#'  # 3 for pytest\n# >>> 3\n", "3", "4"),
         "shift.js": ("function n(a) {\n  // Test for 3.\n  return /3/.test(a) && a >>> 3\n}\n",
                      "3", "4"),
         "a.tsx": ("const a = () =>\n  <b data-test=\"3\">tea</b>\n", "3", "4")}

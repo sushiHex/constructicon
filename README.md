@@ -201,7 +201,7 @@ from the network. When nobody rewrites it any more, it says so.
 When a branch is refused, `constructicon-land my-branch --why -- pytest` looks for the change
 that it fails with. It tests the branch with some of the others at a time. It names a change only
 when the whole merge fails twice, and passes without that change. It lands nothing. It runs your
-command at most 30 times, fewer for few changes, and no other landing can work meanwhile. The exit
+command at most 30 times, fewer for few changes, and other landings need not wait for it. The exit
 code is 1 when it names a change or the branch fails alone, 0 when the whole merge passes now,
 and 2 when nothing is proven. The answer is right only if your command always gives the same
 result.
@@ -230,6 +230,8 @@ test, which is also in `fix-tea`, and one for each round of the repair. If this 
 test, a person looks first. All this proves that your command failed with the test and passes now,
 not that the test shows the fault you meant: read it before you take it. Both crews do what the
 report says, so read one from a stranger first.
+For several reports, start one such command for each at the same time. The crews and the runs that
+prove a test work side by side, and only the landings wait for each other.
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
