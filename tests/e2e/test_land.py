@@ -1709,6 +1709,7 @@ def test_others_land_and_drop_while_a_search_works(shop: Shop) -> None:
     alone = shop.typed(*search)
     assert alone.returncode == 1 and "without change 1\n" in alone.stdout, alone.stdout
     authority, = shop.root.glob(".constructicon/land/*/authority.git")
+    shop.git("repack", "-q", "-d", cwd=authority)  # Git tidies up with the second pack.
     for name, value in (("fetch.unpackLimit", "1"), ("gc.autoPackLimit", "1"),
                         ("gc.autoDetach", "false"), ("gc.pruneExpire", "now")):
         shop.git("config", name, value, cwd=authority)
