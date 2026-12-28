@@ -360,10 +360,11 @@ def _working_copies(merge: Path, shares_history: Callable[[Path], bool]) -> Call
 
 def _refuse_working_copy(part: str, is_ours: Callable[[Path], bool],
                          source: str = "the command") -> None:
-    place = Path(part.rpartition("=")[2])  # As in --rootdir=<folder>.
-    if place.is_absolute() and is_ours(place):
-        raise Unprovable(f"{source} names a working copy in {part[:200]!r}. Write the path "
-                         "from the top of the repository, and the merge's own is used")
+    for at in range(part.count("=") + 1):  # As in --rootdir=<folder>, which can have one too.
+        place = Path(part.split("=", at)[-1])
+        if place.is_absolute() and is_ours(place):
+            raise Unprovable(f"{source} names a working copy in {part[:200]!r}. Write the path "
+                             "from the top of the repository, and the merge's own is used")
 
 
 def build(python: Path, merge: Path, folder: Path, *,

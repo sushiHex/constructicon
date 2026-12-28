@@ -125,7 +125,8 @@ def reason(detail: str) -> str:
     lines = [line.strip() for line in detail.splitlines() if line.strip()] or [""]
     # Not a time of day, not a headline of pytest, and not what tox says of an environment.
     return [*lines[-1:], *(line for line in lines if re.search(
-        r"^(?![!=]|\S+: (?:exit -?\d+ \(|FAIL code |OK \()).*[^\d\s]:\s*\S", line))][-1]
+        r"^(?![!=]|\S+: (exit -?\d+|FAIL code -?\d+|OK) \([\d.]+[^ ]* seconds\))"
+        r".*[^\d\s]:\s*\S", line))][-1]
 
 
 class GateRunner:

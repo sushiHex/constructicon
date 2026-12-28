@@ -330,6 +330,19 @@ def test_a_command_may_not_keep_a_path_into_the_callers_environment(world: World
         assert "the command names the caller's environment" in result.detail
 
 
+def test_a_folder_with_an_equals_sign_is_a_working_copy_too(world: World) -> None:
+    copy = world.root / "a=b" / "shop"
+    copy.parent.mkdir()
+    world._git("worktree", "add", "-q", "--detach", copy.as_posix(), cwd=world.checkout)
+    for word in ("--rootdir={}", "{}/tests", "--override-ini=cache_dir={}/c"):
+        result = world.only({SOURCE: BROKEN}, world.python, "-c", "", word.format(copy.as_posix()))
+        assert result.status == "infrastructure_error", result
+        assert "names a working copy" in result.detail
+    elsewhere = (world.root / "x=y" / "shop").as_posix()
+    result = world.only({SOURCE: BETTER}, world.python, "-c", "", f"--rootdir={elsewhere}")
+    assert result.status == "passed", result.detail
+
+
 @pytest.mark.parametrize("options", ["--rootdir={0} -c {0}/pyproject.toml", "{0}/tests"],
                          ids=["settings", "tests"])
 def test_pytest_addopts_may_not_name_a_working_copy(
@@ -689,3 +702,9 @@ def test_reason_includes_the_exception_from_the_pytest_summary() -> None:
         "  py: FAIL code 1 (0.47=setup[0.16]+cmd[0.31] seconds)\n"
         "  evaluation failed :( (0.52 seconds)\n"
     )
+
+
+@pytest.mark.parametrize("why", [
+    "ToolError: FAIL code 7", "deploy: exit 3 (the shop is closed)", "price: OK (but not tea)"])
+def test_a_reason_that_only_looks_like_the_end_of_tox_stays(why: str) -> None:
+    assert runner.reason(f"{why}\n1 failed\n") == why
