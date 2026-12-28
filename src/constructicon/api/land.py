@@ -148,6 +148,10 @@ def _typed(*argv: str) -> str:
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
 
 
+# GitHub takes only commits outside of branches and tags. The first proofs were tags, without "v2".
+PROOFS = "refs/proofs/v2"
+
+
 def _commit(repo: Path, branch: str) -> str:
     for name in (f"refs/heads/{branch}", branch):
         if commit := _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", no=""):
@@ -162,14 +166,9 @@ def _contains(repo: Path, new: str, old: str) -> bool:
 def _deliver(repo: Path, authority: Path, target: str, newest: str, why: bool = False) -> None:
     """Give the developer the newest landing, which contains the others and keeps them all, and
     the proofs. With ``why`` no reference moves, but the commits that the answer names are there."""
-    there, ours = ({} if why else dict(line.split(" ") for line in _git(
-        folder, "for-each-ref", "--format=%(refname) %(taggerdate:unix)", "refs/proofs",
-    ).split("\n") if line) for folder in (repo, authority))
-    # Each by its name: with "refs/proofs/*" Git can take away those of another computer. That can
-    # have one of the same merge, which is the same commit there. The newer one stays.
-    _git(repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--stdin", str(authority),
-         given="\n".join((newest, *(f"{name}:{name}" for name, at in ours.items()
-                                    if int(at) > int(there.get(name) or 0)))))
+    # The settings can say --prune, which takes away the proofs of other computers.
+    _git(repo, "fetch", "-q", "--no-tags", "--no-prune", "--no-write-fetch-head", str(authority),
+         newest, *([] if why else [f"{PROOFS}/*:{PROOFS}/*"]))
     if not why:
         _git(repo, "update-ref", "--no-deref",
              f"refs/constructicon/{target.removeprefix('refs/heads/')}", newest)
@@ -195,10 +194,9 @@ def _public(text: str) -> str:
     return _FOLDERS.sub("", text)
 
 
-def _prove(authority: Path, target: str, landing: Landing) -> None:
-    """Keep what the check said of a landing in a tag that names its commit."""
-    name = f"refs/proofs/{landing.commit}"
-    if landing.outcome != "landed" and (_refs(authority, name) or not _git(
+def _prove(authority: Path, landing: Landing) -> None:
+    """Keep what the check said of a landing in a commit on top of it, with the same files."""
+    if landing.outcome != "landed" and (landing.commit in _proofs(authority) or not _git(
             authority, "for-each-ref", f"--points-at={landing.commit}",
             "refs/constructicon/effects")):
         return  # It has one from when it landed, or it is a commit of the developer.
@@ -210,26 +208,34 @@ def _prove(authority: Path, target: str, landing: Landing) -> None:
     lines = (_short(*map(_public, landing.checks[0])), "",
              f"Command: {_public(landing.checks[0][0])}",
              _public(re.split(r"\. (?=[A-Z])", first)[0]), *packages)
-    _git(authority, "update-ref", name, _git(authority, "mktag", given=(
-        f"object {landing.commit}\ntype commit\ntag {target.removeprefix('refs/heads/')}\n"
-        f"tagger constructicon <> {int(time.time())} +0000\n\n"
-        + "".join(f"{_plain(line)}\n" for line in lines))))
+    tree = _git(authority, "rev-parse", f"{landing.commit}^{{tree}}")
+    who = f"constructicon <> {int(time.time())} +0000"
+    proof = _git(authority, "hash-object", "-t", "commit", "-w", "--stdin", given=(
+        f"tree {tree}\nparent {landing.commit}\nauthor {who}\ncommitter {who}\n\n"
+        + "".join(f"{_plain(line)}\n" for line in lines)))
+    _git(authority, "update-ref", f"{PROOFS}/{proof}", proof)
 
 
 def _proofs(repo: Path) -> dict[str, tuple[str, str, str, str, str]]:
-    """What each proof here says of its commit, the newest last: the branch, when, and what the
-    check said. Then the tree of that commit, and the commit that landed with it."""
-    # The name of the reference proves nothing. Anybody can have written one, so read with care.
-    said = {found[1]: found.groups()[1:] for line in _git(
-        repo, "for-each-ref", "--sort=taggerdate",
-        "--format=%(object) %(type) %(tag) %(taggerdate:unix) %(contents:subject)", "refs/proofs",
-    ).split("\n") if (found := re.fullmatch(r"(\w+) commit (\S+) (\d{1,10}) (.*)", line))}
-    here = {commit: (tree, [*parents[1:2], commit][0]) for commit, tree, *parents in (
-        line.split(" ") for line in _fixed(
-            repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
-            "--format=%H %T %P", "--stdin", given="\n".join(said)).split("\n") if line)}
-    return {commit: (branch, at, why, *here[commit])
-            for commit, (branch, at, why) in said.items() if commit in here}
+    """What the newest proof here of each landing says, the newest last: the branch, when, and what
+    the check said. Then the tree of the landed commit, and the commit that landed with it."""
+    # Anybody can have written one, so read with care: its own name, one parent, and its files.
+    made = [proof for line in _git(
+        repo, "for-each-ref", "--sort=refname", "--sort=committerdate", "--format="
+        "%(refname:lstrip=3) %(objectname) %(parent) %(tree) %(committerdate:unix) "
+        "%(contents:subject)", PROOFS,
+    ).split("\n") if (proof := re.fullmatch(r"(\w+) \1 (\w+) (\w+) (\d{1,10}) (.*)", line))]
+    landings = {landing[1]: landing for line in _fixed(
+        repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
+        "--format=%H %T %P %s", "--stdin", given="\n".join(proof[2] for proof in made),
+    ).split("\n") if (landing := re.fullmatch(
+        r"(\w+) (\w+) \w+ (\w+) constructicon: verified merge of \3 into refs/heads/(\S+)", line))}
+    proofs: dict[str, tuple[str, str, str, str, str]] = {}
+    for _, commit, tree, at, why in (proof.groups() for proof in made):
+        if (landing := landings.get(commit)) and landing[2] == tree:
+            proofs.pop(commit, None)  # The newer one goes to the end.
+            proofs[commit] = landing[4], at, why, tree, landing[3]
+    return proofs
 
 
 def _landed(authority: Path, target: str, new: str, old: str) -> list[str]:
@@ -352,7 +358,7 @@ async def _land(state: Path, authority: Path, target: str, candidate: str, tags:
             status == "passed" for _, status, _ in landing.checks):
         landing = landing.model_copy(update={"commit": tested})
     if landing.commit:
-        _prove(authority, target, landing)
+        _prove(authority, landing)
     return landing
 
 
