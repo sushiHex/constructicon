@@ -102,7 +102,7 @@ def _more(authority: git.GitAuthority, base: GitSha, tree: GitSha) -> Iterator[s
             yield f"the crew changed what was in {name}"
         elif "/." in f"/{name}" or not (any(map(repair.TEST.search, path.parts[:-1])) or (
                 repair.PROGRAM.fullmatch(path.suffix) and (repair.TEST.search(path.name) or (
-                    blocks and all(map(repair.TESTED.search, blocks)))))):
+                    blocks and all(repair.tested(path, block) for block in blocks))))):
             yield f"what the crew added to {name} does not look like a test"
         elif SETTING.match(path.name) or (  # Of playwright.config.ts, config.ts says what it is.
                 repair.JUDGE.search(end := ".".join(path.name.split(".")[-2:]))

@@ -83,6 +83,10 @@ TESTED = re.compile(
     r"^[-+ ][ \t]*((describe|it|test|TEST\w*)(\.\w+)*\s*[(\"'`]|[^\w\n]*>>>|"
     r"(async )?def test[_A-Z]|#\[([\w:]*test|cfg\(test|should_panic|ignore).*\n[-+ ]|"
     r"[\[@](\w*Test|Fact|Theory)\b|func .*\btesting\.[TBF]\b)")
+# A changed line of Python up to its comment, which tests nothing. A # in a string begins none.
+COMMENT = re.compile(
+    r"""(?m)^([-+ ](?:[^#\n"'\\]|\\.|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')*)"""
+    r"""#(?!.*(?:'{3}|"{3})).*""")
 # How a landing speaks of itself, at the end of a line.
 SAME = re.compile(r"(?i)(type|with) the same command( with --why after the branch)?( again)?\.?$")
 
@@ -384,6 +388,11 @@ def _words(text: str) -> set[str]:  # One such as check+gate is one.
         r"""[\s/\\.,:;=!?*$&|()<>{}\[\]"'`]+""", text.lower())} - {""}
 
 
+def tested(path: PurePosixPath, lines: str) -> bool:
+    """If this change of a file looks like one of a test in it."""
+    return bool(TESTED.search(COMMENT.sub(r"\1", lines) if path.suffix == ".py" else lines))
+
+
 def _judges(changed: Iterable[str], check: tuple[str, ...], lines: Callable[[str], str],
             tests: Collection[str] = ()) -> Iterator[str]:
     """The changed files that can decide whether a merge passes, as far as this can tell."""
@@ -394,7 +403,7 @@ def _judges(changed: Iterable[str], check: tuple[str, ...], lines: Callable[[str
                    "looks like a test or a setting" if any(map(JUDGE.search, path.parts)) else
                    "is named by your command" if set() < _words(module) <= words else
                    "came with the new test" if str(path) in tests else
-                   "has a change that looks like one of a test" if TESTED.search(lines(str(path)))
+                   "has a change that looks like one of a test" if tested(path, lines(str(path)))
                    else ""):
             yield f"{path} {why}"
 
