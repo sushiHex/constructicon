@@ -16,6 +16,31 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Several reports at once, and a word in a comment holds no repair (#662)
+
+- `--repair` and `--fix` hold a repair for a person when a changed line looks like one of a test. A
+  comment of Python that speaks of `pytest` counted as such a line. It does not count now. Imports,
+  decorators and commands still do. Both repairs that the last wave held for this land in a replay.
+  In 3,721 program changes of six projects the rule held 483 and holds 477, and in all six the word
+  is only in a comment.
+- The search of `--why`, with which `--fix` begins and ends, held the lane. So a second `--fix` waited
+  for all of the first. Now each search works in a room of its own, on the commits that it began
+  with, and only landings wait for each other. The page shows that wait apart.
+- The same six reports, with crews and commands that wait a tenth of the recorded time:
+
+  | Tests | One after another, before | Side by side, before | Side by side, now |
+  | --- | --- | --- | --- |
+  | a small test for each report | 559 s | 452 s | 202 s |
+  | the real tests, on a busy computer | 2,036 s | not finished | 580 s |
+
+  All six landed in each complete run.
+- Git may tidy up while a search works, and would delete commits that no branch has after two weeks,
+  or at once if the settings say so. The landing command always keeps them two weeks. The test for this
+  first passed without that too, because Git never tidied up in it. Now it fails without it.
+- Not solved, and older: after a hard kill of a search, the next command can use the same room while
+  a test of the dead one still works there. And a merge that a crew begins can read the attributes
+  of another target branch, if somebody lands on that one in the same moment.
+
 ## The hourly scan for private text reads the proofs (#662)
 
 - A landing leaves a proof under `refs/proofs/`. To publish one also publishes its text and the commits
