@@ -24,6 +24,7 @@ import asyncio
 import contextlib
 import functools
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -307,6 +308,17 @@ def _place(state: Path) -> Iterator[Path]:
             place.parent.rmdir()
 
 
+@contextlib.contextmanager
+def _room(state: Path) -> Iterator[Path]:
+    """A folder of its own for each crew and each --why at work, to go away as a whole."""
+    for number in itertools.count(1):
+        if held := lock_file(state / f"repair-{number}.lock"):
+            name = f"{state.name}-repair" + f"-{number}" * (number > 1)
+            with held, _place(state.with_name(name)) as place:
+                yield place
+            return
+
+
 async def _land(state: Path, authority: Path, target: str, candidate: str, tags: str,
                 check: CheckSpec, place: Path) -> Landing:
     journal = SqliteJournal(state / "journal.db")
@@ -442,12 +454,12 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
     return 0
 
 
-def _why(world: GitWorld, onto: str, branch: str, base: str, candidate: GitSha, tags: str,
-         repair: str) -> int:
+def _why(world: GitWorld, onto: str, branch: str, base: str, tip: GitSha, candidate: GitSha,
+         tags: str, repair: str) -> int:
     """Name the other changes of a refused merge without which it passes. A change is the step from
-    one commit to the next on the first-parent line of the target. This lands nothing."""
+    one commit to the next on the first-parent line up to ``tip``. This lands nothing, so others
+    land meanwhile. It asks only for commits, and never where a branch is now."""
     authority, target = world.authority, world.gates.target_ref
-    tip = authority.resolve_ref(target)
 
     def git(*argv: str, given: str | None = None) -> str:
         return authority._run(*argv, input_text=given).stdout.strip()
@@ -524,8 +536,8 @@ def _why(world: GitWorld, onto: str, branch: str, base: str, candidate: GitSha, 
     for k in range(1, n + 1):
         show(k)
     print("\n" * (n > 0) + "Your command runs on it again. If it fails, it runs on parts of it, at "
-          f"most {min(RUNS, 2 ** n + n + 4)} times in all. Nothing lands, and no other landing in "
-          "the repository can work meanwhile.\n", flush=True)
+          f"most {min(RUNS, 2 ** n + n + 4)} times in all. Nothing lands, and other landings need "
+          "not wait for it.\n", flush=True)
     status, said = test(n, what="the whole merge")
     if status == "passed":
         print("\nThe whole merge passes now. This landed nothing.")
@@ -758,6 +770,7 @@ class Repair:
     began: datetime
     landed: bool
     took: float
+    waited: float
     shifts: tuple[Mapping[str, Any], ...]  # As ``repair.Shift``, one for each crew that worked.
 
     @property
@@ -767,7 +780,9 @@ class Repair:
                                       for part in ("seconds", "read", "cached", "wrote"))
         known = all(shift["read"] is not None for shift in self.shifts)
         return (f"{_long(crews)} for {len(self.shifts)} crew{'s' * (len(self.shifts) != 1)}, "
-                f"{_long(self.took - crews)} for what tests their work" + (
+                f"{_long(self.took - crews - self.waited)} for what tests their work" + (
+                    f", {_long(self.waited)} of waiting for other landings"
+                    if self.waited >= 1 else "") + (
                     f". They read {read:,} tokens, {cached:,} of these from a cache, and wrote "
                     f"{wrote:,}" if known else ""))
 
@@ -790,7 +805,8 @@ def _repairs(state: Path, known: dict[str, Any]) -> list[Repair]:
                                  if isinstance(it.payload, dict) and "branch" in it.payload), work)
             known[run.run_id] = Repair(
                 work["branch"], run.created_at.astimezone(), work.get("code") == 0,
-                (ended - run.created_at).total_seconds(), tuple(work["shifts"]),
+                (ended - run.created_at).total_seconds(), work.get("waited", 0.0),
+                tuple(work["shifts"]),
             ) if work.get("shifts") else None  # Runs of an older version have none.
     return [each for each in known.values() if isinstance(each, Repair)]
 
@@ -955,6 +971,9 @@ def _list() -> int:
     return 0
 
 
+WAITS = "Waiting for another landing in this repository."
+
+
 def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = False) -> int:
     """Land the branch, or only look ``why`` it fails. Without one, drop what waits."""
     repo, common, state = _places()
@@ -962,7 +981,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
     _waits(state, clean=True)
     lane, mine, claim = lock_file(state / "lane.lock"), state / "waiting", None
     if lane is None:
-        print("Waiting for another landing in this repository.", flush=True)
+        print(WAITS, flush=True)
         mine.mkdir(exist_ok=True)
         mine /= f"{_commit(repo, branch) if branch else ''}-{os.getpid()}"
     while lane is None:
@@ -973,7 +992,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
         lane = lock_file(state / "lane.lock")
     if claim:
         claim.close()
-    with lane, _place(state) as place:
+    with lane:
         os.utime(state / "lane.lock")  # So that --list knows which run is not dead.
         target = f"refs/heads/{onto}"
         # Exactly this name. Windows and macOS find main as Main too, where no landing waits.
@@ -1020,6 +1039,11 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
             _typed(*check), (_program(authority, (candidate, tip, base), *check), *check[1:]),
             CHECK_TIMEOUT_S)
 
+        def land(commit: str) -> Landing:
+            with _place(state) as place:
+                return asyncio.run(_land(
+                    state, authority, target, commit, tags, command, place))
+
         if not _contains(authority, tip, base):
             if why:
                 raise Unready(f"{onto} has new commits, and {tip[:12]}, which landed earlier, does "
@@ -1027,7 +1051,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
                               "the two together")
             print(f"{onto} has new commits, and {tip[:12]}, which landed earlier, does not have "
                   "them. Checking the two together first.", flush=True)
-            both = asyncio.run(_land(state, authority, target, base, tags, command, place))
+            both = land(base)
             if both.undecided:
                 return _report(repo, authority, target, both, "")
             if both.commit is None:
@@ -1061,11 +1085,14 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
             f"merge {onto if tip == base else f'{tip} ({onto} and what landed on it)'} into "
             f"{branch}, ")
         if why:
-            return _why(git_world(
-                journal=SqliteJournal(state / "journal.db"), repo_path=authority,
-                workspaces_root=place, target_ref=target, checks=(command,), checkout=True,
-            ), onto, branch, base, GitSha(candidate), tags, merge)
-        landing = asyncio.run(_land(state, authority, target, candidate, tags, command, place))
+            journal = SqliteJournal(state / "journal.db")  # Only one at a time may make it.
+            lane.close()
+            with _room(state) as place:
+                return _why(git_world(
+                    journal=journal, repo_path=authority, workspaces_root=place,
+                    target_ref=target, checks=(command,), checkout=True,
+                ), onto, branch, base, GitSha(tip), GitSha(candidate), tags, merge)
+        landing = land(candidate)
         if landing.commit or (landing.outcome == "already landed" and not landing.undecided):
             _doubt(authority, target, command.name, landing.commit or tip, bool(landing.commit))
         return _report(repo, authority, target, landing, merge)

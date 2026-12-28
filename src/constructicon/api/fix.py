@@ -60,7 +60,7 @@ async def write(
               "the report, and type the same command again.", flush=True)
         return work.model_copy(update={"code": code})
 
-    with repair._room(Path(work.state)) as place:
+    with land._room(Path(work.state)) as place:
         authority, base = git.GitAuthority(
             Path(work.state, "authority.git"), place), GitSha(work.commit)
         work, tree, why = repair._crew(
@@ -75,7 +75,7 @@ async def write(
     work = work.model_copy(update={"commit": commit})
     print("\nThe test shows a fault if your command fails with it and passes without it.",
           flush=True)
-    code, said = work.land(work.branch, "--why")
+    work, code, said = work.land(work.branch, "--why")
     if code != 1:
         return no("nothing is proven, as it says above", 2) if code else no(
             "it passes already, so it shows no fault")
@@ -185,7 +185,7 @@ def _begin(work: Work) -> Work:
                            f"another name, or delete what nobody needs. {exc}") from exc
     state.mkdir(parents=True, exist_ok=True)
     if not (lane := git.lock_file(state / "lane.lock")):
-        print("Waiting for another landing in this repository.", flush=True)
+        print(land.WAITS, flush=True)
     while not lane:
         time.sleep(0.5)
         lane = git.lock_file(state / "lane.lock")

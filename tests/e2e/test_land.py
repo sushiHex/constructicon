@@ -147,13 +147,14 @@ class Shop:
         return done.stdout
 
     @contextlib.contextmanager
-    def held(self, *argv: str, start: str = START) -> Iterator[subprocess.Popen[bytes]]:
+    def held(self, *argv: str, start: str = START,
+             out: int = subprocess.DEVNULL) -> Iterator[subprocess.Popen[bytes]]:
         """The command, from the start of its check until the block lets the check end."""
         held = Path(self.env["HELD"])
         held.write_text("")
         process = subprocess.Popen(
             [sys.executable, "-B", "-c", start, *argv], cwd=self.repo, env=self.env,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 120
             while not held.with_suffix(".started").exists():
@@ -1693,6 +1694,33 @@ def test_a_search_says_what_it_cannot_know(shop: Shop) -> None:
     assert code == 2 and "gave no answer on the whole merge" in said and ran == 0, said
     for typed in ("--list", "--drop"):
         assert shop.typed(typed, "--why").returncode == 2
+
+
+def test_others_land_and_drop_while_a_search_works(shop: Shop) -> None:
+    """The search holds nobody up, and answers about the commits that it began with."""
+    shop.git("merge", "-q", "--no-ff", "-m", "Merge cents", "cents")
+    for name in ("first", "other"):
+        shop.branch(name, {f"{name}.txt": ""})
+    passes = _when("false")
+    assert shop.land("first", *passes).returncode == 0
+    search = "basket", "--why", "--", *CHECK
+    alone = shop.typed(*search)
+    assert alone.returncode == 1 and "without change 1\n" in alone.stdout, alone.stdout
+    said = shop.root / "said"
+    with said.open("wb") as out, shop.held(*search, out=out.fileno()) as working:
+        assert "Dropped." in shop.drop().stdout
+        done = shop.land("other", *passes)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert working.poll() is None
+    assert working.wait(240) == 1
+
+    def plain(text: str) -> str:
+        return re.sub(r" +\d+ s |[\d.]+s", "", text.replace("\r", ""))
+
+    assert plain(said.read_text("utf-8")) == plain(alone.stdout)
+    names = shop.git("ls-tree", "--name-only", "refs/constructicon/main").split()
+    assert "other.txt" in names and "first.txt" not in names
+    assert not (shop.root / "constructicon-land").exists()
 
 
 def test_a_change_that_is_taken_out_takes_its_attributes_with_it(shop: Shop) -> None:
