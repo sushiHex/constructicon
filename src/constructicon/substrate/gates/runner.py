@@ -120,13 +120,17 @@ class _Said:
         return reason(next(check.detail for check in self.checks if not check.ok))[:200]
 
 
+# What tox says of an environment, such as ".pkg: _exit> python ..." and "py: commands[0]> pytest".
+_TOX = (r"\S+: ((exit -?\d+|FAIL code -?\d+|OK|SKIP) \([\d.]+[^ ]* seconds\)|\w*(_\w+|\[\d+\])> |"
+        r"(FAIL|OK|SKIP) \S+ in [\d.]+ |skipped because could not find )")
+
+
 def reason(detail: str) -> str:
     """The last line of the form "what: why" of a check that failed, or else its last line."""
     lines = [line.strip() for line in detail.splitlines() if line.strip()] or [""]
     # Not a time of day, not a headline of pytest, and not what tox says of an environment.
     return [*lines[-1:], *(line for line in lines if re.search(
-        r"^(?![!=]|\S+: (exit -?\d+|FAIL code -?\d+|OK) \([\d.]+[^ ]* seconds\))"
-        r".*[^\d\s]:\s*\S", line))][-1]
+        rf"^(?![!=]|{_TOX}).*[^\d\s]:\s*\S", line))][-1]
 
 
 class GateRunner:

@@ -704,7 +704,25 @@ def test_reason_includes_the_exception_from_the_pytest_summary() -> None:
     )
 
 
+def test_the_reason_is_not_what_tox_says_of_a_package_or_another_python() -> None:
+    """As tox 4 prints it. It packages a project unless the project says no."""
+    assert runner.reason(
+        "py: install_package> python -I -m pip install --no-deps shop-1.0.tar.gz\n"
+        "py: commands[0]> pytest -q\n"
+        "FAILED test_price.py::test_tea - assert 300 == 3\n"
+        "1 failed in 0.06s\n"
+        "py: exit 1 (0.60 seconds) /tmp/shop> pytest -q pid=36433\n"
+        "py: FAIL \u2716 in 3.53 seconds\n"
+        "py35: skipped because could not find python interpreter with spec(s): py35\n"
+        ".pkg: _exit> python /tmp/pyproject_api/_backend.py True hatchling.build\n"
+        "  py: FAIL code 1 (3.53=setup[2.93]+cmd[0.60] seconds)\n"
+        "  py35: SKIP (0.35 seconds)\n"
+        "  evaluation failed :( (3.93 seconds)\n"
+    ) == "FAILED test_price.py::test_tea - assert 300 == 3"
+
+
 @pytest.mark.parametrize("why", [
-    "ToolError: FAIL code 7", "deploy: exit 3 (the shop is closed)", "price: OK (but not tea)"])
+    "ToolError: FAIL code 7", "deploy: exit 3 (the shop is closed)", "price: OK (but not tea)",
+    "tea: skipped because nobody wants it", "Error: tea> coffee"])
 def test_a_reason_that_only_looks_like_the_end_of_tox_stays(why: str) -> None:
     assert runner.reason(f"{why}\n1 failed\n") == why
