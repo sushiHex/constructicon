@@ -330,6 +330,40 @@ def test_a_command_may_not_keep_a_path_into_the_callers_environment(world: World
         assert "the command names the caller's environment" in result.detail
 
 
+def test_a_folder_with_an_equals_sign_is_a_working_copy_too(world: World) -> None:
+    copy = world.root / "a=b" / "shop"
+    copy.parent.mkdir()
+    world._git("worktree", "add", "-q", "--detach", copy.as_posix(), cwd=world.checkout)
+    for word in ("--rootdir={}", "{}/tests", "--override-ini=cache_dir={}/c"):
+        result = world.only({SOURCE: BROKEN}, world.python, "-c", "", word.format(copy.as_posix()))
+        assert result.status == "infrastructure_error", result
+        assert "names a working copy" in result.detail
+    elsewhere = (world.root / "x=y" / "shop").as_posix()
+    result = world.only({SOURCE: BETTER}, world.python, "-c", "", f"--rootdir={elsewhere}")
+    assert result.status == "passed", result.detail
+
+
+@pytest.mark.parametrize("options", ["--rootdir={0} -c {0}/pyproject.toml", "{0}/tests"],
+                         ids=["settings", "tests"])
+def test_pytest_addopts_may_not_name_a_working_copy(
+    world: World, monkeypatch: pytest.MonkeyPatch, options: str,
+) -> None:
+    world.record("pytest", {"pytest.py": ""})  # Whether the check starts is all that counts.
+    command = (world.python, "-m", "pytest")
+    elsewhere = (world.root / "elsewhere").as_posix()
+    monkeypatch.setenv("PYTEST_ADDOPTS", f"-q --maxfail=1 --rootdir={elsewhere}")
+    allowed = world.only({SOURCE: BETTER}, *command)
+    assert allowed.status == "passed", allowed.detail
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-q " + options.format(world.checkout.as_posix()))
+    result = world.only({SOURCE: BROKEN}, *command)
+    assert result.status == "infrastructure_error", result
+    assert "PYTEST_ADDOPTS" in result.detail
+    with pytest.raises(environment.Unprovable, match="PYTEST_ADDOPTS"):
+        runner.start(world.authority, ("uv", "run", "pytest"), world.root / "merge", {}, (),
+                     None, [])
+
+
 def test_a_link_out_of_any_repository_is_refused(world: World) -> None:
     folder = world.root / "loose/src"
     folder.mkdir(parents=True)
@@ -651,3 +685,44 @@ def test_only_a_check_that_uv_runs_has_a_check_set_of_its_own(
     monkeypatch.setattr(environment, "by_uv", lambda argv: False)  # As before `uv run` counted.
     before = digests()
     assert now[0] != before[0] and now[1:] == before[1:]
+
+
+def test_reason_includes_the_exception_from_the_pytest_summary() -> None:
+    assert "RuntimeError: the shop is closed" in runner.reason(
+        "E       RuntimeError: the shop is closed\n"
+        "conftest.py:6: RuntimeError\n"
+        "=========================== short test summary info ============================\n"
+        "ERROR test_price.py::test_tea - RuntimeError: the shop is closed\n"
+        "1 error in 0.02s\n"
+    )
+    assert "AssertionError: assert 300 == 3" in runner.reason(
+        "FAILED test_price.py::test_tea - AssertionError: assert 300 == 3\n"
+        "1 failed in 0.02s\n"
+        "py: exit 1 (0.31 seconds) /tmp/shop> pytest pid=4242\n"
+        "  py: FAIL code 1 (0.47=setup[0.16]+cmd[0.31] seconds)\n"
+        "  evaluation failed :( (0.52 seconds)\n"
+    )
+
+
+def test_the_reason_is_not_what_tox_says_of_a_package_or_another_python() -> None:
+    """As tox 4 prints it. It packages a project unless the project says no."""
+    assert runner.reason(
+        "py: install_package> python -I -m pip install --no-deps shop-1.0.tar.gz\n"
+        "py: commands[0]> pytest -q\n"
+        "FAILED test_price.py::test_tea - assert 300 == 3\n"
+        "1 failed in 0.06s\n"
+        "py: exit 1 (0.60 seconds) /tmp/shop> pytest -q pid=36433\n"
+        "py: FAIL \u2716 in 3.53 seconds\n"
+        "py35: skipped because could not find python interpreter with spec(s): py35\n"
+        ".pkg: _exit> python /tmp/pyproject_api/_backend.py True hatchling.build\n"
+        "  py: FAIL code 1 (3.53=setup[2.93]+cmd[0.60] seconds)\n"
+        "  py35: SKIP (0.35 seconds)\n"
+        "  evaluation failed :( (3.93 seconds)\n"
+    ) == "FAILED test_price.py::test_tea - assert 300 == 3"
+
+
+@pytest.mark.parametrize("why", [
+    "ToolError: FAIL code 7", "deploy: exit 3 (the shop is closed)", "price: OK (but not tea)",
+    "tea: skipped because nobody wants it", "Error: tea> coffee"])
+def test_a_reason_that_only_looks_like_the_end_of_tox_stays(why: str) -> None:
+    assert runner.reason(f"{why}\n1 failed\n") == why
