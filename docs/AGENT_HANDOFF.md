@@ -16,6 +16,16 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The hourly scan for private text reads the proofs (#662)
+
+- A landing leaves a proof under `refs/proofs/`. To publish one also publishes its text and the commits
+  that only it reaches, and nothing scanned those. Now the hourly sweep reads each proof as it reads a
+  tag: its name, what each tag object says, its tagger, and each commit that `main` does not have. A
+  proof is no finding by itself, and a tag still is.
+- The new tests fail without the change, and each new part has a mutation that a test finds.
+- Each proof costs two requests in every sweep. GitHub allows 1,000 an hour, so some hundred proofs
+  are too many for this scan. Publish a few, or change the scan first.
+
 ## Where the time of a landing goes, and four faults that crews repaired (#662, #658)
 
 - Each landing says what its time went to: your command, its environment, its files, a further run.

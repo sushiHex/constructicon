@@ -1,7 +1,7 @@
 """Public-text check mutations (#216, #221, #229, #230).
 
-Each mutant removes one part of the ref-update sweep, the tag sweep, the
-bounded listings they read, the reporting of a cancelled scan, or the refusal
+Each mutant removes one part of the ref-update sweep, the tag and proof sweeps,
+the bounded listings they read, the reporting of a cancelled scan, or the refusal
 of a redirect. Only assertion failures count as kills.
 """
 
@@ -14,6 +14,7 @@ BRANCHES = TESTS + "test_new_and_deleted_branches_and_the_default_branch_creatio
 PAGES = TESTS + "test_activity_cursor_pages_are_followed_and_the_period_widens_with_the_window"
 FAILS = TESTS + "test_every_ref_update_failure_fails_closed"
 TAGS = TESTS + "test_every_tag_is_scanned_in_full"
+PROOFS = TESTS + "test_every_proof_is_scanned_in_full"
 STOPPED = TESTS + "test_a_scan_stopped_by_a_base_exception_still_reports_what_it_found"
 SIGNALS = TESTS + "test_the_runner_signals_end_the_scan_as_cancelled_after_its_findings"
 
@@ -72,15 +73,29 @@ MUTANTS = (
      "yield from tagged(github, default(), seen, all_history)", "yield from ()", TAGS),
     ("tag names are scanned", MODULE + "tagged",
      'yield "tag name", _digest(name), name', "pass", TAGS),
-    ("an annotated tag's own name is scanned", MODULE + "tagged",
+    ("an annotated tag's own name is scanned", MODULE + "_reached",
      'str(annotated.get("tag") or ""), ', "", TAGS),
-    ("annotated tags are followed", MODULE + "tagged",
+    ("annotated tags are followed", MODULE + "_reached",
      'if named.get("type") != "tag":', "if True:", TAGS),
-    ("a tag's commits off the default branch are scanned", MODULE + "tagged",
-     'yield from _unseen(github, commits, "tag", seen)', "pass", TAGS),
-    ("a tag must reach a commit", MODULE + "tagged",
+    ("a tag's commits off the default branch are scanned", MODULE + "_reached",
+     'yield from _unseen(github, commits, kind, seen)', "pass", TAGS),
+    ("a tag must reach a commit", MODULE + "_reached",
      'if named.get("type") != "commit":', "if False:",
      TESTS + "test_a_tag_that_reaches_no_commit_fails_closed[blob]"),
+    ("proofs are swept", MODULE + "sweep",
+     "yield from proved(github, default(), seen, all_history)", "yield from ()", PROOFS),
+    ("proof names are scanned", MODULE + "proved",
+     'yield "proof name", _digest(name), name', "pass", PROOFS),
+    ("what a proof names is read", MODULE + "proved",
+     'proof.get("object") or {}, "proof"', '{"type": "commit", "sha": "0" * 40}, "proof"',
+     PROOFS),
+    ("a proof listing that is not a list is refused", MODULE + "proved",
+     "if not isinstance(proofs, list):", "if False:",
+     TESTS + "test_a_proof_listing_that_is_not_a_list_fails_closed"),
+    ("a clean proof is no finding", MODULE + "proved",
+     'yield "proof name", _digest(name), name',
+     'yield "existing tag", _digest(name), ""',
+     TESTS + "test_a_clean_proof_is_no_finding"),
     ("a stop that is not an Exception is reported", MODULE + "main",
      "except BaseException as error:", "except Exception as error:", STOPPED),
     ("findings are printed as they are made", MODULE + "main",
@@ -103,9 +118,12 @@ MUTANTS = (
     ("manual history pins each listed branch head", MODULE + "sweep",
      '_sha((branch.get("commit") or {}).get("sha"))', 'raw_name',
      TESTS + "test_all_history_backfill_has_no_date_filter_and_pins_branch_heads"),
-    ("manual tag history does not subtract default history", MODULE + "tagged",
+    ("manual tag history does not subtract default history", MODULE + "_reached",
      'if all_history\n', 'if False\n',
      TESTS + "test_all_history_tags_list_full_history_and_are_unconditional_findings"),
+    ("manual proof history does not subtract default history", MODULE + "proved",
+     "default, seen, all_history)", "default, seen, False)",
+     TESTS + "test_all_history_lists_the_full_history_of_a_proof"),
     ("existing tags are unconditional findings", MODULE + "tagged",
      'yield "existing tag", _digest(name), ""', 'pass',
      TESTS + "test_all_history_tags_list_full_history_and_are_unconditional_findings"),
