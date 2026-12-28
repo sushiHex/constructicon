@@ -259,7 +259,9 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
     _git(authority, "config", "core.longpaths", "true")  # Windows stops at 260 otherwise.
     # Git merges with the attributes of the branch it merges into, such as "merge=union".
     _git(authority, "config", "attr.tree", target)
-    _git(authority, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--stdin", str(common),
+    # Git may tidy up now, and a --why or a crew at work needs commits that no branch has.
+    _git(authority, "-c", "gc.pruneExpire=2.weeks.ago", "fetch", "-q", "--no-tags",
+         "--no-write-fetch-head", "--stdin", str(common),
          given="\n".join((base, candidate, *(
              line.partition(" ")[0] for line in tags.split("\n") if line))))
     ours = _git(authority, "rev-parse", "--verify", "--quiet", target, no="")

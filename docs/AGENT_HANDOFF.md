@@ -41,8 +41,9 @@ contains the original freeze cited in the revision-unit decision.
   | no reason with tox | Sol, Sonnet | held | 158 s | 503 000, 5 700 |
   | `PYTEST_ADDOPTS` names the own folder | Opus, Opus | held | 101 s | 674 000, 10 300 |
 
-- One run for each pair says little about the models. The user's own command took most of the time of
-  each run, not the crews. A first run for #658 proved nothing, because its command named tests that
+- One run for each pair says little about the models. The crews took 23% of the time of the six runs.
+  The rest was the tests, and waiting for the other runs. (This said before that the tests took most
+  of it, which nobody had measured.) A first run for #658 proved nothing, because its command named tests that
   could not run on that computer.
 - Not solved: `test_old = pytest.mark.skip(test_old)` below an old test is no mark on it, so a crew
   that writes tests can still turn one off in that way. And when the part of the run host that looks

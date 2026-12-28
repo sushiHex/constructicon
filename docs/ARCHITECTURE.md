@@ -490,7 +490,9 @@ writes. Any other new file is refused, also in a folder that ignores itself.
 With `--why` the command lands nothing and records nothing. It gives other merges to the same
 gate: of the branch and a part of the first-parent line of the target. It names a step of that
 line only when the refused merge fails twice, and passes without this step. No reference of the
-developer moves.
+developer moves. It holds the lane only while it brings the commits to the private repository.
+Then it asks for commits and no longer for a branch, in a folder of its own (`_room`), as each crew
+does. So several repairs work side by side, and only their landings wait for each other.
 
 ## Registry and release
 

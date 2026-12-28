@@ -723,6 +723,8 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
         "quote.py": ("x = 'it\\'s # 1', [\"pytest\", 3]\n", "3", "4"),
         "open.py": ("x = \"\"\"It's # 1\"\"\", pytest.param(3)\n", "3", "4"),
         "close.py": ("x = \"\"\"\n# 1\"\"\", pytest.param(3)\n", "3", "4"),
+        "inner.py": ("x = f\"{f(\"#\", pytest.param(3))}\"  # Three.\n", "3)", "4)"),
+        "goes_on.py": ("x = \"1 \\\n# 2\", pytest.param(3)\n", "3", "4"),
         "qa/price.py": ("x = 1\nassert price('tea') == 3\n", "3", "4"),
         "a.cs": ("class A {\n  [Test]\n  void Tea() {\n    Same(3);\n  }\n}\n", "3", "4"),
         "a.cc": ("TEST_F(Shop, Tea) {\n  same(tea, 3);\n}\n", "3", "4")}
@@ -732,7 +734,7 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
         "words.py": ("# What the test wants.\nlatest = contest(3)\ntest = load(3)\n", "3", "4"),
         "above.py": ("def tea():\n    assert ok\n    return 3\n\n\ndef test_it():\n    x()\n",
                      "3", "4"),
-        "says.py": ("x = 3  # As pytest's \"assert\" wants.\n# Then pytest ends.\n", "3", "4"),
+        "says.py": ("x = '#', 3  # An assert of pytest wants 3.\n# Then pytest ends.\n", "3", "4"),
         "said.py": ("x = '#'  # 3 for pytest\n# >>> 3\n", "3", "4"),
         "shift.js": ("function n(a) {\n  // Test for 3.\n  return /3/.test(a) && a >>> 3\n}\n",
                      "3", "4"),

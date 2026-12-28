@@ -1697,7 +1697,9 @@ def test_a_search_says_what_it_cannot_know(shop: Shop) -> None:
 
 
 def test_others_land_and_drop_while_a_search_works(shop: Shop) -> None:
-    """The search holds nobody up, and answers about the commits that it began with."""
+    """The search holds nobody up, and answers about the commits that it began with. Somebody
+    drops what landed before its first run, and lands other work, in which Git tidies up, during
+    that run."""
     shop.git("merge", "-q", "--no-ff", "-m", "Merge cents", "cents")
     for name in ("first", "other"):
         shop.branch(name, {f"{name}.txt": ""})
@@ -1706,9 +1708,23 @@ def test_others_land_and_drop_while_a_search_works(shop: Shop) -> None:
     search = "basket", "--why", "--", *CHECK
     alone = shop.typed(*search)
     assert alone.returncode == 1 and "without change 1\n" in alone.stdout, alone.stdout
+    authority, = shop.root.glob(".constructicon/land/*/authority.git")
+    for name, value in (("fetch.unpackLimit", "1"), ("gc.autoPackLimit", "1"),
+                        ("gc.autoDetach", "false"), ("gc.pruneExpire", "now")):
+        shop.git("config", name, value, cwd=authority)
+    drops = f"""
+import subprocess, sys
+from constructicon.api import land
+room = land._room
+def dropped(state):
+    subprocess.run([sys.executable, '-c', {START!r}, '--drop'], check=True, capture_output=True)
+    return room(state)
+land._room = dropped
+land.main()
+"""
     said = shop.root / "said"
-    with said.open("wb") as out, shop.held(*search, out=out.fileno()) as working:
-        assert "Dropped." in shop.drop().stdout
+    with said.open("wb") as out, shop.held(*search, start=drops, out=out.fileno()) as working:
+        assert shop.drop().stdout == "Nothing waits for main.\n"
         done = shop.land("other", *passes)
         assert done.returncode == 0, done.stdout + done.stderr
         assert working.poll() is None
