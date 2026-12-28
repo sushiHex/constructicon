@@ -60,7 +60,7 @@ async def write(
               "the report, and type the same command again.", flush=True)
         return work.model_copy(update={"code": code})
 
-    with repair._room(Path(work.state)) as place:
+    with land._room(Path(work.state)) as place:
         authority, base = git.GitAuthority(
             Path(work.state, "authority.git"), place), GitSha(work.commit)
         work, tree, why = repair._crew(
@@ -75,7 +75,7 @@ async def write(
     work = work.model_copy(update={"commit": commit})
     print("\nThe test shows a fault if your command fails with it and passes without it.",
           flush=True)
-    code, said = work.land(work.branch, "--why")
+    work, code, said = work.land(work.branch, "--why")
     if code != 1:
         return no("nothing is proven, as it says above", 2) if code else no(
             "it passes already, so it shows no fault")
@@ -102,7 +102,7 @@ def _more(authority: git.GitAuthority, base: GitSha, tree: GitSha) -> Iterator[s
             yield f"the crew changed what was in {name}"
         elif "/." in f"/{name}" or not (any(map(repair.TEST.search, path.parts[:-1])) or (
                 repair.PROGRAM.fullmatch(path.suffix) and (repair.TEST.search(path.name) or (
-                    blocks and all(map(repair.TESTED.search, blocks)))))):
+                    blocks and all(repair.tested(path, block) for block in blocks))))):
             yield f"what the crew added to {name} does not look like a test"
         elif SETTING.match(path.name) or (  # Of playwright.config.ts, config.ts says what it is.
                 repair.JUDGE.search(end := ".".join(path.name.split(".")[-2:]))
@@ -185,7 +185,7 @@ def _begin(work: Work) -> Work:
                            f"another name, or delete what nobody needs. {exc}") from exc
     state.mkdir(parents=True, exist_ok=True)
     if not (lane := git.lock_file(state / "lane.lock")):
-        print("Waiting for another landing in this repository.", flush=True)
+        print(land.WAITS, flush=True)
     while not lane:
         time.sleep(0.5)
         lane = git.lock_file(state / "lane.lock")

@@ -147,13 +147,14 @@ class Shop:
         return done.stdout
 
     @contextlib.contextmanager
-    def held(self, *argv: str, start: str = START) -> Iterator[subprocess.Popen[bytes]]:
+    def held(self, *argv: str, start: str = START,
+             out: int = subprocess.DEVNULL) -> Iterator[subprocess.Popen[bytes]]:
         """The command, from the start of its check until the block lets the check end."""
         held = Path(self.env["HELD"])
         held.write_text("")
         process = subprocess.Popen(
             [sys.executable, "-B", "-c", start, *argv], cwd=self.repo, env=self.env,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 120
             while not held.with_suffix(".started").exists():
@@ -490,6 +491,22 @@ def another_computer(shop: Shop) -> Shop:
     return there
 
 
+def like_github(shop: Shop) -> None:
+    """GitHub refuses each new reference that names no commit, but for branches and tags."""
+    hook = shop.repo / ".git/hooks/update"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text('#!/bin/sh\ncase $1 in refs/heads/*|refs/tags/*) exit 0;; esac\n'
+                    'test "$(git cat-file -t "$3")" = commit\n', "utf-8", newline="\n")
+    hook.chmod(0o755)
+
+
+def of_the_readme(there: Shop, does: str) -> None:
+    """Type the line of the README that pushes or fetches the proofs."""
+    line, = re.findall(rf"^git ({does} .*origin 'refs/proofs/.*')$",
+                       (REPO_ROOT / "README.md").read_text(encoding="utf-8"), re.M)
+    there.git(*shlex.split(line))
+
+
 def test_a_new_clone_tells_what_was_tested_from_what_was_not(shop: Shop) -> None:
     shop.branch("words", {"note.txt": "words\n"})
     shop.env.update(COLUMNS="200", VIRTUAL_ENV=sys.prefix, PATH=os.pathsep.join(
@@ -500,7 +517,7 @@ def test_a_new_clone_tells_what_was_tested_from_what_was_not(shop: Shop) -> None
     shop.git("merge", "-q", "--ff-only", newest)
     there = another_computer(shop)
     assert there.listed() == "Nothing has landed here.\n"
-    there.git("fetch", "-q", "origin", "refs/proofs/*:refs/proofs/*")
+    of_the_readme(there, "fetch")
 
     def without_time(said: str) -> list[str]:  # The clone has no branch but main.
         return [re.sub(r"\((cents|words)\) ", "", line[14:]) if line[:1].isdigit() else line
@@ -556,8 +573,12 @@ def test_a_proof_says_nothing_about_the_computer(shop: Shop, whose: str) -> None
     assert done.returncode == 0, done.stdout + done.stderr
     assert str(shop.root) in done.stdout and "humanize 4.1" * (whose == "new") in done.stdout
     commit, = shop.merges()
-    head, _, text = shop.git("cat-file", "-p", f"refs/proofs/{commit}").partition("\n\n")
-    assert head.startswith(f"object {commit}\ntype commit\ntag main\ntagger constructicon <> ")
+    proof = shop.git("for-each-ref", "--format=%(objectname)", land.PROOFS)
+    assert shop.git("rev-parse", f"{land.PROOFS}/{proof}") == proof
+    head, _, text = shop.git("cat-file", "-p", proof).partition("\n\n")
+    assert re.sub(r"\d+ \+0000", "", head) == (
+        f"tree {shop.git('rev-parse', f'{commit}^{{tree}}')}\nparent {commit}\n"
+        "author constructicon <> \ncommitter constructicon <> ")
     first, empty, command, *how = text.splitlines()
     assert re.match(r"['\"]?python", first) and first.endswith(": passed: wrote my shop/report.xml")
     assert empty == "" and command.startswith("Command: "), command
@@ -576,7 +597,7 @@ def test_the_next_command_brings_the_proof_that_a_death_kept_back(
     shop: Shop, patch: str, following: str, code: int,
 ) -> None:
     def proofs() -> str:
-        return shop.git("for-each-ref", "--format=%(object) %(objectname)", "refs/proofs")
+        return shop.git("for-each-ref", "--format=%(parent) %(objectname)", "refs/proofs")
 
     died = shop.land("cents", start=DIE_AT.format(patch=patch))
     assert died.returncode == 9 and proofs() == "", died.stdout + died.stderr
@@ -595,24 +616,61 @@ def test_the_next_command_brings_the_proof_that_a_death_kept_back(
 def test_the_proofs_of_another_computer_stay(shop: Shop) -> None:
     shop.branch("words", {"note.txt": "words\n"})
     assert shop.land("cents").returncode == 0
+    like_github(shop)
     there = another_computer(shop)
-    every = "refs/proofs/*:refs/proofs/*"
-    there.git("fetch", "-q", "origin", "cents:cents", "words:words", every)
+    there.git("fetch", "-q", "origin", "cents:cents", "words:words")
     assert there.land("cents").returncode == there.land("words").returncode == 0
     commit, = shop.merges()  # The same merge has the same name everywhere, and two proofs.
     assert there.merges()[1] == commit
-    there.git("push", "-q", "origin", every)
-    theirs = there.git("for-each-ref", "refs/proofs").splitlines()
+    of_the_readme(there, "push")
     shop.git("config", "fetch.prune", "true")
+    there.git("config", "fetch.prune", "true")
     shop.branch("more", {"more.txt": "more\n"})
     assert shop.land("more").returncode == 0
-    ours = shop.git("for-each-ref", "refs/proofs").splitlines()
-    assert {*theirs} < {*ours} and len(theirs) == 2 and len(ours) == 3, ours
+
+    def proofs(shop: Shop) -> list[str]:
+        return shop.git("for-each-ref", "--format=%(refname) %(parent)", "refs/proofs").splitlines()
+
+    ours, theirs = proofs(shop), proofs(there)
+    assert {*theirs} < {*ours} and len(theirs) == 2 and len(ours) == 4, ours
+    assert [line.split()[1] for line in ours].count(commit) == 2, ours
     # The merge lands once more, with another command. That is the newest proof of it.
     assert "Dropped." in shop.drop().stdout
     assert shop.land("cents", sys.executable, "-c", "print('less')").returncode == 0
-    assert shop.merges() == [commit]
-    assert ": passed: less\n" in shop.git("cat-file", "-p", f"refs/proofs/{commit}")
+    assert shop.merges() == [commit] and len(proofs(shop)) == 5
+    assert [*land._proofs(shop.repo)][-1] == commit
+    # Somebody fetches them, and has one that is nowhere else.
+    assert "Dropped." in there.drop().stdout
+    assert there.land("words").returncode == 0
+    of_the_readme(there, "fetch")
+    assert {*proofs(shop)} < {*proofs(there)} and len(proofs(there)) == 6
+    said = land._proofs(there.repo)
+    assert len(said) == 4 and said[commit][2].endswith(": passed: less"), said
+
+
+def test_a_proof_that_does_not_fit_its_landing_says_nothing(shop: Shop) -> None:
+    assert shop.land("cents").returncode == 0
+    commit, = shop.merges()
+    good = land._proofs(shop.repo)
+    assert [*good] == [commit] and good[commit][0] == "main"
+    base, tree = shop.git("rev-parse", "main"), shop.git("rev-parse", f"{commit}^{{tree}}")
+    shop.env["GIT_COMMITTER_DATE"] = "2099-01-01T00:00:00Z"
+
+    def write(tree: str, *parents: str, name: str = "") -> None:
+        made = shop.git("commit-tree", tree, *(
+            word for parent in parents for word in ("-p", parent)), "-m", "all: passed: 9 passed")
+        shop.git("update-ref", f"{land.PROOFS}/{name or made}", made)
+
+    write(shop.git("rev-parse", "main^{tree}"), commit)  # Other files.
+    write(tree, commit, base)  # Two parents.
+    write(tree)  # None.
+    write(tree, base)  # Of a commit that did not land.
+    write(tree, commit, name=base)  # Not its own name.
+    write(tree, shop.git("commit-tree", tree, "-p", base, "-p", "cents", "-m", "Merge cents"))
+    shop.git("update-ref", f"{land.PROOFS}/{tree}", tree)  # No commit.
+    assert land._proofs(shop.repo) == good
+    write(tree, commit)  # This one fits. Nothing shows who wrote it.
+    assert land._proofs(shop.repo)[commit][2] == "all: passed: 9 passed"
 
 
 def test_the_module_is_the_command(shop: Shop) -> None:
@@ -1693,6 +1751,50 @@ def test_a_search_says_what_it_cannot_know(shop: Shop) -> None:
     assert code == 2 and "gave no answer on the whole merge" in said and ran == 0, said
     for typed in ("--list", "--drop"):
         assert shop.typed(typed, "--why").returncode == 2
+
+
+def test_others_land_and_drop_while_a_search_works(shop: Shop) -> None:
+    """The search holds nobody up, and answers about the commits that it began with. Somebody
+    drops what landed before its first run, and lands other work, in which Git tidies up, during
+    that run."""
+    shop.git("merge", "-q", "--no-ff", "-m", "Merge cents", "cents")
+    for name in ("first", "other"):
+        shop.branch(name, {f"{name}.txt": ""})
+    passes = _when("false")
+    assert shop.land("first", *passes).returncode == 0
+    search = "basket", "--why", "--", *CHECK
+    alone = shop.typed(*search)
+    assert alone.returncode == 1 and "without change 1\n" in alone.stdout, alone.stdout
+    authority, = shop.root.glob(".constructicon/land/*/authority.git")
+    shop.git("repack", "-q", "-d", cwd=authority)  # Git tidies up with the second pack.
+    for name, value in (("fetch.unpackLimit", "1"), ("gc.autoPackLimit", "1"),
+                        ("gc.autoDetach", "false"), ("gc.pruneExpire", "now")):
+        shop.git("config", name, value, cwd=authority)
+    drops = f"""
+import subprocess, sys
+from constructicon.api import land
+room = land._room
+def dropped(state):
+    subprocess.run([sys.executable, '-c', {START!r}, '--drop'], check=True, capture_output=True)
+    return room(state)
+land._room = dropped
+land.main()
+"""
+    said = shop.root / "said"
+    with said.open("wb") as out, shop.held(*search, start=drops, out=out.fileno()) as working:
+        assert shop.drop().stdout == "Nothing waits for main.\n"
+        done = shop.land("other", *passes)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert working.poll() is None
+    assert working.wait(240) == 1
+
+    def plain(text: str) -> str:
+        return re.sub(r" +\d+ s |[\d.]+s", "", text.replace("\r", ""))
+
+    assert plain(said.read_text("utf-8")) == plain(alone.stdout)
+    names = shop.git("ls-tree", "--name-only", "refs/constructicon/main").split()
+    assert "other.txt" in names and "first.txt" not in names
+    assert not (shop.root / "constructicon-land").exists()
 
 
 def test_a_change_that_is_taken_out_takes_its_attributes_with_it(shop: Shop) -> None:

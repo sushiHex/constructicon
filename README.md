@@ -201,7 +201,7 @@ from the network. When nobody rewrites it any more, it says so.
 When a branch is refused, `constructicon-land my-branch --why -- pytest` looks for the change
 that it fails with. It tests the branch with some of the others at a time. It names a change only
 when the whole merge fails twice, and passes without that change. It lands nothing. It runs your
-command at most 30 times, fewer for few changes, and no other landing can work meanwhile. The exit
+command at most 30 times, fewer for few changes, and other landings need not wait for it. The exit
 code is 1 when it names a change or the branch fails alone, 0 when the whole merge passes now,
 and 2 when nothing is proven. The answer is right only if your command always gives the same
 result.
@@ -230,6 +230,8 @@ test, which is also in `fix-tea`, and one for each round of the repair. If this 
 test, a person looks first. All this proves that your command failed with the test and passes now,
 not that the test shows the fault you meant: read it before you take it. Both crews do what the
 report says, so read one from a stranger first.
+For several reports, start one such command for each at the same time. The crews and the runs that
+prove a test work side by side, and only the landings wait for each other.
 
 To test all of them together once more, perhaps with more tests than the agents ran, land any
 of them again with that command. To leave one out, give them all up with
@@ -254,24 +256,29 @@ its own, a test that needed the Python of one computer, and others for gaps that
 
 ## Show in every clone what was tested
 
-Each landing leaves a proof in your repository: a Git tag under `refs/proofs/` that names the
-landed commit. It has your command, the last line that it printed, and how its environment was
-made, with the packages. Folders of your computer are left out, but one with a space in its name
+Each landing leaves a proof in your repository: a commit under `refs/proofs/` on top of the landed
+one, with the same files. It has your command, the last line that it printed, and how its environment
+was made, with the packages. Folders of your computer are left out, but one with a space in its name
 can keep a part of that. The command and that line can have anything else in them too, so look at
 the proofs before you push them the first time. The push also publishes the landed commits
 themselves, even those that wait or were dropped:
 
 ```bash
-git for-each-ref --format="%(refname) %(contents)" refs/proofs
-git push origin 'refs/proofs/*:refs/proofs/*'
+git for-each-ref --format="%(parent) %(contents)" refs/proofs/v2
+git push origin 'refs/proofs/v2/*:refs/proofs/v2/*'
 ```
 
-In another clone, `git fetch origin 'refs/proofs/*:refs/proofs/*'` gets them. When Git refuses the
-push, fetch first. Then `constructicon-land --list` works there without a network. It shows the
-landings, and says of the newest commit of `main` that a proof names exactly this commit, or only
-another one with the same files, as after a squash, or neither. Neither does not mean that it is
-bad: nothing here shows that it was tested. A proof is a record and not a signature. Everybody who
-can push to your repository can write one.
+This gets them in another clone:
+
+```bash
+git fetch --no-prune origin 'refs/proofs/v2/*:refs/proofs/v2/*'
+```
+
+Then `constructicon-land --list` works there without a network. It shows the landings, and says of
+the newest commit of `main` that a proof names exactly this commit, or only another one with the
+same files, as after a squash, or neither. Neither does not mean that it is bad: nothing here shows
+that it was tested. A proof is a record and not a signature. Everybody who can push to your
+repository can write one.
 
 ## What it does and does not do
 

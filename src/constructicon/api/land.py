@@ -24,6 +24,7 @@ import asyncio
 import contextlib
 import functools
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -147,6 +148,10 @@ def _typed(*argv: str) -> str:
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
 
 
+# GitHub takes only commits outside of branches and tags. The first proofs were tags, without "v2".
+PROOFS = "refs/proofs/v2"
+
+
 def _commit(repo: Path, branch: str) -> str:
     for name in (f"refs/heads/{branch}", branch):
         if commit := _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", no=""):
@@ -161,14 +166,9 @@ def _contains(repo: Path, new: str, old: str) -> bool:
 def _deliver(repo: Path, authority: Path, target: str, newest: str, why: bool = False) -> None:
     """Give the developer the newest landing, which contains the others and keeps them all, and
     the proofs. With ``why`` no reference moves, but the commits that the answer names are there."""
-    there, ours = ({} if why else dict(line.split(" ") for line in _git(
-        folder, "for-each-ref", "--format=%(refname) %(taggerdate:unix)", "refs/proofs",
-    ).split("\n") if line) for folder in (repo, authority))
-    # Each by its name: with "refs/proofs/*" Git can take away those of another computer. That can
-    # have one of the same merge, which is the same commit there. The newer one stays.
-    _git(repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--stdin", str(authority),
-         given="\n".join((newest, *(f"{name}:{name}" for name, at in ours.items()
-                                    if int(at) > int(there.get(name) or 0)))))
+    # The settings can say --prune, which takes away the proofs of other computers.
+    _git(repo, "fetch", "-q", "--no-tags", "--no-prune", "--no-write-fetch-head", str(authority),
+         newest, *([] if why else [f"{PROOFS}/*:{PROOFS}/*"]))
     if not why:
         _git(repo, "update-ref", "--no-deref",
              f"refs/constructicon/{target.removeprefix('refs/heads/')}", newest)
@@ -194,10 +194,9 @@ def _public(text: str) -> str:
     return _FOLDERS.sub("", text)
 
 
-def _prove(authority: Path, target: str, landing: Landing) -> None:
-    """Keep what the check said of a landing in a tag that names its commit."""
-    name = f"refs/proofs/{landing.commit}"
-    if landing.outcome != "landed" and (_refs(authority, name) or not _git(
+def _prove(authority: Path, landing: Landing) -> None:
+    """Keep what the check said of a landing in a commit on top of it, with the same files."""
+    if landing.outcome != "landed" and (landing.commit in _proofs(authority) or not _git(
             authority, "for-each-ref", f"--points-at={landing.commit}",
             "refs/constructicon/effects")):
         return  # It has one from when it landed, or it is a commit of the developer.
@@ -209,26 +208,34 @@ def _prove(authority: Path, target: str, landing: Landing) -> None:
     lines = (_short(*map(_public, landing.checks[0])), "",
              f"Command: {_public(landing.checks[0][0])}",
              _public(re.split(r"\. (?=[A-Z])", first)[0]), *packages)
-    _git(authority, "update-ref", name, _git(authority, "mktag", given=(
-        f"object {landing.commit}\ntype commit\ntag {target.removeprefix('refs/heads/')}\n"
-        f"tagger constructicon <> {int(time.time())} +0000\n\n"
-        + "".join(f"{_plain(line)}\n" for line in lines))))
+    tree = _git(authority, "rev-parse", f"{landing.commit}^{{tree}}")
+    who = f"constructicon <> {int(time.time())} +0000"
+    proof = _git(authority, "hash-object", "-t", "commit", "-w", "--stdin", given=(
+        f"tree {tree}\nparent {landing.commit}\nauthor {who}\ncommitter {who}\n\n"
+        + "".join(f"{_plain(line)}\n" for line in lines)))
+    _git(authority, "update-ref", f"{PROOFS}/{proof}", proof)
 
 
 def _proofs(repo: Path) -> dict[str, tuple[str, str, str, str, str]]:
-    """What each proof here says of its commit, the newest last: the branch, when, and what the
-    check said. Then the tree of that commit, and the commit that landed with it."""
-    # The name of the reference proves nothing. Anybody can have written one, so read with care.
-    said = {found[1]: found.groups()[1:] for line in _git(
-        repo, "for-each-ref", "--sort=taggerdate",
-        "--format=%(object) %(type) %(tag) %(taggerdate:unix) %(contents:subject)", "refs/proofs",
-    ).split("\n") if (found := re.fullmatch(r"(\w+) commit (\S+) (\d{1,10}) (.*)", line))}
-    here = {commit: (tree, [*parents[1:2], commit][0]) for commit, tree, *parents in (
-        line.split(" ") for line in _fixed(
-            repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
-            "--format=%H %T %P", "--stdin", given="\n".join(said)).split("\n") if line)}
-    return {commit: (branch, at, why, *here[commit])
-            for commit, (branch, at, why) in said.items() if commit in here}
+    """What the newest proof here of each landing says, the newest last: the branch, when, and what
+    the check said. Then the tree of the landed commit, and the commit that landed with it."""
+    # Anybody can have written one, so read with care: its own name, one parent, and its files.
+    made = [proof for line in _git(
+        repo, "for-each-ref", "--sort=refname", "--sort=committerdate", "--format="
+        "%(refname:lstrip=3) %(objectname) %(parent) %(tree) %(committerdate:unix) "
+        "%(contents:subject)", PROOFS,
+    ).split("\n") if (proof := re.fullmatch(r"(\w+) \1 (\w+) (\w+) (\d{1,10}) (.*)", line))]
+    landings = {landing[1]: landing for line in _fixed(
+        repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
+        "--format=%H %T %P %s", "--stdin", given="\n".join(proof[2] for proof in made),
+    ).split("\n") if (landing := re.fullmatch(
+        r"(\w+) (\w+) \w+ (\w+) constructicon: verified merge of \3 into refs/heads/(\S+)", line))}
+    proofs: dict[str, tuple[str, str, str, str, str]] = {}
+    for _, commit, tree, at, why in (proof.groups() for proof in made):
+        if (landing := landings.get(commit)) and landing[2] == tree:
+            proofs.pop(commit, None)  # The newer one goes to the end.
+            proofs[commit] = landing[4], at, why, tree, landing[3]
+    return proofs
 
 
 def _landed(authority: Path, target: str, new: str, old: str) -> list[str]:
@@ -258,7 +265,9 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
     _git(authority, "config", "core.longpaths", "true")  # Windows stops at 260 otherwise.
     # Git merges with the attributes of the branch it merges into, such as "merge=union".
     _git(authority, "config", "attr.tree", target)
-    _git(authority, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--stdin", str(common),
+    # Git may tidy up now, and a --why or a crew at work needs commits that no branch has.
+    _git(authority, "-c", "gc.pruneExpire=2.weeks.ago", "fetch", "-q", "--no-tags",
+         "--no-write-fetch-head", "--stdin", str(common),
          given="\n".join((base, candidate, *(
              line.partition(" ")[0] for line in tags.split("\n") if line))))
     ours = _git(authority, "rev-parse", "--verify", "--quiet", target, no="")
@@ -307,6 +316,17 @@ def _place(state: Path) -> Iterator[Path]:
             place.parent.rmdir()
 
 
+@contextlib.contextmanager
+def _room(state: Path) -> Iterator[Path]:
+    """A folder of its own for each crew and each --why at work, to go away as a whole."""
+    for number in itertools.count(1):
+        if held := lock_file(state / f"repair-{number}.lock"):
+            name = f"{state.name}-repair" + f"-{number}" * (number > 1)
+            with held, _place(state.with_name(name)) as place:
+                yield place
+            return
+
+
 async def _land(state: Path, authority: Path, target: str, candidate: str, tags: str,
                 check: CheckSpec, place: Path) -> Landing:
     journal = SqliteJournal(state / "journal.db")
@@ -338,7 +358,7 @@ async def _land(state: Path, authority: Path, target: str, candidate: str, tags:
             status == "passed" for _, status, _ in landing.checks):
         landing = landing.model_copy(update={"commit": tested})
     if landing.commit:
-        _prove(authority, target, landing)
+        _prove(authority, landing)
     return landing
 
 
@@ -442,12 +462,12 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
     return 0
 
 
-def _why(world: GitWorld, onto: str, branch: str, base: str, candidate: GitSha, tags: str,
-         repair: str) -> int:
+def _why(world: GitWorld, onto: str, branch: str, base: str, tip: GitSha, candidate: GitSha,
+         tags: str, repair: str) -> int:
     """Name the other changes of a refused merge without which it passes. A change is the step from
-    one commit to the next on the first-parent line of the target. This lands nothing."""
+    one commit to the next on the first-parent line up to ``tip``. This lands nothing, so others
+    land meanwhile. It asks only for commits, and never where a branch is now."""
     authority, target = world.authority, world.gates.target_ref
-    tip = authority.resolve_ref(target)
 
     def git(*argv: str, given: str | None = None) -> str:
         return authority._run(*argv, input_text=given).stdout.strip()
@@ -524,8 +544,8 @@ def _why(world: GitWorld, onto: str, branch: str, base: str, candidate: GitSha, 
     for k in range(1, n + 1):
         show(k)
     print("\n" * (n > 0) + "Your command runs on it again. If it fails, it runs on parts of it, at "
-          f"most {min(RUNS, 2 ** n + n + 4)} times in all. Nothing lands, and no other landing in "
-          "the repository can work meanwhile.\n", flush=True)
+          f"most {min(RUNS, 2 ** n + n + 4)} times in all. Nothing lands, and other landings need "
+          "not wait for it.\n", flush=True)
     status, said = test(n, what="the whole merge")
     if status == "passed":
         print("\nThe whole merge passes now. This landed nothing.")
@@ -758,6 +778,7 @@ class Repair:
     began: datetime
     landed: bool
     took: float
+    waited: float
     shifts: tuple[Mapping[str, Any], ...]  # As ``repair.Shift``, one for each crew that worked.
 
     @property
@@ -767,7 +788,9 @@ class Repair:
                                       for part in ("seconds", "read", "cached", "wrote"))
         known = all(shift["read"] is not None for shift in self.shifts)
         return (f"{_long(crews)} for {len(self.shifts)} crew{'s' * (len(self.shifts) != 1)}, "
-                f"{_long(self.took - crews)} for what tests their work" + (
+                f"{_long(self.took - crews - self.waited)} for what tests their work" + (
+                    f", {_long(self.waited)} of waiting for other landings"
+                    if self.waited >= 1 else "") + (
                     f". They read {read:,} tokens, {cached:,} of these from a cache, and wrote "
                     f"{wrote:,}" if known else ""))
 
@@ -790,7 +813,8 @@ def _repairs(state: Path, known: dict[str, Any]) -> list[Repair]:
                                  if isinstance(it.payload, dict) and "branch" in it.payload), work)
             known[run.run_id] = Repair(
                 work["branch"], run.created_at.astimezone(), work.get("code") == 0,
-                (ended - run.created_at).total_seconds(), tuple(work["shifts"]),
+                (ended - run.created_at).total_seconds(), work.get("waited", 0.0),
+                tuple(work["shifts"]),
             ) if work.get("shifts") else None  # Runs of an older version have none.
     return [each for each in known.values() if isinstance(each, Repair)]
 
@@ -955,6 +979,9 @@ def _list() -> int:
     return 0
 
 
+WAITS = "Waiting for another landing in this repository."
+
+
 def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = False) -> int:
     """Land the branch, or only look ``why`` it fails. Without one, drop what waits."""
     repo, common, state = _places()
@@ -962,7 +989,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
     _waits(state, clean=True)
     lane, mine, claim = lock_file(state / "lane.lock"), state / "waiting", None
     if lane is None:
-        print("Waiting for another landing in this repository.", flush=True)
+        print(WAITS, flush=True)
         mine.mkdir(exist_ok=True)
         mine /= f"{_commit(repo, branch) if branch else ''}-{os.getpid()}"
     while lane is None:
@@ -973,7 +1000,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
         lane = lock_file(state / "lane.lock")
     if claim:
         claim.close()
-    with lane, _place(state) as place:
+    with lane:
         os.utime(state / "lane.lock")  # So that --list knows which run is not dead.
         target = f"refs/heads/{onto}"
         # Exactly this name. Windows and macOS find main as Main too, where no landing waits.
@@ -1020,6 +1047,11 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
             _typed(*check), (_program(authority, (candidate, tip, base), *check), *check[1:]),
             CHECK_TIMEOUT_S)
 
+        def land(commit: str) -> Landing:
+            with _place(state) as place:
+                return asyncio.run(_land(
+                    state, authority, target, commit, tags, command, place))
+
         if not _contains(authority, tip, base):
             if why:
                 raise Unready(f"{onto} has new commits, and {tip[:12]}, which landed earlier, does "
@@ -1027,7 +1059,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
                               "the two together")
             print(f"{onto} has new commits, and {tip[:12]}, which landed earlier, does not have "
                   "them. Checking the two together first.", flush=True)
-            both = asyncio.run(_land(state, authority, target, base, tags, command, place))
+            both = land(base)
             if both.undecided:
                 return _report(repo, authority, target, both, "")
             if both.commit is None:
@@ -1061,11 +1093,14 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
             f"merge {onto if tip == base else f'{tip} ({onto} and what landed on it)'} into "
             f"{branch}, ")
         if why:
-            return _why(git_world(
-                journal=SqliteJournal(state / "journal.db"), repo_path=authority,
-                workspaces_root=place, target_ref=target, checks=(command,), checkout=True,
-            ), onto, branch, base, GitSha(candidate), tags, merge)
-        landing = asyncio.run(_land(state, authority, target, candidate, tags, command, place))
+            journal = SqliteJournal(state / "journal.db")  # Only one at a time may make it.
+            lane.close()
+            with _room(state) as place:
+                return _why(git_world(
+                    journal=journal, repo_path=authority, workspaces_root=place,
+                    target_ref=target, checks=(command,), checkout=True,
+                ), onto, branch, base, GitSha(tip), GitSha(candidate), tags, merge)
+        landing = land(candidate)
         if landing.commit or (landing.outcome == "already landed" and not landing.undecided):
             _doubt(authority, target, command.name, landing.commit or tip, bool(landing.commit))
         return _report(repo, authority, target, landing, merge)
