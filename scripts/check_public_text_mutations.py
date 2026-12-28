@@ -89,6 +89,8 @@ MUTANTS = (
     ("what a proof names is read", MODULE + "proved",
      'proof.get("object") or {}, "proof"', '{"type": "commit", "sha": "0" * 40}, "proof"',
      PROOFS),
+    ("the tagger of a proof is scanned", MODULE + "_reached",
+     """f"{tagger.get('name', '')} {tagger.get('email', '')}\"""", '""', PROOFS),
     ("a proof listing that is not a list is refused", MODULE + "proved",
      "if not isinstance(proofs, list):", "if False:",
      TESTS + "test_a_proof_listing_that_is_not_a_list_fails_closed"),

@@ -659,11 +659,15 @@ def test_every_proof_is_scanned_in_full():
     found, _ = swept({
         "git/matching-refs/proofs/": [proof(leaky_name, "commit", Y),
                                       proof(P, "tag", "5" * 40),
-                                      proof(Q, "tag", "7" * 40)],
+                                      proof(Q, "tag", "7" * 40),
+                                      proof("8" * 40, "tag", "9" * 40)],
         f"git/tags/{'5' * 40}": {"tag": "clean", "message": f"release {LEAK}",
                                  "object": {"type": "commit", "sha": Q}},
         f"git/tags/{'7' * 40}": {"tag": f"internal-{SECRET}", "message": "clean",
                                  "object": {"type": "commit", "sha": X}},
+        f"git/tags/{'9' * 40}": {"tag": "clean", "message": "clean",
+                                 "tagger": {"name": "t", "email": f"{SECRET}@test.invalid"},
+                                 "object": {"type": "commit", "sha": Q}},
         f"compare/main...{Y}": comparison(),
         f"compare/main...{Q}": comparison(),
         f"compare/main...{X}": comparison(X),
@@ -674,7 +678,8 @@ def test_every_proof_is_scanned_in_full():
         return hashlib.sha256(name.encode()).hexdigest()[:12]
 
     assert found == [("proof name", digest(leaky_name)), ("proof message", digest(P)),
-                     ("proof message", digest(Q)), ("proof file", X[:12])]
+                     ("proof message", digest(Q)), ("proof file", X[:12]),
+                     ("proof message", digest("8" * 40))]
 
 
 def test_a_proof_listing_that_is_not_a_list_fails_closed(tmp_path, monkeypatch, capsys):
