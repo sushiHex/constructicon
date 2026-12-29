@@ -392,7 +392,8 @@ def test_no_crew_starts_when_none_can_help(shop: Shop) -> None:
 
 
 @pytest.mark.parametrize("how", ["", pytest.param(
-    ", creationflags=0x208" if os.name == "nt" else ", start_new_session=True",
+    ", creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW"
+    if os.name == "nt" else ", start_new_session=True",
     marks=pytest.mark.skipif(sys.platform == "darwin", reason="macOS does not find it"))],
     ids=["a helper", "a helper with a session of its own"])
 def test_what_a_crew_leaves_at_work_stops_with_the_crew(shop: Shop, how: str) -> None:

@@ -26,6 +26,9 @@ An issue, assignment or ready label grants no authority. A status or review
 request alone permits no external mutation. Respect owner restrictions and
 required checks. Report the outcome, evidence, remaining uncertainty and blockers.
 
+Keep the user's desktop uninterrupted. Use background-only tools. Run tests that
+can open consoles or spawn process trees on isolated runners, including delegates.
+
 ### Several branches at once
 
 Agents that work side by side in worktrees of one clone land their branches with this

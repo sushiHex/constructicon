@@ -18,6 +18,9 @@ import pytest
 from constructicon.substrate.gates import offspring
 
 BEAT = """import os, sys, time
+if os.name == "nt" and os.environ.get("CHECK_NO_CONSOLE"):
+    import ctypes
+    assert not ctypes.windll.kernel32.GetConsoleWindow()
 for _ in range(2400):
     if os.path.exists(sys.argv[1] + '.enough'): break
     open(sys.argv[1], 'a').write('.')
@@ -25,7 +28,9 @@ for _ in range(2400):
 """
 # Starts the rest of its arguments apart from itself, and ends. The other one stays.
 APART = """import os, subprocess, sys
-flags = {'creationflags': 0x208} if os.name == 'nt' else {'start_new_session': True}
+flags = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+         if os.name == 'nt' else {'start_new_session': True})
+os.environ["CHECK_NO_CONSOLE"] = "1"
 subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                  stderr=subprocess.DEVNULL, **flags)
 """

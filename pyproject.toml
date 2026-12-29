@@ -1,6 +1,6 @@
 [project]
 name = "constructicon"
-version = "0.1.0"
+version = "0.1.0rc1"
 description = "An OS for agentic software-engineering pipelines: one graph IR, sealed execution manifests, proof-carrying effects."
 readme = "README.md"
 requires-python = ">=3.11"

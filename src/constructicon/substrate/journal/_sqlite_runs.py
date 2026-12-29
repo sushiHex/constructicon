@@ -85,6 +85,7 @@ class ValidatedRunWorld:
     creation_plan: RunCreationPlan | None
 
 
+@once_per_value
 def _run_world_fact_hash_values(
     run_id_value: object,
     manifest_hash_value: object,

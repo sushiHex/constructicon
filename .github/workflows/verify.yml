@@ -70,7 +70,7 @@ jobs:
         landing:
           - tests/e2e/test_land.py
           - tests/e2e/test_land_page.py tests/e2e/test_land_repair.py
-          - tests/e2e/test_traps.py
+          - tests/e2e/test_traps.py tests/substrate/test_offspring.py
     steps:
       - uses: actions/checkout@v4
         with:
