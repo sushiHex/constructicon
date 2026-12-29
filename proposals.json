@@ -1,0 +1,73 @@
+{
+  "0_5": [
+    "src/packaging/tags.py",
+    [
+      [
+        "    if len(parts) < 3:\n        # CPython3.7 and earlier uses \".pyd\" on Windows.\n        yield from _cpython_abis(sys.version_info[:2])\n        return",
+        "    if len(parts) < 3:\n        if ext_suffix == \".pyd\" and sys.implementation.name == \"cpython\":\n            # CPython 3.7 and earlier uses \".pyd\" on Windows.\n            yield from _cpython_abis(sys.version_info[:2])\n        else:\n            yield \"none\"\n        return"
+      ],
+      [
+        "    elif soabi:\n        # pyston, ironpython, others?\n        abi = soabi\n    else:\n        return",
+        "    elif soabi:\n        # pyston, ironpython, others?\n        abi = soabi\n    else:\n        abi = \"none\""
+      ]
+    ]
+  ],
+  "0_6": [
+    "src/packaging/tags.py",
+    [
+      [
+        "        for major_version in range(version[0], 10, -1):\n            compat_version = major_version, minor_version",
+        "        for major_version in range(version[0], 10, -1):\n            # Apple moved from macOS 15 directly to macOS 26.\n            if 16 <= major_version <= 25:\n                continue\n            compat_version = major_version, minor_version"
+      ]
+    ]
+  ],
+  "0_8": [
+    "src/packaging/tags.py",
+    [
+      [
+        "        case \"iOS\":\n            return ios_platforms()",
+        "        case \"iOS\" | \"iPadOS\":\n            return ios_platforms()"
+      ]
+    ]
+  ],
+  "0_10": [
+    "src/packaging/tags.py",
+    [
+      [
+        "    if len(abis) == 0:\n        return False\n    # expect e.g., cp313\n    m = re.match(r\"cp\\d+(.*)\", abis[0])\n    if not m:\n        return False\n    abiflags = m.group(1)\n    return \"t\" in abiflags",
+        "    for abi in abis:\n        match = re.fullmatch(r\"cp\\d+([a-z]*)\", abi)\n        if match:\n            return \"t\" in match.group(1)\n    return False"
+      ]
+    ]
+  ],
+  "2_3": [
+    "more_itertools/more.py",
+    [
+      [
+        "            except IndexError:\n                self._index = None\n            else:\n                self._index += 1\n                return item\n\n        item = next(self._source)\n        self._cache.append(item)",
+        "            except IndexError:\n                pass\n            else:\n                self._index += 1\n                return item\n\n        item = next(self._source)\n        self._index = None\n        self._cache.append(item)"
+      ],
+      [
+        "    def seek(self, index):\n        self._index = index\n        remainder = index - len(self._cache)\n        if remainder > 0:\n            consume(self, remainder)",
+        "    def seek(self, index):\n        remainder = index - len(self._cache)\n        if remainder <= 0:\n            self._index = index\n            return\n\n        self._index = None\n        for skipped in range(remainder):\n            try:\n                next(self)\n            except StopIteration:\n                # Preserve the distance beyond the end for relative seeks.\n                self._index = len(self._cache) + remainder - skipped\n                break"
+      ]
+    ]
+  ],
+  "2_4": [
+    "more_itertools/more.py",
+    [
+      [
+        "    it = chain(iterable, repeat(_marker, window_size - 1))\n    windows = windowed(it, window_size)",
+        "    it = chain(iterable, repeat(_marker, window_size - 1))\n    windows = windowed(it, window_size, fillvalue=_marker)"
+      ]
+    ]
+  ],
+  "2_8": [
+    "more_itertools/recipes.py",
+    [
+      [
+        "    pools = tuple(map(tuple, iterables)) * repeat",
+        "    repeat = _index(repeat)\n    if repeat < 0:\n        raise ValueError('repeat argument cannot be negative')\n    pools = tuple(map(tuple, iterables)) * repeat"
+      ]
+    ]
+  ]
+}
