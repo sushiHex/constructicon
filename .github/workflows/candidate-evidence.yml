@@ -64,8 +64,21 @@ jobs:
                   assert s.count(old)==1,(old[:80],s.count(old))
                   s=s.replace(old,new)
               p.write_text(s)
-          run('baseline')
+          changes={"1_3":["src/humanize/time.py",[["    if delta.days < 0:\n        now = _now()\n        return now - (now + delta)\n    return delta\n\n\ndef _date_and_delta(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> tuple[Any, Any]:\n    \"\"\"Turn a value into a date and a timedelta which represents how long ago it was.\n\n    If that's not possible, return `(None, value)`.\n    \"\"\"\n    import datetime as dt\n\n    if not now:\n        now = _now()\n    if isinstance(value, dt.datetime):\n        date = value\n        delta = now - value\n    elif isinstance(value, dt.timedelta):\n        date = now - value\n        delta = value\n    else:\n        try:\n            value = value if precise else round(value)\n            delta = dt.timedelta(seconds=value)\n            date = now - delta\n        except (ValueError, TypeError):\n            return None, value\n    return date, _abs_timedelta(delta)\n","    return abs(delta)\n\n\ndef _as_timedelta(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> dt.timedelta | None:\n    \"\"\"Return the signed duration without constructing a date for it.\"\"\"\n    import datetime as dt\n\n    if isinstance(value, dt.datetime):\n        return (now or _now()) - value\n    if isinstance(value, dt.timedelta):\n        return value\n    try:\n        return dt.timedelta(seconds=value if precise else round(value))\n    except (OverflowError, ValueError, TypeError):\n        return None\n\n\ndef _date_and_delta(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> tuple[Any, Any]:\n    \"\"\"Turn a value into a date and the absolute duration from that date.\"\"\"\n    import datetime as dt\n\n    now = now or _now()\n    delta = _as_timedelta(value, now=now, precise=precise)\n    if delta is None:\n        return None, value\n    try:\n        date = value if isinstance(value, dt.datetime) else now - delta\n    except OverflowError:\n        return None, value\n    return date, _abs_timedelta(delta)\n"],["    date, delta = _date_and_delta(value, now=now)\n    if date is None:\n        return str(value)\n    # determine tense by value only if datetime/timedelta were passed\n    if isinstance(value, (dt.datetime, dt.timedelta)):\n        future = date > now\n","    delta = _as_timedelta(value, now=now)\n    if delta is None:\n        return str(value)\n    if isinstance(value, (dt.datetime, dt.timedelta)):\n        future = delta.days < 0\n"],["    date, delta = _date_and_delta(value, precise=True)\n    if date is None:","    delta = _as_timedelta(value, precise=True)\n    if delta is None:"],["    suppress_set = {Unit[s.upper()] for s in suppress}","    delta = _abs_timedelta(delta)\n    suppress_set = {Unit[s.upper()] for s in suppress}"]]],"0_5":["src/packaging/tags.py",[["    if len(parts) < 3:\n        # CPython3.7 and earlier uses \".pyd\" on Windows.\n        yield from _cpython_abis(sys.version_info[:2])\n        return","    if len(parts) < 3:\n        if ext_suffix == \".pyd\":\n            # CPython 3.7 and earlier uses \".pyd\" on Windows.\n            yield from _cpython_abis(sys.version_info[:2])\n        return"]]]}
+          git('restore','--source='+sha,'--',module)
+          parent=run('parent')
           apply()
-          run('visible')
+          first=run('first')
+          final=first
+          if key in changes:
+              git('restore','--',edits[key][0])
+              edits.update(changes)
+              apply()
+              final=run('second')
+          git('switch','-q','-f','--detach',sha)
+          control=run('control')
+          valid=parent[0]==1 and control[0]==0 and bool(control[1])
+          print('MATCH',key,valid,first==control,final==control)
+          assert valid
           PY
           python "$RUNNER_TEMP/check.py" ${{ matrix.id }}
