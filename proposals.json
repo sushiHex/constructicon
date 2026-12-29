@@ -4,19 +4,19 @@
     [
       [
         "    if delta.days < 0:\n        now = _now()\n        return now - (now + delta)\n    return delta\n\n\ndef _date_and_delta(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> tuple[Any, Any]:\n    \"\"\"Turn a value into a date and a timedelta which represents how long ago it was.\n\n    If that's not possible, return `(None, value)`.\n    \"\"\"\n    import datetime as dt\n\n    if not now:\n        now = _now()\n    if isinstance(value, dt.datetime):\n        date = value\n        delta = now - value\n    elif isinstance(value, dt.timedelta):\n        date = now - value\n        delta = value\n    else:\n        try:\n            value = value if precise else round(value)\n            delta = dt.timedelta(seconds=value)\n            date = now - delta\n        except (ValueError, TypeError):\n            return None, value\n    return date, _abs_timedelta(delta)\n",
-        "    return abs(delta)\n\n\ndef _delta_and_future(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> tuple[dt.timedelta | None, bool | None]:\n    \"\"\"Return an absolute duration and the inferred tense, when available.\"\"\"\n    import datetime as dt\n\n    if isinstance(value, dt.datetime):\n        delta = (now or _now()) - value\n        future = delta.days < 0\n    elif isinstance(value, dt.timedelta):\n        delta = value\n        future = delta.days < 0\n    else:\n        try:\n            delta = dt.timedelta(seconds=value if precise else round(value))\n        except (OverflowError, ValueError, TypeError):\n            return None, None\n        future = None\n    return _abs_timedelta(delta), future\n"
+        "    return abs(delta)\n\n\ndef _as_timedelta(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> dt.timedelta | None:\n    \"\"\"Return the signed duration without constructing a date for it.\"\"\"\n    import datetime as dt\n\n    if isinstance(value, dt.datetime):\n        return (now or _now()) - value\n    if isinstance(value, dt.timedelta):\n        return value\n    try:\n        return dt.timedelta(seconds=value if precise else round(value))\n    except (OverflowError, ValueError, TypeError):\n        return None\n\n\ndef _date_and_delta(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> tuple[Any, Any]:\n    \"\"\"Turn a value into a date and the absolute duration from that date.\"\"\"\n    import datetime as dt\n\n    now = now or _now()\n    delta = _as_timedelta(value, now=now, precise=precise)\n    if delta is None:\n        return None, value\n    try:\n        date = value if isinstance(value, dt.datetime) else now - delta\n    except OverflowError:\n        return None, value\n    return date, _abs_timedelta(delta)\n"
       ],
       [
         "    date, delta = _date_and_delta(value, now=now)\n    if date is None:\n        return str(value)\n    # determine tense by value only if datetime/timedelta were passed\n    if isinstance(value, (dt.datetime, dt.timedelta)):\n        future = date > now\n",
-        "    delta, inferred_future = _delta_and_future(value, now=now)\n    if delta is None:\n        return str(value)\n    if inferred_future is not None:\n        future = inferred_future\n"
+        "    delta = _as_timedelta(value, now=now)\n    if delta is None:\n        return str(value)\n    if isinstance(value, (dt.datetime, dt.timedelta)):\n        future = delta.days < 0\n"
       ],
       [
         "    date, delta = _date_and_delta(value, precise=True)\n    if date is None:",
-        "    delta, _future = _delta_and_future(value, precise=True)\n    if delta is None:"
+        "    delta = _as_timedelta(value, precise=True)\n    if delta is None:"
       ],
       [
-        "    import datetime as dt\n\n    value = _convert_aware_datetime(value)\n    when = _convert_aware_datetime(when)",
-        "    value = _convert_aware_datetime(value)\n    when = _convert_aware_datetime(when)"
+        "    suppress_set = {Unit[s.upper()] for s in suppress}",
+        "    delta = _abs_timedelta(delta)\n    suppress_set = {Unit[s.upper()] for s in suppress}"
       ]
     ]
   ],
