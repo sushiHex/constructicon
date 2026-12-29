@@ -16,6 +16,15 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Landing candidate 0.1.0rc1 (#693)
+
+- Windows helper tests request a separate process group without a console. The child checks for
+  a console before signalling readiness. Use isolated runners for process-tree tests.
+- Repeated run-world hashes reuse the existing exact-value memoizer. Each transaction still reads
+  creator rows and checks seals. The write-cost test counts both reads and canonical computations.
+- The candidate is unpublished. A scripted replay measures the repair path with known patches.
+  It cannot establish that an agent would independently discover or repair those faults.
+
 ## What a crew started ends with the crew (#662)
 
 - A helper that a crew started in a session of its own went on after the crew. It could change files
