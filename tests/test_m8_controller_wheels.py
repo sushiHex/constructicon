@@ -225,7 +225,28 @@ def test_a_failed_write_leaves_no_file_and_a_retry_succeeds(
     assert (tmp_path / wheel["file"]).read_bytes() == data
 
 
-def test_an_interrupt_stays_an_interrupt_when_the_partial_file_cannot_be_deleted(
+def test_interrupt_during_exclusive_creation_leaves_no_cache_entry(
+    wheels, selection, tmp_path: Path, monkeypatch,
+) -> None:
+    wheel, data = selection
+    monkeypatch.setattr(wheels.urllib.request, "urlopen", lambda *_a, **_k: io.BytesIO(data))
+    path_open = Path.open
+
+    def interrupt_after_creation(path, mode):
+        assert mode == "xb"
+        path_open(path, mode).close()
+        raise KeyboardInterrupt("stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", interrupt_after_creation)
+        with pytest.raises(KeyboardInterrupt, match=r"^stopped$"):
+            wheels.acquire(tmp_path, [wheel])
+    assert list(tmp_path.iterdir()) == []
+    wheels.acquire(tmp_path, [wheel])
+    assert (tmp_path / wheel["file"]).read_bytes() == data
+
+
+def test_an_interrupt_stays_an_interrupt_when_the_staged_file_cannot_be_deleted(
     wheels, selection, tmp_path: Path, monkeypatch,
 ) -> None:
     wheel, data = selection
@@ -246,7 +267,12 @@ def test_an_interrupt_stays_an_interrupt_when_the_partial_file_cannot_be_deleted
         with pytest.raises((wheels.WheelFailure, KeyboardInterrupt)) as raised:
             wheels.acquire(tmp_path, [wheel])
     assert raised.type is KeyboardInterrupt
-    assert deletions == [tmp_path / wheel["file"]]
+    assert len(deletions) == 1
+    assert deletions[0].parent.parent == tmp_path
+    assert deletions[0].name == wheel["file"]
+    assert not (tmp_path / wheel["file"]).exists()
+    wheels.acquire(tmp_path, [wheel])
+    assert (tmp_path / wheel["file"]).read_bytes() == data
 
 
 def test_a_file_that_appears_during_the_download_is_kept(

@@ -58,6 +58,7 @@ class RunHost:
         journal: Journal,
         max_concurrency: int = 4,
         on_failure: FailureSink | None = None,
+        on_pump_failure: Callable[[BaseException], None] | None = None,
         recovery_page_size: int = 100,
         resume_pages_per_tick: int = 4,
         resume_retry_s: float = 0.25,
@@ -95,6 +96,7 @@ class RunHost:
         # can retry after the cause changes.
         self._deferred: set[RunId] = set()
         self._on_failure = on_failure
+        self._on_pump_failure = on_pump_failure
         self._closed = False
         self._wake = asyncio.Event()
         self._pump_task: asyncio.Task[None] | None = None
@@ -595,6 +597,9 @@ class RunHost:
             exc = RuntimeError("Constructicon run-host recovery pump stopped unexpectedly")
         self._pump_failure = exc
         self._fail_scan_waiters(exc)
+        if self._on_pump_failure is not None:
+            self._on_pump_failure(exc)
+            return
         task.get_loop().call_exception_handler(
             {
                 "message": "Constructicon run-host recovery pump failed",

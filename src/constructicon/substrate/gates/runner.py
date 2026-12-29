@@ -754,12 +754,28 @@ def with_suppress_kill(pid: int) -> None:
 
 
 def _text(output: bytes | None) -> str:
-    """What a program wrote. It does not name its encoding: UTF-8, or else the computer's."""
-    output = output or b""  # On Windows, a pipe that breaks gives None.
-    try:
-        text = output.decode()
-    except UnicodeDecodeError:
-        text = output.decode(locale.getencoding(), errors="replace")
+    """Keep valid UTF-8 and use the local encoding only for undecodable runs."""
+    raw = output or b""
+    text = raw.decode(errors="surrogateescape")
+
+    if re.search(r"[\udc80-\udcff]", text):
+        encoding = locale.getencoding()
+
+        def local(match: re.Match[str]) -> str:
+            raw = match[0].encode(errors="surrogateescape")
+            return raw.decode(encoding, errors="replace")
+
+        # Byte pairs across adjacent local characters can look like UTF-8.
+        # Prefer an intact multibyte stream. Single-byte codecs accept almost
+        # anything, so they only fill gaps around valid UTF-8.
+        try:
+            decoded = raw.decode(encoding)
+        except UnicodeDecodeError:
+            decoded = ""
+        if decoded and len(decoded) < len(raw):
+            text = decoded
+        else:
+            text = re.sub(r"[\x00-\x7f\udc80-\udcff]+", local, text)
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 

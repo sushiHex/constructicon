@@ -89,7 +89,7 @@ _PINNED_ENV = {
     "GIT_AUTHOR_EMAIL": "authority@constructicon.invalid",
     "GIT_COMMITTER_NAME": "constructicon",
     "GIT_COMMITTER_EMAIL": "authority@constructicon.invalid",
-    # fixed dates: commit identity is deterministic for identical content
+    # fixed dates, or those of a parent: identical content is the identical commit
     "GIT_AUTHOR_DATE": "2026-01-01T00:00:00 +0000",
     "GIT_COMMITTER_DATE": "2026-01-01T00:00:00 +0000",
 }
@@ -342,9 +342,10 @@ class GitAuthority:
         cwd: Path | str | None = "AUTHORITY",
         check: bool = True,
         input_text: str | None = None,
+        date: str = _PINNED_ENV["GIT_COMMITTER_DATE"],
     ) -> subprocess.CompletedProcess[str]:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        env.update(_PINNED_ENV)
+        env.update(_PINNED_ENV, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
         directory = self._repo if cwd == "AUTHORITY" else cwd
         raw_result = subprocess.run(  # never a shell; messages via exact bytes
             [self.git_executable, *args],
@@ -391,6 +392,16 @@ class GitAuthority:
     def parents_of(self, commit: GitSha) -> tuple[GitSha, ...]:
         out = self._run("rev-list", "--parents", "-n", "1", commit).stdout.split()
         return tuple(GitSha(sha) for sha in out[1:])
+
+    def commit_tree(self, tree: str, message: str, *parents: str) -> GitSha:
+        """Commit a tree with the date of its newest parent. Git trusts dates: when a commit is
+        older than its parents, ``main..branch`` can list what ``main`` has."""
+        dates = self._run(
+            "log", "--no-walk", "--format=%ct", *parents).stdout.split() if parents else []
+        date = f"@{max(map(int, dates))} +0000" if dates else _PINNED_ENV["GIT_COMMITTER_DATE"]
+        return GitSha(self._run(
+            "commit-tree", tree, *(word for parent in parents for word in ("-p", parent)),
+            "--no-gpg-sign", input_text=message, date=date).stdout.strip())
 
     def changed_files(self, old: GitSha, new: GitSha) -> tuple[str, ...]:
         """The files that ``new`` adds or changes, without those that it deletes."""
@@ -649,20 +660,9 @@ class GitAuthority:
                 f"merge-tree failed ({result.returncode}): {result.stderr.strip()[:500]}"
             )
         tree = GitSha(result.stdout.splitlines()[0].strip())
-        merge_commit = GitSha(
-            self._run(
-                "commit-tree",
-                tree,
-                "-p",
-                base,
-                "-p",
-                candidate,
-                "--no-gpg-sign",
-                input_text=(
-                    f"constructicon: verified merge of {candidate} into {target_ref}"
-                ),
-            ).stdout.strip()
-        )
+        merge_commit = self.commit_tree(
+            tree, f"constructicon: verified merge of {candidate} into {target_ref}",
+            base, candidate)
         return PreparedMerge(
             subject=MergeSubject(
                 repository=self.repository_id,

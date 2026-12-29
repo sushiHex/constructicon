@@ -96,7 +96,8 @@ async def test_repeated_cancellation_cannot_abandon_driver_shutdown(monkeypatch)
 
 
 @pytest.mark.parametrize("status", [RunStatus.SUCCEEDED, RunStatus.RUNNING])
-async def test_a_host_failure_ends_the_wait_and_changes_no_result(monkeypatch, status):
+@pytest.mark.parametrize("failure", ["worker", "pump"])
+async def test_a_host_failure_ends_the_wait_and_changes_no_result(monkeypatch, status, failure):
     """A review that has its result keeps it when the host fails right after it (#658)."""
     reports = []
 
@@ -108,7 +109,7 @@ async def test_a_host_failure_ends_the_wait_and_changes_no_result(monkeypatch, s
             pass
 
         async def runs_start(self, actor, **kwargs):
-            reports[0]("run-test", ValueError("release failed"))
+            reports[0](ValueError("host failed"))
             return RunSubmission.model_construct(run_id="run-test")
 
         async def shutdown(self):
@@ -117,8 +118,9 @@ async def test_a_host_failure_ends_the_wait_and_changes_no_result(monkeypatch, s
     async def bootstrap(control, actor, definitions):
         pass
 
-    def host(system, *, journal, on_failure):
-        reports.append(on_failure)
+    def host(system, *, journal, on_failure, on_pump_failure):
+        reports.append(
+            on_pump_failure if failure == "pump" else lambda e: on_failure("run-test", e))
         return "host"
 
     monkeypatch.setattr(qualification, "ControlPlane", Control)
