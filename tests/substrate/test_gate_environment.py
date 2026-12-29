@@ -742,3 +742,5 @@ def test_local_characters_can_end_in_ascii(monkeypatch):
     monkeypatch.setattr(runner.locale, "getencoding", lambda: "cp932")
     raw = "失敗 ".encode() + "テスト ソ".encode("cp932") + " café".encode()
     assert runner._text(raw) == "失敗 テスト ソ café"
+    sentence = "日本語のテストです"
+    assert runner._text(sentence.encode("cp932")) == sentence
