@@ -20,7 +20,7 @@ contains the original freeze cited in the revision-unit decision.
 
 A Python function can keep its examples while its implementation changes.
 Only repair review discounts prompts in uninterrupted Git context from a
-simple top-level function header through the closing docstring delimiter.
+simple function or method header through the closing docstring delimiter.
 An edited answer still calls for review. Test authoring uses the original
 classifier. This heuristic does not establish that doctests ran.
 
