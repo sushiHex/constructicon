@@ -22,7 +22,7 @@ from constructicon.substrate.journal._sqlite_base import (
     _durable_text,
 )
 
-_Scalar = TypeVar("_Scalar", str, int, "str | None")
+_Scalar = TypeVar("_Scalar", bound=str | int | None)
 
 
 def once_per_value(function: Callable[..., _Scalar]) -> Callable[..., _Scalar]:
