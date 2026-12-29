@@ -101,6 +101,49 @@ def test_prepare_merge_is_exact_and_deterministic(
     )
 
 
+def test_git_finds_everything_that_landed(authority: GitAuthority) -> None:
+    """Git trusts dates. With a merge that is older than what it merged, ``main..branch`` listed
+    commits that main had."""
+    main = "refs/heads/main"
+
+    def commit(day: int, *parents: GitSha, tree: str = "") -> GitSha:
+        made = authority._run(
+            "commit-tree", tree or f"{main}^{{tree}}", *(
+                word for parent in parents for word in ("-p", parent)),
+            input_text=f"day {day}", date=f"2026-12-{day:02} 12:00:00 +0000")
+        return GitSha(made.stdout.strip())
+
+    def day(commit: GitSha) -> str:
+        return authority._run("log", "-1", "--format=%as %cs", commit).stdout.strip()
+
+    authority._update_ref("update", main, base := commit(1))
+    branches = []
+    for n in range(8):  # Git looks a little further than it must, so that few landings hide it.
+        branches.append(commit(10 + n, commit(9, base)))
+        landing = authority.prepare_merge(branches[-1], main)
+        assert isinstance(landing, PreparedMerge)
+        authority._update_ref("update", main, landing.subject.merge_commit)
+        assert day(landing.subject.merge_commit) == f"2026-12-{10 + n} 2026-12-{10 + n}"
+    # An older branch does not make main older.
+    landing = authority.prepare_merge(commit(2, base), main)
+    assert isinstance(landing, PreparedMerge)
+    assert day(landing.subject.merge_commit) == "2026-12-17 2026-12-17"
+    # As a merge on GitHub does.
+    authority._update_ref("update", main, commit(20, base, landing.subject.merge_commit))
+    for branch in branches:
+        assert authority._run("rev-list", branch, "--not", main).stdout == ""
+
+
+@pytest.mark.parametrize("date", ["@0 +0000", "@99999999999 +0000"])
+def test_a_merge_takes_every_date_that_git_takes(authority: GitAuthority, date: str) -> None:
+    main = "refs/heads/main"
+    old = GitSha(authority._run(
+        "commit-tree", f"{main}^{{tree}}", input_text="odd", date=date).stdout.strip())
+    authority._update_ref("update", main, old)
+    commit = authority.commit_tree(f"{main}^{{tree}}", "new", old)
+    assert authority._run("log", "-1", "--format=@%ct", commit).stdout.strip() == date.split()[0]
+
+
 def test_conflict_is_data_never_an_exception(
     authority: GitAuthority, tmp_path: Path
 ) -> None:
