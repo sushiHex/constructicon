@@ -726,3 +726,13 @@ def test_the_reason_is_not_what_tox_says_of_a_package_or_another_python() -> Non
     "tea: skipped because nobody wants it", "Error: tea> coffee"])
 def test_a_reason_that_only_looks_like_the_end_of_tox_stays(why: str) -> None:
     assert runner.reason(f"{why}\n1 failed\n") == why
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-8"])
+def test_check_output_keeps_utf8_around_bad_bytes(monkeypatch, encoding):
+    monkeypatch.setattr(runner.locale, "getencoding", lambda: encoding)
+    before, after = "失敗", "café"
+    raw = before.encode() + b" \x96\x81 " + after.encode() + b"\r\n"
+    fallback = b"\x96\x81".decode(encoding, errors="replace")
+    assert runner._text(raw) == f"{before} {fallback} {after}\n"
+    assert runner._text(None) == ""
