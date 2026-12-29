@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d6a2d4c82f2d5f45f0e2a0e75fac8e91d5d76614
+          ref: ac5cc974e23989bc6dca27a36ca8faf3d4daf543
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
