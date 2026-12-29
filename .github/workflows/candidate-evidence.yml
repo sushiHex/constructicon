@@ -47,7 +47,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   replay:
-    if: github.head_ref == 'codex/quiet-landing-rc1'
+    if: github.event.action == 'opened' && github.head_ref == 'codex/quiet-landing-rc1'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -106,4 +106,54 @@ jobs:
           export -f replay
           xargs -P 4 -L 1 bash -ec 'replay "$@"' _ < "$RUNNER_TEMP/cases"
           cat "$RUNNER_TEMP"/*.result
-          test "$(ls "$RUNNER_TEMP"/*.result | wc -l)" = 10
+          results=("$RUNNER_TEMP"/*.result)
+          test "${#results[@]}" = 10
+  timing:
+    if: github.head_ref == 'codex/quiet-landing-rc1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - run: uv sync --locked --dev
+      - name: Compare identical warm histories with and without the exact-value memoizer
+        run: |
+          source .venv/bin/activate
+          python -m pytest -q tests/substrate/journal/test_write_path_cost.py
+          python - <<'PY'
+          from tests.substrate.journal.test_write_path_cost import (
+              FakeClock, SqliteJournal, _run_with_every_fact, _sqlite_runs as runs)
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from time import perf_counter
+          from statistics import median
+          from shutil import copyfile
+          import sqlite3
+          clock = FakeClock()
+          memo = runs._run_world_fact_hash_values
+          with TemporaryDirectory() as root:
+              db = Path(root) / 'seed.db'
+              source = SqliteJournal(db, now_fn=clock.now)
+              for n in range(80):
+                  lease = _run_with_every_fact(source, f"creator-{n}")
+                  if n not in (0, 39, 79):
+                      continue
+                  with sqlite3.connect(db) as orig:
+                      orig.execute("pragma wal_checkpoint(truncate)")
+                  samples = {False: [], True: []}
+                  for i, reuse in enumerate((False, True, True, False, False, True)):
+                      path = db.with_name(f"sample-{n}-{i}.db")
+                      copyfile(db, path)
+                      runs._run_world_fact_hash_values = memo if reuse else memo.__wrapped__
+                      journal = SqliteJournal(path, now_fn=clock.now)
+                      start = perf_counter()
+                      for j in range(15):
+                          journal.append_event(lease, f"Measured{j}")
+                      samples[reuse].append(perf_counter() - start)
+                  print("MEASURE", n+1, samples, "reduction", 1-median(samples[True])/median(samples[False]))
+          PY
