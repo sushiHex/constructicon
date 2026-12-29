@@ -792,13 +792,19 @@ class Repair:
         known = self.complete and all(shift["read"] is not None for shift in self.shifts)
         attempts = len(self.shifts) - int(self.test_first)
         cost, _, _ = _reported_cost([self], 1)
+        parts = []
+        for index, shift in enumerate(self.shifts, 1 - int(self.test_first)):
+            label = f"repair {index}" if index else "test"
+            amount = shift.get("reported_usd")
+            parts.append(f"{label} " + ("unknown" if amount is None else f"${amount:,.6f}"))
+        detail = f" ({', '.join(parts)})" if len(parts) > 1 else ""
         return (f"{_long(crews)} for {len(self.shifts)} crew{'s' * (len(self.shifts) != 1)}, "
                 f"{_long(self.took - crews - self.waited)} for checks and coordination" + (
                     f", {_long(self.waited)} of waiting for other landings"
                     if self.waited >= 1 else "") + (
                     f". They read {read:,} tokens, {cached:,} of these from a cache, and wrote "
                     f"{wrote:,}" if known else ". Token total unknown") +
-                f". Repair attempts: {attempts}. Crew-reported cost: {cost}")
+                f". Repair attempts: {attempts}. Crew-reported cost: {cost}{detail}")
 
 
 def _reported_cost(runs: list[Repair], divisor: int) -> tuple[str, int, int]:
@@ -1149,7 +1155,8 @@ def main() -> None:
             stream.reconfigure(errors="replace")  # type: ignore[union-attr]
     parser = argparse.ArgumentParser(
         prog="constructicon-land", allow_abbrev=False,
-        usage="constructicon-land BRANCH [--why | --repair CREW] [--onto main] -- COMMAND ...\n"
+        usage="constructicon-land BRANCH [--why | --repair CREW [--focus CHECK]] "
+        "[--onto main] -- COMMAND ...\n"
         "       constructicon-land BRANCH --fix REPORT --test CREW --repair CREW [--onto main] "
         "-- COMMAND ...\n"
         "       constructicon-land --drop [--onto main]\n"
@@ -1166,6 +1173,8 @@ def main() -> None:
     parser.add_argument("--repair", metavar="CREW",
                         help="when the branch is refused, let this command line of an agent repair "
                              "it, and land BRANCH-repair")
+    parser.add_argument("--focus", metavar="CHECK",
+                        help="try this quick check before the first repair's full check")
     parser.add_argument("--fix", metavar="REPORT",
                         help="make the new BRANCH from this text file about a fault, with a test "
                              "that shows it, and let the crew of --repair repair the program")
@@ -1183,6 +1192,13 @@ def main() -> None:
     if more and check:
         parser.error(f"unknown: {' '.join(more)}")
     check = check or tuple(more)  # "poetry run" takes the -- away.
+    if options.focus is not None:
+        try:
+            diagnostic = shlex.split(options.focus)
+        except ValueError as exc:
+            parser.error(f"--focus: {exc}")
+        if not options.repair or not diagnostic or not diagnostic[0]:
+            parser.error("--focus needs a diagnostic command and --repair")
     crews = options.test, options.repair
     if (options.fix, options.test) != (None, None) and (
             None in (options.fix, *crews) or not all(map(str.strip, crews))):
@@ -1213,10 +1229,12 @@ def main() -> None:
         if options.fix is not None:
             from constructicon.api import fix
             sys.exit(fix.run(
-                options.branch, onto, check, options.repair, options.fix, options.test))
+                options.branch, onto, check, options.repair, options.fix, options.test,
+                focus=options.focus or ""))
         if options.repair is not None:
             from constructicon.api import repair  # It needs this module.
-            sys.exit(repair.run(options.branch, onto, check, options.repair))
+            sys.exit(repair.run(options.branch, onto, check, options.repair,
+                                focus=options.focus or ""))
         sys.exit(_list() if options.list else _run(options.branch, onto, check, options.why))
     except (Unready, ContractViolation, AdmissionError, OSError) as exc:
         sys.stdout.flush()  # In a log, the reason comes before the advice.

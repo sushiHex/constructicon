@@ -157,7 +157,8 @@ def recipe(system: Constructicon) -> Graph:
                  inputs=write.definition.inputs, outputs=then.outputs)
 
 
-def run(branch: str, onto: str, check: tuple[str, ...], crew: str, report: str, test: str) -> int:
+def run(branch: str, onto: str, check: tuple[str, ...], crew: str, report: str, test: str,
+        *, focus: str = "") -> int:
     """Let one crew write a test of the fault, and another repair it, and land both."""
     told = Path(report).read_bytes()
     if told.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):  # As Windows PowerShell writes.
@@ -167,7 +168,7 @@ def run(branch: str, onto: str, check: tuple[str, ...], crew: str, report: str, 
     repo, _, state = land._places()
     return repair.decide(recipe, _begin, Work(
         repo=str(repo), state=str(state), branch=branch, onto=onto, check=check, crew=crew,
-        commit="", report=f"The report about the fault:\n\n{text}\n\n", test=test))
+        commit="", focus=focus, report=f"The report about the fault:\n\n{text}\n\n", test=test))
 
 
 def _begin(work: Work) -> Work:

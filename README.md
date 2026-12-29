@@ -208,8 +208,15 @@ result.
 
 To let an agent repair a refused branch, name its command line, the crew:
 `constructicon-land my-branch --repair "claude -p --permission-mode acceptEdits" -- pytest`.
-The crew gets the refusal on its standard input and works in a checkout of the merge, with an environment of its
-own, for at most 30 minutes. Its change becomes one commit in the new branch `my-branch-repair`,
+For slow suites, add `--focus "pytest -q tests/test_prices.py"` before `--`. The first
+repair runs that diagnostic in a separate checkout. A failure goes straight to the second
+crew. Otherwise the full check runs. The last attempt always needs the full check to land.
+Use shell-style quoting inside the option on all platforms. No shell expands the arguments.
+The page lists crew-reported costs for each call in a multi-call
+repair. Missing amounts stay unknown even when another call reported a price.
+
+The crew gets the refusal and a list of up to twelve changed paths on its standard input.
+It works in a checkout of the merge, with an environment of its own, for at most 30 minutes. Its change becomes one commit in the new branch `my-branch-repair`,
 and lands when your command passes on it. If that is refused, a second crew tries, and no third.
 Your branches, folder and environment stay as they are. Only an old `my-branch-repair` goes away,
 if your branch, `main` or a landing has all of it. A conflict starts no crew. When the crew
