@@ -16,6 +16,14 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Repair review (#693)
+
+A Python function can keep its examples while its implementation changes.
+Only repair review discounts prompts in uninterrupted Git context from a
+simple function or method header through the closing docstring delimiter.
+An edited answer still calls for review. Test authoring uses the original
+classifier. This heuristic does not establish that doctests ran.
+
 ## Repair accounting (#693)
 
 `constructicon-land --page` shows recorded repair attempts and crew-reported USD.
