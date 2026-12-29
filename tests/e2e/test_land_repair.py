@@ -745,7 +745,8 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
         "a.cs": ("class A {\n  [Test]\n  void Tea() {\n    Same(3);\n  }\n}\n", "3", "4"),
         "a.cc": ("TEST_F(Shop, Tea) {\n  same(tea, 3);\n}\n", "3", "4")}
     program = {
-        "cup.py": ("class Cup:\n    def tea(\n        self,\n    ):\n        '''Tea.\n        >>> Cup().tea()\n"
+        "cup.py": ("class Cup:\n    def tea(\n        self,\n    ):\n        '''Tea.\n"
+                   "        >>> Cup().tea()\n"
                    "        3\n        '''\n        return 4\n", "return 4", "return 3"),
         "tea.py": ("def tea():\n    '''Tea.\n    >>> tea()\n    3\n    '''\n    return 4\n",
                    "return 4", "return 3"),
