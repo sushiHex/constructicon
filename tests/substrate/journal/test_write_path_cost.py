@@ -264,6 +264,32 @@ def test_every_further_run_adds_the_same_work(tmp_path: Path, clock: FakeClock, 
     } == {}
 
 
+def test_append_rereads_creator_facts_without_rehashing_identical_values(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    journal = SqliteJournal(tmp_path / "creator.db", now_fn=clock.now)
+    for index in range(9):
+        lease = _run_with_every_fact(journal, f"creator-{index}")
+    journal.append_event(lease, "Warm")
+    reads, hashes = [], []
+    read, digest = _sqlite_runs.run_world_fact_hash, _sqlite_runs.durable_fact_hash
+
+    def observed(row):
+        reads.append(row["run_id"])
+        return read(row)
+
+    def hashed(family, fields):
+        if family == _sqlite_runs.RUN_WORLD_FACT_FAMILY:
+            hashes.append(fields)
+        return digest(family, fields)
+
+    monkeypatch.setattr(_sqlite_runs, "run_world_fact_hash", observed)
+    monkeypatch.setattr(_sqlite_runs, "durable_fact_hash", hashed)
+    journal.append_event(lease, "Measured")
+    assert set(reads) == {f"creator-{index}" for index in range(9)}
+    assert not hashes
+
+
 def test_what_was_right_once_is_read_again(tmp_path: Path, clock: FakeClock) -> None:
     """A pure answer is remembered by the exact values, so damaged ones are another question."""
 
