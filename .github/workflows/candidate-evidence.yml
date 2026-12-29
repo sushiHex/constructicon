@@ -1,0 +1,79 @@
+name: Candidate evidence
+on:
+  push:
+    branches: [codex/693-blind70]
+permissions:
+  contents: read
+jobs:
+  independent:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        id: [29, 30, 41, 47, 48, 56, 59, 74, 18, 19]
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: 86380ad0d38b838af13d16acacb4dc30909e4718
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - run: uv sync --locked --dev
+      - name: Test independently proposed repairs against historical regressions
+        run: |
+          set -eu
+          source .venv/bin/activate
+          export PYTHONDONTWRITEBYTECODE=1
+          export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
+          export GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_EMAIL=trial@example.invalid
+          cat > "$RUNNER_TEMP/check.py" <<'PY'
+          import json, os, sys, pathlib, time, subprocess, xml.etree.ElementTree as ET
+          cases = {"18":["c949e408f84127d1c6bfe868f18879a76d2f86cb","tests/e2e/test_land_repair.py","dropped_work"],"19":["e1790542eb4251f54e5cb5c30c8d897ae58a0a14","tests/e2e/test_land.py","package_that_the_merge_dropped"],"29":["fa6ea5392582425825475944f1d13b1fe2ad6a36","tests/e2e/test_land_repair.py","crew_has_the_environment"],"30":["e4ed50dea2a14ed9d33628e099375baaa61067f6","tests/e2e/test_land_page.py","only_the_newest"],"41":["c306e6240372ef3e0d8596e5645b70c4f7454f21","tests/substrate/test_left_out.py","only_a_test_that_passed"],"47":["f168db18f79f601ea6f20478213f589a9d2925fc","tests/e2e/test_land_page.py","command_on_the_page or newest"],"48":["5ef498319fc7256f743ae72bb66d940347db2cad","tests/substrate/test_gate_environment.py","only_a_check_that_uv"],"56":["63f2f1feb4cc22be8f7ad4f80ece03ec27a198a0","tests/test_change_review_input.py","bounded_git"],"59":["586e74af4dd15bfeda6132e7bbc8ab659e69aa5a","tests/runtime/test_explicit_membership.py","repair_of_an_endpoint"],"74":["f315729ae2e58dbc07bd633b148a50ce1ad6b607","tests/test_change_review_input.py","valid_wide_summary"]}
+          edits = {"18":{"src/constructicon/api/land.py":[["    if ours in landed and not drop:\n        _deliver","    tip = ours if ours in landed else base\n    if not drop:\n        inherited = _git(\n            authority, \"for-each-ref\", \"--format=%(objectname) %(contents:subject)\",\n            f\"--merged={candidate}\", f\"--no-merged={base}\", f\"--no-merged={tip}\",\n            \"refs/constructicon/effects\",\n        ).splitlines()\n        for line in inherited:\n            if not line.endswith(f\" into {target}\"):\n                continue\n            commit = line.split()[0]\n            if any(_git(authority, \"merge-tree\", \"--write-tree\", parent, commit, no=\"\")\n                   == _git(authority, \"rev-parse\", f\"{parent}^{{tree}}\")\n                   for parent in {base, tip}):\n                continue\n            raise Unready(f\"This branch contains dropped landing {commit[:12]}. Rebase your \"\n                          \"own changes onto the target before landing it\")\n    if ours in landed and not drop:\n        _deliver"]]},"19":{"src/constructicon/api/land.py":[["def _report(repo: Path, authority: Path, target: str, landing: Landing, fix: str) -> int:","def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: str) -> int:"],["        print(fix)\n        return 1","        if any(name == \"packages\" and status == \"failed\" for name, status, _ in landing.checks):\n            print(f\"To go on, {merge}sync the locked packages and remove stale packages \"\n                  \"(with uv: uv sync), then type the same command again.\")\n        else:\n            print(f\"To go on, {merge}fix what is named above, commit, and type the same \"\n                  \"command again.\")\n        return 1"],["        return _report(repo, authority, target, land(candidate),\n                       f\"To go on, {merge}fix what is named above, commit, and type the same \"\n                       \"command again.\")","        return _report(repo, authority, target, land(candidate), merge)"]],"src/constructicon/substrate/gates/environment.py":[["f\"{' and more' if other[9:] else ''}\\nThe check could pass because of them. Install \"\n            \"exactly the locked packages. With uv: uv sync\"","f\"{' and more' if other[9:] else ''}\\nThe check could pass because of them. Sync \"\n            \"the locked packages and remove stale packages. With uv: uv sync\""]]},"29":{"src/constructicon/api/repair.py":[["    _, new, notes = work.refusal.rpartition(f\"\\nNote: {NEW}\")\n    env, which = dict(os.environ), Which() if new and YOURS not in notes else None","    before, _, _ = work.refusal.rpartition(\"\\nNot landed.\")\n    _, _, note = before.rstrip().rpartition(\"\\nNote: \")\n    env, which = dict(os.environ), Which() if note.startswith(NEW) else None"],["    YOURS,\n",""]]},"30":{"src/constructicon/api/land.py":[["import sys\n","import sys\nimport unicodedata\n"],["    return dict(line.split() for line in _git(\n        folder, \"for-each-ref\", \"--format=%(refname) %(objectname)\", *names).splitlines())","    return dict(line.split(\" \", 1) for line in _git(\n        folder, \"for-each-ref\", \"--format=%(refname) %(objectname)\", *names).split(\"\\n\") if line)"],["char if char.isprintable() else \" \"","char if char.isprintable() or unicodedata.category(char) == \"Zs\" else \" \""],["{branch}..{commit}","{shlex.quote(f'{branch}..{commit}')}"],["{commit}:{branch}\\n","{shlex.quote(f'{commit}:{branch}')}\\n"]],"src/constructicon/api/land_page.py":[["lines.splitlines()","lines.split(\"\\n\") if line"],["text.splitlines()","text.split(\"\\n\")"]]},"41":{"src/constructicon/substrate/gates/left_out.py":[["there = _named(merge.get(file, \"\"))","there = _named(merge.get(file, \"\"), include_conditional=False)"],["its = _named(text)\n        old, often, last = {*_named(before.get(file, \"\"))}, Counter(n for n, _ in its), dict(there)","its = _named(text, include_conditional=False)\n        old = set(_named(before.get(file, \"\")))\n        often, last = Counter(n for n, _ in its), dict(there)"],["def _named(source: str)","def _named(source: str, *, include_conditional: bool = True)"],["elif isinstance(node, (ast.stmt, ast.excepthandler, ast.match_case)):","elif include_conditional and isinstance(node, (ast.stmt, ast.excepthandler, ast.match_case)):"]]},"47":{"src/constructicon/api/land_page.py":[["    typed = next((entry.command for entry in reversed(entries) if entry.command), \"COMMAND\")\n",""],["        elif now in (\"interrupted\", \"not tried\") or (now == \"refused\" and entry.command):\n            todo = \" \".join((  # With the commit in place of a name that a shell could run.\n                \"constructicon-land\", name if shlex.quote(name) == name else entry.commit[:12],\n                *[\"--why\"] * (now == \"refused\"), *[\"--onto\", shlex.quote(main)] * (main != \"main\"),\n                \"--\", entry.command or typed))\n        elif now == \"refused\" and entry.why.startswith(\"merge-conflict\"):  # In the branch's folder.\n            waits = any(other.state == f\"landed, waits for {main}\" for other in entries)\n            todo = f\"git merge {refs[f'refs/constructicon/{main}'] if waits else shlex.quote(main)}\"","        elif now == \"refused\" and entry.why.startswith(\"merge-conflict\"):\n            onto = entry.target.removeprefix(\"refs/heads/\")\n            waits = any(other.state == f\"landed, waits for {onto}\" for other in entries)\n            tested = refs.get(f\"refs/constructicon/{onto}\") if onto and waits else None\n            todo = f\"git merge {tested or shlex.quote(onto or 'BRANCH')}\"\n        elif now in (\"interrupted\", \"not tried\", \"refused\"):\n            onto = entry.target.removeprefix(\"refs/heads/\")\n            todo = \" \".join((  # With the commit in place of a name that a shell could run.\n                \"constructicon-land\", name if shlex.quote(name) == name else entry.commit[:12],\n                *[\"--why\"] * (now == \"refused\"),\n                *[\"--onto\", shlex.quote(onto or \"BRANCH\")] * (onto != \"main\"),\n                \"--\", entry.command or \"COMMAND\"))"],["\"\" if entry.took is None else f\", took {_long(entry.took)}\"), todo=todo))","\"\" if entry.took is None else f\", took {_long(entry.took)}\"),\n            f\"In the checkout of {name}, type:\" if todo.startswith(\"git merge \") else \"\",\n            todo=todo))"]]},"48":{"src/constructicon/substrate/gates/runner.py":[["                \"versions\": versions,","                **({\"uv_run_environment\": 1} if any(map(self._by_uv, self._checks)) else {}),\n                \"versions\": versions,"]]},"56":{"examples/change_review.py":[["            timer = Timer(15, process.kill)","            timed_out = False\n\n            def expire() -> None:\n                nonlocal timed_out\n                if process.poll() is None:\n                    timed_out = True\n                    process.kill()\n\n            timer = Timer(15, expire)"],["                if process.wait():\n                    raise ValueError(f\"review_git_failed: {arguments[0]} failed or timed out\")","                returncode = process.wait()\n                timer.cancel()\n                timer.join()\n                if timed_out:\n                    raise ValueError(f\"review_git_timeout: {arguments[0]} timed out\")\n                if returncode:\n                    raise ValueError(f\"review_git_failed: {arguments[0]} exited {returncode}\")"]]},"59":{"src/constructicon/runtime/authoring.py":[["        \"name a declared node for each connection endpoint; repair the retained definition \"\n        \"or pin a compatible version when definition_path is present\",","        \"use declared node IDs for Connection endpoints and put port selectors in \"\n        \"Connection.map; declare graph inputs on the graph boundary for binding, \"\n        \"or select one explicitly with '$input.port'\","]]},"74":{"scripts/ops/change_review_input.py":[["def _wire(value: object)","class _InstructionBound(ValueError):\n    pass\n\n\ndef _wire(value: object)"],["    bound = advice.bound_values(summary)","    try:\n        bound = advice.bound_values(summary)\n    except ValueError:\n        raise _InstructionBound(\"instruction-bound\") from None"],["    except (OSError, ValueError):","    except _InstructionBound:\n        print(json.dumps({\"status\": \"refused\", \"reason\": \"instruction-bound\"}))\n        return 1\n    except (OSError, ValueError):"]]}}
+          key = sys.argv[1]
+          sha, module, pattern = cases[key]
+          scratch = pathlib.Path(os.environ['RUNNER_TEMP'])
+          root = scratch/'sample'
+          def git(*a):
+              subprocess.run(['git',*a],check=True)
+          git('clone','-q','--no-checkout','--local','.',str(root))
+          os.chdir(root)
+          git('remote','remove','origin')
+          os.environ['PYTHONPATH']=str(root/'src')+':'+str(root)
+          def run(name, focus=True):
+              out=scratch/(name+'.xml')
+              t=time.monotonic()
+              with (scratch/name).open('w') as f:
+                  code=subprocess.call([sys.executable,'-m','pytest','-p','no:cacheprovider','--tb=short','-q','--junitxml',str(out),module]+(['-k',pattern] if focus else []),stdout=f,stderr=subprocess.STDOUT)
+              data=(scratch/name).read_text()
+              print('SCORE',key,name,code,round(time.monotonic()-t,2),data.splitlines()[-1][:120],flush=True)
+              if code:
+                  print(data[-1200:],flush=True)
+              tests=list(ET.parse(out).iter('testcase'))
+              passed=sorted((x.get('classname'),x.get('name')) for x in tests if not any(x.find(tag) is not None for tag in ['skipped','failure','error']))
+              return code,passed
+          git('switch','-q','--detach',sha+'^')
+          git('restore','--source='+sha,'--',module)
+          run('parent')
+          if key in edits:
+              for path,pairs in edits[key].items():
+                  p=pathlib.Path(path)
+                  s=p.read_text()
+                  for old,new in pairs:
+                      assert s.count(old)==1,(path,old[:90],s.count(old))
+                      s=s.replace(old,new)
+                  p.write_text(s)
+              result=run('attempt')
+              if result[0]==0:
+                  actual=run('module',False)
+          git('switch','-q','-f','--detach',sha)
+          run('reference')
+          if key in edits and result[0]==0:
+              control=run('control',False)
+              print('MATCH',key,actual==control and actual[0]==0 and bool(actual[1]),len(actual[1]),len(control[1]))
+          PY
+          python "$RUNNER_TEMP/check.py" ${{ matrix.id }}
