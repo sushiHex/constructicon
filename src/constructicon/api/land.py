@@ -469,8 +469,8 @@ def _why(world: GitWorld, onto: str, branch: str, base: str, tip: GitSha, candid
     land meanwhile. It asks only for commits, and never where a branch is now."""
     authority, target = world.authority, world.gates.target_ref
 
-    def git(*argv: str, given: str | None = None) -> str:
-        return authority._run(*argv, input_text=given).stdout.strip()
+    def git(*argv: str) -> str:
+        return authority._run(*argv).stdout.strip()
 
     line = [GitSha(commit) for commit in git(
         "rev-list", "--first-parent", "--reverse", tip, f"^{candidate}").split()]
@@ -481,16 +481,15 @@ def _why(world: GitWorld, onto: str, branch: str, base: str, tip: GitSha, candid
 
     def merged(ours: str, theirs: str, about: str, *parents: str, old: str = "") -> GitSha:
         if old:  # What changed from there to theirs. Git 2.38 takes it only as their common parent.
-            common = git("commit-tree", f"{old}^{{tree}}", given="old")
-            ours, theirs = (git("commit-tree", f"{side}^{{tree}}", "-p", common, given="new")
+            common = authority.commit_tree(f"{old}^{{tree}}", "old")
+            ours, theirs = (authority.commit_tree(f"{side}^{{tree}}", "new", common)
                             for side in (ours, theirs))
         # With the attributes that are left, which can lack those of a change that is taken out.
         done = authority._run("-c", f"attr.tree={ours}", "merge-tree", "--write-tree", ours, theirs,
                               check=False)
         if done.returncode:
             raise ContractViolation(done.stderr.strip()[-500:] or "these changes conflict")
-        return GitSha(git("commit-tree", done.stdout.split("\n")[0], *(
-            word for parent in parents for word in ("-p", parent)), given=about))
+        return authority.commit_tree(done.stdout.split("\n")[0], about, *parents)
 
     def test(upto: int, *ways: int, what: str = "", mine: bool = True) -> tuple[str, str]:
         """Run the command on the merge of the branch and the line up to a commit. Each way adds

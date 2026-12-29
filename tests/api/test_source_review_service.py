@@ -1,5 +1,6 @@
 """The service's own stderr, observed from its entry down to a real run host."""
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -17,6 +18,7 @@ from constructicon.api.system import Constructicon
 from constructicon.core.errors import ContractViolation
 from constructicon.substrate.executors import claude_provider as native
 from constructicon.substrate.git.review_custody import SourceReviewCustody
+from constructicon.substrate.journal.sqlite import SqliteJournal
 from tests.api.test_source_review_guest import REQUEST, staged
 from tests.substrate.source_review_fixture import assemble_source_review
 from tests.substrate.test_claude_provider import _reserved_store
@@ -24,8 +26,9 @@ from tests.substrate.test_claude_provider import assembled as assembled
 from tests.substrate.test_claude_provider import provider as provider
 
 
+@pytest.mark.parametrize("failure", ["worker", "initial-scan", "later-scan"])
 async def test_source_review_service_run_host_failure_leaves_one_closed_line(
-    assembled, tmp_path, monkeypatch, capsys,
+    assembled, tmp_path, monkeypatch, capsys, failure,
 ):
     _reserved_store(assembled, tmp_path, monkeypatch)
     monkeypatch.setattr(operator, "require_source_review_observation", lambda **_: None)
@@ -54,11 +57,34 @@ async def test_source_review_service_run_host_failure_leaves_one_closed_line(
 
     async def broken(self, run_id, **_options):
         attempts.append(run_id)
-        raise ContractViolation("private run host detail")
+        if failure == "worker":
+            raise ContractViolation("private run host detail")
+        await asyncio.Event().wait()
 
-    # The failed run never settles. Shorten only the wait for it.
+    latest_run_key = SqliteJournal.latest_run_key
+    scan_failures = []
+
+    def scan(self, **options):
+        if failure == "initial-scan" or (failure == "later-scan" and attempts):
+            scan_failures.append(failure)
+            raise ContractViolation("private recovery scan detail")
+        return latest_run_key(self, **options)
+
+    monkeypatch.setattr(SqliteJournal, "latest_run_key", scan)
+
+    # Bound the test and record if the service needs that deadline to exit.
     drive = guest._drive
-    monkeypatch.setattr(guest, "_drive", lambda **options: drive(**options | {"timeout_s": 2}))
+    timed_out = False
+
+    async def bounded_drive(**options):
+        nonlocal timed_out
+        try:
+            return await drive(**options | {"timeout_s": 2})
+        except TimeoutError:
+            timed_out = True
+            raise
+
+    monkeypatch.setattr(guest, "_drive", bounded_drive)
     monkeypatch.setattr(Constructicon, "_run_prepared", broken)
     # Skip only the Linux host checks that precede the phase.
     monkeypatch.setattr(service, "_execute", lambda args: service._service(phases, args))
@@ -73,6 +99,8 @@ async def test_source_review_service_run_host_failure_leaves_one_closed_line(
         patch.setattr(logging.getLogger(), "handlers", [])
         with pytest.raises(SystemExit) as stop:
             pool.submit(service.main).result()
-    assert attempts == [permit.run_id]
+    assert attempts == ([] if failure == "initial-scan" else [permit.run_id])
+    assert scan_failures == ([] if failure == "worker" else [failure])
     # The interpreter prints a string exit code as the last line and exits with 1.
     assert f"{capsys.readouterr().err}{stop.value.code}\n" == "source-review-command-failed\n"
+    assert not timed_out

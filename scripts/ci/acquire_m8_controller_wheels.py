@@ -10,6 +10,7 @@ import re
 import socket
 import ssl
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -90,14 +91,19 @@ def acquire(directory: Path, selected: list[dict[str, str]]) -> None:
                 raise transport_failure(wheel["name"], error, "transport") from None
             validate(data, wheel)
             try:
-                stream = path.open("xb")
+                staging = Path(tempfile.mkdtemp(prefix=".wheel-", dir=directory))
+                staged = staging / path.name
                 try:
-                    with stream:
+                    with staged.open("xb") as stream:
                         stream.write(data)
-                except BaseException:
-                    with contextlib.suppress(OSError):  # keep the original error
-                        path.unlink()  # a partial wheel would fail every retry as integrity
-                    raise
+                    # Publish the complete file in one operation, without replacing
+                    # an entry another writer created during acquisition.
+                    os.link(staged, path)
+                finally:
+                    with contextlib.suppress(OSError):
+                        staged.unlink()
+                    with contextlib.suppress(OSError):
+                        staging.rmdir()
             except OSError:
                 raise WheelFailure(wheel["name"], "write") from None
         read_locked(directory, wheel)

@@ -296,6 +296,43 @@ def test_the_command_after_a_death_checks_again(
     assert shop.git("rev-parse", "refs/constructicon/main") == commit
 
 
+# As it was until 76cd4489: every commit of the authority had one fixed date.
+FIXED_DATE = """
+from constructicon.substrate.git.authority import GitAuthority
+run = GitAuthority._run
+GitAuthority._run = lambda self, *argv, date=None, **more: run(self, *argv, **more)
+"""
+
+
+@pytest.mark.parametrize("left", ["a landing", "a dropped landing", *DEATHS])
+def test_an_update_goes_on_with_what_an_older_version_left(shop: Shop, left: str) -> None:
+    """The same merge has another date now, so it is another commit."""
+    patch, installed = DEATHS.get(left, ("", True))
+    if left == "in the check":
+        with shop.held("cents", "--", *CHECK, start=DIE_AT.format(patch=FIXED_DATE)) as process:
+            process.kill()
+    else:
+        before = shop.land("cents", start=DIE_AT.format(patch=FIXED_DATE + patch))
+        assert before.returncode == (9 if patch else 0), before.stdout + before.stderr
+    older = shop.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/constructicon")
+    if left == "a dropped landing":
+        assert "Dropped." in shop.drop().stdout
+        installed = False
+    done = shop.land("cents")
+    assert done.returncode == 0, done.stdout + done.stderr
+    commit, = shop.merges()
+    assert not older or (commit in older) == installed
+    year = shop.git("log", "-1", "--format=%cs", commit)
+    assert (year == "2026-01-01") == installed, year
+    # It waits like any other landing, and proves what it is.
+    second = shop.land("basket")
+    assert second.returncode == 1 and "assert 600 == 6" in second.stdout, second.stdout
+    listed = shop.listed()
+    assert listed.count("landed, waits for main") == 1 and commit[:12] in listed, listed
+    shop.git("merge", "-q", "--ff-only", commit)
+    assert "exactly the commit" in shop.listed()
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows sends Ctrl+C to a whole console")
 def test_an_interrupted_command_takes_its_check_with_it(shop: Shop) -> None:
     with shop.held("cents", "--", *CHECK) as process:

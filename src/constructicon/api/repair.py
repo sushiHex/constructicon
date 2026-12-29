@@ -337,7 +337,7 @@ def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha,
 
 
 def _commit(authority: git.GitAuthority, about: str, tree: str, *parents: str) -> GitSha:
-    now = f"{int(time.time())} +0000"  # The authority's own commits all have the same date.
+    now = f"{int(time.time())} +0000"  # The authority's own commits have that of a parent.
     return GitSha(_git(
         authority, Path(authority.repository_id), "commit-tree", tree,
         *(word for parent in parents for word in ("-p", parent)), given=about.encode(),

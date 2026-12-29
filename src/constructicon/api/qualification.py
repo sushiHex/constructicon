@@ -241,13 +241,19 @@ async def _drive(
     To stop on a host failure is to say nothing of it, and to return the status that the run has."""
     host_failed = False
 
-    def record_host_failure(_run_id: RunId, _error: BaseException) -> None:
+    def record_pump_failure(_error: BaseException) -> None:
         nonlocal host_failed
         host_failed = True
 
-    host = RunHost(system, journal=journal, on_failure=record_host_failure) if (
-        stop_on_host_failure
-    ) else None
+    def record_host_failure(_run_id: RunId, error: BaseException) -> None:
+        record_pump_failure(error)
+
+    host = None
+    if stop_on_host_failure:
+        host = RunHost(
+            system, journal=journal, on_failure=record_host_failure,
+            on_pump_failure=record_pump_failure,
+        )
     control = ControlPlane(system=system, store=journal, run_host=host)
     try:
         await control.startup()
