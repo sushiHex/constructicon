@@ -1,0 +1,60 @@
+{
+  "0_0": [
+    "src/packaging/dependency_groups.py",
+    [
+      [
+        "        if isinstance(raw_group, str):\n            errors.error(\n                TypeError(\n                    f\"Dependency group {group!r} contained a string rather than a list.\"\n                )\n            )\n            return ()",
+        "        if isinstance(raw_group, (str, bytes, bytearray)):\n            kind = \"a string\" if isinstance(raw_group, str) else type(raw_group).__name__\n            errors.error(\n                TypeError(\n                    f\"Dependency group {group!r} contained {kind} rather than a list.\"\n                )\n            )\n            return ()"
+      ]
+    ]
+  ],
+  "0_2": [
+    "src/packaging/pylock.py",
+    [
+      [
+        "    if isinstance(value, (str, bytes)):\n        # special case: str and bytes are Sequences, but we want to reject it",
+        "    if isinstance(value, (str, bytes, bytearray)):\n        # Text and binary sequences are not lists of field values."
+      ]
+    ]
+  ],
+  "0_3": [
+    "src/packaging/_tokenizer.py",
+    [
+      [
+        "    \"IDENTIFIER\": re.compile(r\"\\b[a-zA-Z0-9][a-zA-Z0-9._-]*\\b\"),",
+        "    \"IDENTIFIER\": re.compile(r\"\\b[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?\\b\"),"
+      ]
+    ]
+  ],
+  "0_14": [
+    "src/packaging/markers.py",
+    [
+      [
+        "    if key in MARKERS_ALLOWING_SET:\n        if isinstance(rhs, str):  # pragma: no cover\n            return (canonicalize_name(lhs), canonicalize_name(rhs))\n        else:\n            return (canonicalize_name(lhs), {canonicalize_name(v) for v in rhs})",
+        "    if key in MARKERS_ALLOWING_SET:\n        assert not isinstance(rhs, str), \"Set-valued markers require a collection\"\n        return (canonicalize_name(lhs), {canonicalize_name(v) for v in rhs})"
+      ],
+      [
+        "    try:\n        return environment[key]\n    except KeyError:\n        raise UndefinedEnvironmentName(key) from None",
+        "    try:\n        value = environment[key]\n    except KeyError:\n        raise UndefinedEnvironmentName(key) from None\n\n    if key in MARKERS_ALLOWING_SET and isinstance(value, str):\n        raise UndefinedComparison(\n            f\"Set-valued marker {key!r} requires a collection of strings.\"\n        )\n    return value"
+      ]
+    ]
+  ],
+  "0_15": [
+    "src/packaging/licenses/__init__.py",
+    [
+      [
+        "        if ref.lower().startswith(licenseref_prefix.lower()):\n            license_refs.setdefault(",
+        "        if ref.lower().startswith(licenseref_prefix.lower()):\n            if not ref.isascii():\n                message = f\"Invalid licenseref: {ref!r}\"\n                raise InvalidLicenseExpression(message)\n            license_refs.setdefault("
+      ]
+    ]
+  ],
+  "0_16": [
+    "src/packaging/_parser.py",
+    [
+      [
+        "    # ``===`` versions can contain commas, which SpecifierSet splits on.\n    if token is None or not token.text or \"===\" in token.text:",
+        "    if token is None or not token.text:"
+      ]
+    ]
+  ]
+}
