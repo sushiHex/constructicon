@@ -145,7 +145,7 @@ def test_a_crew_repairs_what_two_branches_break_together(shop: Shop) -> None:
     before = shop.git("for-each-ref", "refs/heads")
     said = repair(shop, "basket", """
 assert 'Changed paths in this merge' in said and 'basket.py' in said
-assert 'For quick feedback' not in said
+assert 'First repair diagnostic' not in said
 assert 'assert 600 == 6' in said and 'You need not' in said, said
 assert 'return sum(map(price, items))' in pathlib.Path('basket.py').read_text()
 assert '300' in pathlib.Path('price.py').read_text()
@@ -275,18 +275,28 @@ def test_a_person_looks_at_a_change_that_can_decide(
 
 
 @pytest.mark.parametrize("passes", [False, True])
-def test_focus_is_for_the_crew_only(shop: Shop, passes: bool) -> None:
+def test_focus_cannot_replace_the_full_check(shop: Shop, passes: bool) -> None:
     shop.branch("mine", {"mine.py": "'bad'\n"})
     args = crew(shop, "mine", f"""
-assert 'For quick feedback while editing, try: git status' in said
+assert 'First repair diagnostic: git status' in said
 assert 'mine.py' in said
-git('status')
 write('mine.py', '' if {passes} else "bad again" + str(len(said)))
 """)
     done = shop.typed(*args, "--focus", "git status", "--", *FITS)
     assert done.returncode == (0 if passes else 1), done.stdout + done.stderr
     assert len(shop.merges()) == int(passes)
     assert crews(shop) == "mine " * (1 if passes else 2)
+
+
+def test_a_focused_failure_reaches_the_second_crew(shop: Shop) -> None:
+    shop.branch("mine", {"mine.py": "'bad'\n"})
+    args = crew(shop, "mine", """
+write('mine.py', '' if 'Diagnostic failed on' in said else "'still bad'")
+""")
+    done = shop.typed(*args, "--focus", "git grep -q missing-marker", "--", *FITS)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Diagnostic failed on" in done.stdout
+    assert len(shop.merges()) == 1 and crews(shop) == "mine mine "
 
 
 @pytest.mark.parametrize("wrong", [1, 2])
