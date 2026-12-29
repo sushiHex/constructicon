@@ -16,6 +16,12 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Landing advice (#693)
+
+Successful landings skip the CLI's second merge and tree lookup. The gate still builds
+and checks the merge. Refusals and `--why` retain their branch comparison. This saves
+two Git calls on the successful path. It establishes no fixed latency reduction.
+
 ## Landing candidate 0.1.0rc1 (#693)
 
 - Windows helper tests request a separate process group without a console. The child checks for

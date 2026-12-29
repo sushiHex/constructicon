@@ -1143,6 +1143,26 @@ def test_a_check_that_takes_too_long_is_no_answer(shop: Shop) -> None:
     assert land.CHECK_TIMEOUT_S == 3600 and "longer than one hour" in readme
 
 
+def test_success_does_not_recompute_the_merge_for_advice(shop: Shop) -> None:
+    start = """
+from constructicon.api import land
+git = land._git
+def without_advice(folder, *args, **kwargs):
+    assert args[0] != "merge-tree", "only the gate needs to compute the merge"
+    return git(folder, *args, **kwargs)
+land._git = without_advice
+land.main()
+"""
+    base = shop.git("rev-parse", "main")
+    done = shop.land("cents", start=start)
+    assert done.returncode == 0, done.stdout + done.stderr
+    result = shop.git("rev-parse", "refs/constructicon/main")
+    assert shop.merges() == [result]
+    assert shop.git("show", "-s", "--format=%P", result) == base + " " + shop.git(
+        "rev-parse", "cents")
+    assert shop.git("rev-parse", "main") == base
+
+
 def test_a_refusal_does_not_advise_a_merge_that_brings_nothing(shop: Shop) -> None:
     shop.branch("euros", {"price.py": PRICE.format(4), "note.txt": "work on main\n"})
     shop.commit({"note.txt": "work on main\n"})
