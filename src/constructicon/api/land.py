@@ -1086,12 +1086,17 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
                 "bring this back:\n" + _git(
                     authority, "log", "--no-walk", "--format=    %h %s", *gone)
                 + f"\nTo have that too, land it first. If not, take it out of {branch}.")
-        # A branch whose own files are the whole merge needs only the repair.
-        merge = "" if _git(authority, "merge-tree", "--write-tree", tip, candidate, no="") == _git(
-            authority, "rev-parse", f"{candidate}^{{tree}}") else (
-            f"merge {onto if tip == base else f'{tip} ({onto} and what landed on it)'} into "
-            f"{branch}, ")
+
+        def advice() -> str:
+            # Only refusal advice needs to know whether the branch is the whole merge.
+            tree = _git(authority, "merge-tree", "--write-tree", tip, candidate, no="")
+            if tree == _git(authority, "rev-parse", f"{candidate}^{{tree}}"):
+                return ""
+            source = onto if tip == base else f"{tip} ({onto} and what landed on it)"
+            return f"merge {source} into {branch}, "
+
         if why:
+            merge = advice()
             journal = SqliteJournal(state / "journal.db")  # Only one at a time may make it.
             lane.close()
             with _room(state) as place:
@@ -1102,6 +1107,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
         landing = land(candidate)
         if landing.commit or (landing.outcome == "already landed" and not landing.undecided):
             _doubt(authority, target, command.name, landing.commit or tip, bool(landing.commit))
+        merge = advice() if landing.commit is None and not landing.undecided else ""
         return _report(repo, authority, target, landing, merge)
 
 
