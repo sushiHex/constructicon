@@ -3,6 +3,7 @@ that are small Python scripts."""
 
 from __future__ import annotations
 
+import contextlib
 import html
 import os
 import re
@@ -477,7 +478,7 @@ assert git('diff', '--name-only', 'main...HEAD') == 'test_coffee.py\\n'
                      r"other, "
                      r"did not land after \d+ \w+: \d+ s for 1 crew, ", page), page
     assert "1 of 2 recorded runs landed" in page
-    assert "0 of 3 crew calls reported USD" in page
+    assert "0 of 3 recorded crew calls reported USD" in page
 
 
 # Claude Code counts the cache beside its input, and Codex counts it as a part of that.
@@ -797,3 +798,23 @@ def test_cost_includes_unsuccessful_attempts_and_never_prices_missing_reports() 
         assert "cost: unknown" in run(True, paid.replace("0.25", invalid)).used
     assert "cost: unknown" in run(True, paid + "\n" + paid).used
     assert "cost: unknown" in run(True, paid, "no receipt").used
+
+
+def test_failure_before_the_first_checkpoint_keeps_cost_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "repair.db").touch()
+    run = SimpleNamespace(run_id="failed", status=land.RunStatus.FAILED, created_at=datetime.now())
+    journal = SimpleNamespace(
+        reading=contextlib.nullcontext,
+        run_records=lambda **kw: [run],
+        run_inputs=lambda _: {"work": {"branch": "other", "test": "crew", "shifts": []}},
+        events=lambda *a, **kw: [],
+    )
+    monkeypatch.setattr(land, "_journal", lambda _: journal)
+    paid = land.Repair("good", datetime.now(), True, 2, 0, ({"reported_usd": 0.25},))
+    done = land._repairs(tmp_path, {"good": paid})
+    assert len(done) == 2 and done[1].branch == "other"
+    assert "Incomplete crew record" in done[1].used
+    assert "1 of 2 recorded runs landed" in land_page._economics(done)
+    assert "runs: unknown" in land_page._economics(done)
