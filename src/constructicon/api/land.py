@@ -785,6 +785,8 @@ class Repair:
     @property
     def used(self) -> str:
         """Where its time went, and its tokens."""
+        if not self.shifts or not self.complete:
+            return "Incomplete crew record. Attempts, tokens and cost unknown."
         crews, read, cached, wrote = (sum(shift[part] or 0 for shift in self.shifts)
                                       for part in ("seconds", "read", "cached", "wrote"))
         known = self.complete and all(shift["read"] is not None for shift in self.shifts)
@@ -804,7 +806,7 @@ def _reported_cost(runs: list[Repair], divisor: int) -> tuple[str, int, int]:
     amounts = [shift.get("reported_usd") for run in runs for shift in run.shifts]
     known = [amount for amount in amounts if amount is not None]
     total = sum(known)
-    complete = (amounts and len(known) == len(amounts) and all(run.complete for run in runs)
+    complete = (amounts and len(known) == len(amounts) and all(run.complete and run.shifts for run in runs)
                 and total <= sys.float_info.max)
     cost = f"${total / divisor:,.6f}" if complete and divisor else "unknown"
     return cost, len(known), len(amounts)
@@ -827,11 +829,12 @@ def _repairs(state: Path, known: dict[str, Any]) -> list[Repair]:
                     work = next((it.payload for it in done.outputs.values()
                                  if isinstance(it.payload, dict) and "branch" in it.payload), work)
             known[run.run_id] = Repair(
-                work["branch"], run.created_at.astimezone(),
+                work.get("branch", "(unknown)"), run.created_at.astimezone(),
                 work.get("code") == 0 and run.status is RunStatus.SUCCEEDED,
                 (ended - run.created_at).total_seconds(), work.get("waited", 0.0),
-                tuple(work["shifts"]), bool(work.get("test")), run.status is RunStatus.SUCCEEDED,
-            ) if work.get("shifts") else None  # Runs of an older version have none.
+                tuple(work.get("shifts") or ()), bool(work.get("test")),
+                run.status is RunStatus.SUCCEEDED,
+            )
     return [each for each in known.values() if isinstance(each, Repair)]
 
 
