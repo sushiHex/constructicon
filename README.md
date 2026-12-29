@@ -208,9 +208,11 @@ result.
 
 To let an agent repair a refused branch, name its command line, the crew:
 `constructicon-land my-branch --repair "claude -p --permission-mode acceptEdits" -- pytest`.
-For slow suites, add `--focus "pytest -q tests/test_prices.py"` before `--` to suggest a quick
-check while the crew edits. The crew decides whether to run it. Only the full command after
-`--` can qualify the merge. The page lists crew-reported costs for each call in a multi-call
+For slow suites, add `--focus "pytest -q tests/test_prices.py"` before `--`. The first
+repair runs that diagnostic in a separate checkout. A failure goes straight to the second
+crew. Otherwise the full check runs. The last attempt always needs the full check to land.
+Use shell-style quoting inside the option on all platforms. No shell expands the arguments.
+The page lists crew-reported costs for each call in a multi-call
 repair. Missing amounts stay unknown even when another call reported a price.
 
 The crew gets the refusal and a list of up to twelve changed paths on its standard input.
