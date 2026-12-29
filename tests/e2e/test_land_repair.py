@@ -144,6 +144,8 @@ def test_a_crew_repairs_what_two_branches_break_together(shop: Shop) -> None:
     shop.git("branch", "-f", "cents", "main")  # Only the landing has it now.
     before = shop.git("for-each-ref", "refs/heads")
     said = repair(shop, "basket", """
+assert 'Changed paths in this merge' in said and 'basket.py' in said
+assert 'For quick feedback' not in said
 assert 'assert 600 == 6' in said and 'You need not' in said, said
 assert 'return sum(map(price, items))' in pathlib.Path('basket.py').read_text()
 assert '300' in pathlib.Path('price.py').read_text()
@@ -270,6 +272,21 @@ def test_a_person_looks_at_a_change_that_can_decide(
         " types: " + line("constructicon-land", "mine-repair", "--", *FITS))
     assert shop.land("mine-repair", *FITS).returncode == 0
     shop.git("merge-base", "--is-ancestor", "mine-repair", "refs/constructicon/main")
+
+
+@pytest.mark.parametrize("passes", [False, True])
+def test_focus_is_for_the_crew_only(shop: Shop, passes: bool) -> None:
+    shop.branch("mine", {"mine.py": "'bad'\n"})
+    args = crew(shop, "mine", f"""
+assert 'For quick feedback while editing, try: git status' in said
+assert 'mine.py' in said
+git('status')
+write('mine.py', '' if {passes} else "bad again" + str(len(said)))
+""")
+    done = shop.typed(*args, "--focus", "git status", "--", *FITS)
+    assert done.returncode == (0 if passes else 1), done.stdout + done.stderr
+    assert len(shop.merges()) == int(passes)
+    assert crews(shop) == "mine " * (1 if passes else 2)
 
 
 @pytest.mark.parametrize("wrong", [1, 2])
@@ -474,7 +491,8 @@ assert git('diff', '--name-only', 'main...HEAD') == 'test_coffee.py\\n'
     page = html.unescape(land_page._page(shop.repo, state, {}))
     assert re.search(r"coffee, landed after \d+ \w+: \d+ s for 2 crews, \d+ \w+ for checks and "
                      r"coordination\. They read 2,350 tokens, 1,700 of these from a cache, "
-                     r"and wrote 70\. Repair attempts: 1\. Crew-reported cost: unknown<br>.* "
+                     r"and wrote 70\. Repair attempts: 1\. Crew-reported cost: unknown "
+                     r"\(test unknown, repair 1 unknown\)<br>.* "
                      r"other, "
                      r"did not land after \d+ \w+: \d+ s for 1 crew, ", page), page
     assert "1 of 2 recorded runs landed" in page
@@ -797,7 +815,8 @@ def test_cost_includes_unsuccessful_attempts_and_never_prices_missing_reports() 
     accepted = run(True, paid, free)
     refused = run(False, paid)
     assert "Repair attempts: 2" in accepted.used
-    assert "cost: $0.250000" in accepted.used
+    assert "cost: $0.250000 (repair 1 $0.250000, repair 2 $0.000000)" in accepted.used
+    assert "cost: unknown (repair 1 $0.250000, repair 2 unknown)" in run(True, paid, "").used
     assert "cost: $0.000000" in run(True, free).used
     assert "runs: $0.500000" in land_page._economics([accepted, refused])
     assert "runs: unknown" in land_page._economics([refused])
