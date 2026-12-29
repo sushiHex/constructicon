@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        id: ["0_3","1_13","2_4"]
+        id: ["0_0","0_2","0_3","0_5","0_6","0_8","0_10","0_14","0_15","0_16","1_3","1_8","1_10","1_11","1_12","1_13","1_17","2_3","2_4","2_8"]
     timeout-minutes: 38
     steps:
       - uses: actions/checkout@v4
@@ -81,14 +81,14 @@ jobs:
           crew.write_text('import sys,pathlib\nassert "Changed paths in this merge" in sys.stdin.read()\npath,pairs='+repr(edits[key])+'\np=pathlib.Path(path)\ns=p.read_text()\nfor old,new in pairs:\n    assert s.count(old)==1\n    s=s.replace(old,new)\np.write_text(s)\n')
           del os.environ['PYTHONPATH']
           t=time.monotonic()
-          cmd=['constructicon-land','change','--repair','python '+str(crew),'--','uv','run','--no-config','--no-default-groups','--with','pytest,pytest-mock,pytest-freezer,freezegun,pretend,hypothesis,tomli_w,tzdata','python','-m','pytest','-o','addopts=','-p','no:cacheprovider','--disable-warnings','-q',module]
+          cmd=['constructicon-land','change','--repair','python '+str(crew),'--','uv','run','--no-config','--no-default-groups','--with','pytest,pytest-mock,pytest-freezer,freezegun,pretend,hypothesis,tomli_w,tzdata','python','-c',"import sys;sys.path[:0]=['src','.'];import pytest;sys.exit(pytest.main(sys.argv[1:]))",'-o','addopts=','-p','no:cacheprovider','--disable-warnings','-q',module]
           proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
           def ref(name):
               return subprocess.run(['git','rev-parse','--quiet','--verify',name],capture_output=True,text=True).stdout.strip()
           landed=ref('refs/constructicon/main')
           held='An agent stops here' in proc.stdout
           print('RESULT',key,proc.returncode,'landed' if landed else 'held' if held else 'refused',round(time.monotonic()-t,1),flush=True)
-          print(proc.stdout[:1400],proc.stdout[-930:])
+          print(proc.stdout[-3400:])
           assert not ref('main')==landed
           if landed:
               git('switch','--detach',landed)
