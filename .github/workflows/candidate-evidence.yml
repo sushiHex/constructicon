@@ -2,6 +2,11 @@ name: Candidate evidence
 on:
   pull_request:
     branches: [main]
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - README.md
+      - .github/workflows/candidate-evidence.yml
 permissions:
   contents: read
 jobs:
@@ -20,6 +25,7 @@ jobs:
         run: |
           set -eu
           uv lock --check
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           uv build --wheel --out-dir "$RUNNER_TEMP/dist"
           sed -n '/^## See it refuse/,/^[^#]*uvx .*basket -- python checks.py/p' README.md |
             sed '1,/^```bash/d;s/^uvx --from [^ ]* //' > "$RUNNER_TEMP/shop.sh"
@@ -27,38 +33,9 @@ jobs:
           uv venv candidate
           uv pip install --python candidate/bin/python dist/*.whl
           source candidate/bin/activate
-          python -c "import constructicon as c; assert c.__version__ == '0.1.0rc1'"
+          python -c 'import sys, constructicon as c; assert c.__version__ == sys.argv[1]' "$version"
           export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
           export GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_EMAIL=trial@example.invalid
-          mkdir profile
-          (
-            cd profile
-            sed '/^constructicon-land/,$d' ../shop.sh > setup.sh
-            bash -e setup.sh
-            cd shop
-            python - cents -- python checks.py <<'PY'
-          import collections, subprocess, sys, time
-          from constructicon.api.land import main
-          totals = collections.Counter()
-          original = subprocess.run
-          def measured(*args, **kwargs):
-              cmd = args[0] if args else kwargs.get('args')
-              label = str(cmd[0]).split('/')[-1]
-              if label == 'git':
-                  label += ' ' + next((s for s in cmd[1:] if s in {'add','checkout','branch','init','worktree','commit','diff','merge','merge-tree','rev-parse','status','hash-object','ls-files','read-tree','write-tree','cat-file','update-ref','config','show','clone','reset','clean'}),'other')
-              start = time.monotonic()
-              try:
-                  return original(*args, **kwargs)
-              finally:
-                  totals[label] += time.monotonic()-start
-          subprocess.run = measured
-          start = time.monotonic()
-          try:
-              sys.exit(main())
-          finally:
-              print('PROFILE',time.monotonic()-start,totals)
-          PY
-          )
           code=0
           bash -e shop.sh > result 2>&1 || code=$?
           cat result
