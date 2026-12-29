@@ -5,8 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  focus:
+  independent:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ["0_0","0_2","0_3","0_5","0_6","0_8","0_10","0_14","0_15","0_16","1_3","1_8","1_10","1_11","1_12","1_13","1_17","2_3","2_4","2_8"]
+    timeout-minutes: 38
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,7 +22,82 @@ jobs:
         with:
           version: "0.13.7"
           python-version: "3.12"
-      - run: uv sync --locked --dev
-      - run: uv run pytest -q tests/e2e/test_land_repair.py -k 'focus or cost_includes or report_leads or two_branches_break' --tb=short
-      - if: always()
-        run: uv run ruff check src tests && uv run mypy --strict src/constructicon
+      - name: Exercise historical checkout without upstream access
+        run: |
+          set -eu
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          uv venv --python 3.12
+          source .venv/bin/activate
+          uv pip install "$RUNNER_TEMP"/dist/*.whl pytest pytest-mock pytest-freezer freezegun pretend hypothesis tomli_w tzdata
+          export PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+          export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
+          export GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_EMAIL=trial@example.invalid
+          cat > "$RUNNER_TEMP/check.py" <<'PY'
+          import json, os, sys, pathlib, time, subprocess, xml.etree.ElementTree as ET
+          cases={"0_0":["pypa/packaging","a39ad64d6a1d830bbb38026bce5b580bcb12160f","tests/test_dependency_groups.py"],"0_2":["pypa/packaging","affc63b4dbe8c11d1049f97ab4945bfe279389de","tests/test_pylock.py"],"0_3":["pypa/packaging","7cadc83c9a850f5b2b03ec5b4b12450d04ad40b7","tests/test_requirements.py"],"0_5":["pypa/packaging","fcd00b50b455fa9cffa14fcf5f36483ae3383f44","tests/test_tags.py"],"0_6":["pypa/packaging","3350c96791d3fd6252e38e6fb67478436f087cb2","tests/test_tags.py"],"0_8":["pypa/packaging","17517100c95af0ffb8ad304c1cca77258c35c29b","tests/test_tags.py"],"0_10":["pypa/packaging","cf2cdf099375f7e208168cd2d8880699aeef0583","tests/test_tags.py"],"0_14":["pypa/packaging","bddb69038b25b974bdf27d06d500dc05b1f8f97e","tests/test_markers.py"],"0_15":["pypa/packaging","8c37b0476f9406aa4578b853bbbcf7af1967d703","tests/test_licenses.py"],"0_16":["pypa/packaging","5a7d3386d2777180a381eb947f21293124ce8df5","tests/test_requirements.py"],"1_3":["python-humanize/humanize","318888db38ac12e5aaf3144546a11b8ebe60555d","tests/test_time.py"],"1_8":["python-humanize/humanize","ca892b368a535a79cc5e2181d052245b94fd6652","tests/test_number.py"],"1_10":["python-humanize/humanize","392aef707c0e74341ab4a51420984e9ea6b566c5","tests/test_time.py"],"1_11":["python-humanize/humanize","e46732ed235019682b7bfc6c44443e247b332e95","tests/test_number.py"],"1_12":["python-humanize/humanize","08cf2c3026cfd7c553e397e1d91ea069eb2a4978","tests/test_number.py"],"1_13":["python-humanize/humanize","823ad6096e1e5ba82ea876ce761fc2efebd76157","tests/test_filesize.py"],"1_17":["python-humanize/humanize","a47a89ea9111a5eaba138c391e8a564134a15c60","tests/test_time.py"],"2_3":["more-itertools/more-itertools","9cb9bf106364ece6ec66890398dc82a723c850de","tests/test_more.py"],"2_4":["more-itertools/more-itertools","745d91d9c7f01080a4aa572797846fbdd3aad25c","tests/test_more.py"],"2_8":["more-itertools/more-itertools","89a867c5191f53519d1823f595bc3081247fa256","tests/test_recipes.py"]}
+          edits={"0_0":["src/packaging/dependency_groups.py",[["        if isinstance(raw_group, str):\n            errors.error(\n                TypeError(\n                    f\"Dependency group {group!r} contained a string rather than a list.\"\n                )\n            )\n            return ()","        if isinstance(raw_group, (str, bytes, bytearray)):\n            kind = \"a string\" if isinstance(raw_group, str) else type(raw_group).__name__\n            errors.error(\n                TypeError(\n                    f\"Dependency group {group!r} contained {kind} rather than a list.\"\n                )\n            )\n            return ()"]]],"0_2":["src/packaging/pylock.py",[["    if isinstance(value, (str, bytes)):\n        # special case: str and bytes are Sequences, but we want to reject it","    if isinstance(value, (str, bytes, bytearray)):\n        # Text and binary sequences are not lists of field values."]]],"0_3":["src/packaging/_tokenizer.py",[["    \"IDENTIFIER\": re.compile(r\"\\b[a-zA-Z0-9][a-zA-Z0-9._-]*\\b\"),","    \"IDENTIFIER\": re.compile(r\"\\b[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?\\b\"),"]]],"0_14":["src/packaging/markers.py",[["    if key in MARKERS_ALLOWING_SET:\n        if isinstance(rhs, str):  # pragma: no cover\n            return (canonicalize_name(lhs), canonicalize_name(rhs))\n        else:\n            return (canonicalize_name(lhs), {canonicalize_name(v) for v in rhs})","    if key in MARKERS_ALLOWING_SET:\n        assert not isinstance(rhs, str), \"Set-valued markers require a collection\"\n        return (canonicalize_name(lhs), {canonicalize_name(v) for v in rhs})"],["    try:\n        return environment[key]\n    except KeyError:\n        raise UndefinedEnvironmentName(key) from None","    try:\n        value = environment[key]\n    except KeyError:\n        raise UndefinedEnvironmentName(key) from None\n\n    if key in MARKERS_ALLOWING_SET and isinstance(value, str):\n        raise UndefinedComparison(\n            f\"Set-valued marker {key!r} requires a collection of strings.\"\n        )\n    return value"]]],"0_15":["src/packaging/licenses/__init__.py",[["        if ref.lower().startswith(licenseref_prefix.lower()):\n            license_refs.setdefault(","        if ref.lower().startswith(licenseref_prefix.lower()):\n            if not ref.isascii():\n                message = f\"Invalid licenseref: {ref!r}\"\n                raise InvalidLicenseExpression(message)\n            license_refs.setdefault("]]],"0_16":["src/packaging/_parser.py",[["    # ``===`` versions can contain commas, which SpecifierSet splits on.\n    if token is None or not token.text or \"===\" in token.text:","    if token is None or not token.text:"]]],"0_5":["src/packaging/tags.py",[["    if len(parts) < 3:\n        # CPython3.7 and earlier uses \".pyd\" on Windows.\n        yield from _cpython_abis(sys.version_info[:2])\n        return","    if len(parts) < 3:\n        if ext_suffix == \".pyd\":\n            # CPython 3.7 and earlier uses \".pyd\" on Windows.\n            yield from _cpython_abis(sys.version_info[:2])\n        return"]]],"0_6":["src/packaging/tags.py",[["        for major_version in range(version[0], 10, -1):\n            compat_version = major_version, minor_version","        for major_version in range(version[0], 10, -1):\n            # Apple moved from macOS 15 directly to macOS 26.\n            if 16 <= major_version <= 25:\n                continue\n            compat_version = major_version, minor_version"]]],"0_8":["src/packaging/tags.py",[["        case \"iOS\":\n            return ios_platforms()","        case \"iOS\" | \"iPadOS\":\n            return ios_platforms()"]]],"0_10":["src/packaging/tags.py",[["    if len(abis) == 0:\n        return False\n    # expect e.g., cp313\n    m = re.match(r\"cp\\d+(.*)\", abis[0])\n    if not m:\n        return False\n    abiflags = m.group(1)\n    return \"t\" in abiflags","    for abi in abis:\n        match = re.fullmatch(r\"cp\\d+([a-z]*)\", abi)\n        if match:\n            return \"t\" in match.group(1)\n    return False"]]],"2_3":["more_itertools/more.py",[["            except IndexError:\n                self._index = None\n            else:\n                self._index += 1\n                return item\n\n        item = next(self._source)\n        self._cache.append(item)","            except IndexError:\n                pass\n            else:\n                self._index += 1\n                return item\n\n        item = next(self._source)\n        self._index = None\n        self._cache.append(item)"],["    def seek(self, index):\n        self._index = index\n        remainder = index - len(self._cache)\n        if remainder > 0:\n            consume(self, remainder)","    def seek(self, index):\n        remainder = index - len(self._cache)\n        if remainder <= 0:\n            self._index = index\n            return\n\n        self._index = None\n        for skipped in range(remainder):\n            try:\n                next(self)\n            except StopIteration:\n                # Preserve the distance beyond the end for relative seeks.\n                self._index = len(self._cache) + remainder - skipped\n                break"]]],"2_4":["more_itertools/more.py",[["    it = chain(iterable, repeat(_marker, window_size - 1))\n    windows = windowed(it, window_size)","    it = chain(iterable, repeat(_marker, window_size - 1))\n    windows = windowed(it, window_size, fillvalue=_marker)"]]],"2_8":["more_itertools/recipes.py",[["    pools = tuple(map(tuple, iterables)) * repeat","    repeat = _index(repeat)\n    if repeat < 0:\n        raise ValueError('repeat argument cannot be negative')\n    pools = tuple(map(tuple, iterables)) * repeat"]]],"1_3":["src/humanize/time.py",[["    if delta.days < 0:\n        now = _now()\n        return now - (now + delta)\n    return delta\n\n\ndef _date_and_delta(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> tuple[Any, Any]:\n    \"\"\"Turn a value into a date and a timedelta which represents how long ago it was.\n\n    If that's not possible, return `(None, value)`.\n    \"\"\"\n    import datetime as dt\n\n    if not now:\n        now = _now()\n    if isinstance(value, dt.datetime):\n        date = value\n        delta = now - value\n    elif isinstance(value, dt.timedelta):\n        date = now - value\n        delta = value\n    else:\n        try:\n            value = value if precise else round(value)\n            delta = dt.timedelta(seconds=value)\n            date = now - delta\n        except (ValueError, TypeError):\n            return None, value\n    return date, _abs_timedelta(delta)\n","    return abs(delta)\n\n\ndef _as_timedelta(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> dt.timedelta | None:\n    \"\"\"Return the signed duration without constructing a date for it.\"\"\"\n    import datetime as dt\n\n    if isinstance(value, dt.datetime):\n        return (now or _now()) - value\n    if isinstance(value, dt.timedelta):\n        return value\n    try:\n        return dt.timedelta(seconds=value if precise else round(value))\n    except (OverflowError, ValueError, TypeError):\n        return None\n\n\ndef _date_and_delta(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> tuple[Any, Any]:\n    \"\"\"Turn a value into a date and the absolute duration from that date.\"\"\"\n    import datetime as dt\n\n    now = now or _now()\n    delta = _as_timedelta(value, now=now, precise=precise)\n    if delta is None:\n        return None, value\n    try:\n        date = value if isinstance(value, dt.datetime) else now - delta\n    except OverflowError:\n        return None, value\n    return date, _abs_timedelta(delta)\n"],["    date, delta = _date_and_delta(value, now=now)\n    if date is None:\n        return str(value)\n    # determine tense by value only if datetime/timedelta were passed\n    if isinstance(value, (dt.datetime, dt.timedelta)):\n        future = date > now\n","    delta = _as_timedelta(value, now=now)\n    if delta is None:\n        return str(value)\n    if isinstance(value, (dt.datetime, dt.timedelta)):\n        future = delta.days < 0\n"],["    date, delta = _date_and_delta(value, precise=True)\n    if date is None:","    delta = _as_timedelta(value, precise=True)\n    if delta is None:"],["    suppress_set = {Unit[s.upper()] for s in suppress}","    delta = _abs_timedelta(delta)\n    suppress_set = {Unit[s.upper()] for s in suppress}"]]],"1_8":["src/humanize/number.py",[["rounded_value * power == powers[ordinal + 1]","rounded_value >= powers[ordinal + 1] / power"]]],"1_10":["src/humanize/time.py",[["    return _ngettext(\"%d year\", \"%d years\", years).replace(\"%d\", \"%s\") % intcomma(years)","    years = round(delta.days / 365)\n    return _ngettext(\"%d year\", \"%d years\", years).replace(\"%d\", \"%s\") % intcomma(years)"]]],"1_11":["src/humanize/number.py",[["    digits = int(max(0, precision - exponent % 3 - 1))\n    if exponent < 30 and round(abs(value), digits) >= 1000:","    digits = int(max(0, precision - exponent % 3 - 1))\n    rounded = round(abs(value), digits)\n    if exponent < 30 and rounded >= 1000:"],["        digits = int(max(0, precision - exponent % 3 - 1))\n\n    if exponent >= 3:","        digits = int(max(0, precision - exponent % 3 - 1))\n    elif rounded >= 10 ** (exponent % 3 + 1):\n        digits = max(0, digits - 1)\n\n    if exponent >= 3:"]]],"1_12":["src/humanize/number.py",[["    if whole_number and not numerator and denominator == 1:\n        # this means that an integer was passed in\n        # (or variants of that integer like 1.0000)\n        return f\"{whole_number:.0f}\"","    if denominator == 1:\n        return str(whole_number + numerator)"]]],"1_13":["src/humanize/filesize.py",[["    ret: str = format % (bytes_ / (base**exp)) + space + _(suffix[exp - 1])\n    return ret","    number = format % (bytes_ / (base**exp))\n    if exp < len(suffix):\n        try:\n            rollover = abs(float(number)) >= base\n        except ValueError:\n            rollover = False\n        if rollover:\n            exp += 1\n            number = format % (bytes_ / (base**exp))\n    return number + space + _(suffix[exp - 1])"]]],"1_17":["src/humanize/time.py",[["    import datetime as dt\n\n    try:\n        value = dt.date(value.year, value.month, value.day)\n    except AttributeError:\n        # Passed value wasn't date-ish\n        return str(value)\n    except (OverflowError, ValueError):\n        # Date arguments out of range\n        return str(value)\n    delta = value - dt.date.today()","    import datetime as dt\n\n    try:\n        value = _convert_aware_datetime(value)\n        value = dt.date(value.year, value.month, value.day)\n    except AttributeError:\n        # Passed value wasn't date-ish\n        return str(value)\n    except (OverflowError, ValueError, OSError):\n        # Date arguments out of range\n        return str(value)\n    delta = value - dt.date.today()"],["    import datetime as dt\n\n    try:\n        value = dt.date(value.year, value.month, value.day)\n    except AttributeError:\n        # Passed value wasn't date-ish\n        return str(value)\n    except (OverflowError, ValueError):\n        # Date arguments out of range\n        return str(value)\n    delta = _abs_timedelta(value - dt.date.today())","    import datetime as dt\n\n    try:\n        value = _convert_aware_datetime(value)\n        value = dt.date(value.year, value.month, value.day)\n    except AttributeError:\n        # Passed value wasn't date-ish\n        return str(value)\n    except (OverflowError, ValueError, OSError):\n        # Date arguments out of range\n        return str(value)\n    delta = _abs_timedelta(value - dt.date.today())"]]]}
+          key=sys.argv[1]
+          repo,sha,module=cases[key]
+          scratch=pathlib.Path(os.environ['RUNNER_TEMP'])
+          root=scratch/'sample'
+          def git(*args):
+              return subprocess.run(['git',*args],check=True)
+          origin=scratch/'source'
+          git('init','-q',str(origin))
+          os.chdir(origin)
+          git('fetch','-q','--depth=2','https://github.com/'+repo+'.git',sha)
+          git('init','-q',str(root))
+          os.chdir(root)
+          git('--git-dir='+str(origin/'.git'),'--work-tree='+str(root),'checkout','-f',sha+'^','--','.')
+          git('switch','-q','-c','main')
+          git('add','-f','.')
+          git('commit','-qm','parent')
+          git('switch','-q','-c','change')
+          git('--git-dir='+str(origin/'.git'),'--work-tree='+str(root),'checkout','-f',sha,'--',module)
+          git('add',module)
+          git('commit','-qm','regression')
+          git('switch','-q','main')
+          if key.startswith('1'):
+              os.environ['SETUPTOOLS_SCM_PRETEND_VERSION']='1.0'
+              subprocess.run(['uv','pip','install','--python',sys.executable,'-e','.'],check=True)
+          os.environ['PYTHONPATH']=str(root/'src')+':'+str(root)
+          def run(name):
+              t=time.monotonic()
+              out=scratch/(name+'.xml')
+              cmd=[sys.executable,'-m','pytest','-o','addopts=','-p','no:cacheprovider','-p','pytest_mock','-p','pytest_freezer','--disable-warnings','--tb=short','-q','--junitxml',str(out),module]
+              proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              print('SCORE',key,name,proc.returncode,round(time.monotonic()-t,2),proc.stdout.splitlines()[-1][:130],flush=True)
+              if proc.returncode: print(proc.stdout[-1500:])
+              return proc.returncode,sorted((x.get('classname'),x.get('name')) for x in ET.parse(out).iter('testcase') if not any(x.find(tag) is not None for tag in ['skipped','failure','error'])) if out.exists() else []
+          def apply():
+              path,pairs=edits[key]
+              p=pathlib.Path(path)
+              s=p.read_text()
+              for old,new in pairs:
+                  assert s.count(old)==1,(old[:80],s.count(old))
+                  s=s.replace(old,new)
+              p.write_text(s)
+          crew=scratch/'crew.py'
+          crew.write_text('import sys,pathlib\nassert "Changed paths in this merge" in sys.stdin.read()\npath,pairs='+repr(edits[key])+'\np=pathlib.Path(path)\ns=p.read_text()\nfor old,new in pairs:\n    assert s.count(old)==1\n    s=s.replace(old,new)\np.write_text(s)\n')
+          del os.environ['PYTHONPATH']
+          t=time.monotonic()
+          cmd=['constructicon-land','change','--repair','python '+str(crew),'--','uv','run','--no-config','--no-default-groups','--with','pytest,pytest-mock,pytest-freezer,freezegun,pretend,hypothesis,tomli_w,tzdata','python','-c',"import sys;sys.path[:0]=['src','.'];import pytest;sys.exit(pytest.main(sys.argv[1:]))",'-o','addopts=','-p','no:cacheprovider','--disable-warnings','-q',module]
+          proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+          def ref(name):
+              return subprocess.run(['git','rev-parse','--quiet','--verify',name],capture_output=True,text=True).stdout.strip()
+          landed=ref('refs/constructicon/main')
+          held='An agent stops here' in proc.stdout
+          print('RESULT',key,proc.returncode,'landed' if landed else 'held' if held else 'refused',round(time.monotonic()-t,1),flush=True)
+          print(proc.stdout[-3400:])
+          assert not ref('main')==landed
+          if landed:
+              git('switch','--detach',landed)
+              git('diff','--exit-code','change','HEAD','--','tests')
+              os.environ['PYTHONPATH']=str(root/'src')+':'+str(root)
+              actual=run('accepted')
+              assert actual[0]==0 and actual[1]
+              git('switch','main')
+              subprocess.run(['constructicon-land','--drop'],check=True)
+              assert not ref('refs/constructicon/main')
+          PY
+          python "$RUNNER_TEMP/check.py" ${{ matrix.id }}
