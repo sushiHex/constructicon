@@ -472,8 +472,9 @@ assert git('diff', '--name-only', 'main...HEAD') == 'test_coffee.py\\n'
         assert tested["printed"].endswith(printed) and tested["shifts"][0]["seconds"] > 0
     page = html.unescape(land_page._page(shop.repo, state, {}))
     assert re.search(r"coffee, landed after \d+ \w+: \d+ s for 2 crews, \d+ \w+ for checks and "
-                     r"coordination\. They read 2,350 tokens, 1,700 of these from a cache, and wrote "
-                     r"70\. Repair attempts: 1\. Crew-reported cost: unknown<br>.* other, "
+                     r"coordination\. They read 2,350 tokens, 1,700 of these from a cache, "
+                     r"and wrote 70\. Repair attempts: 1\. Crew-reported cost: unknown<br>.* "
+                     r"other, "
                      r"did not land after \d+ \w+: \d+ s for 1 crew, ", page), page
     assert "1 of 2 recorded runs landed" in page
     assert "0 of 3 crew calls reported USD" in page
