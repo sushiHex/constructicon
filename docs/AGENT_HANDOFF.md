@@ -18,7 +18,8 @@ contains the original freeze cited in the revision-unit decision.
 
 ## Repair feedback and Windows helpers (#693)
 
-The repair crew sees changed paths and an optional diagnostic suggestion.
+The repair crew sees changed paths and an optional diagnostic command.
+A failed first diagnostic can trigger the existing second round.
 Only the original check can land a merge. The page itemizes multi-call
 costs from existing shifts. An absent report remains unknown.
 Windows job shells and direct test helpers request no console. The beat
