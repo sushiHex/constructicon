@@ -391,15 +391,18 @@ def test_no_crew_starts_when_none_can_help(shop: Shop) -> None:
     assert crews(shop) == ""
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Windows does not find it without its parent")
-def test_what_a_crew_leaves_at_work_stops_with_the_crew(shop: Shop) -> None:
+@pytest.mark.parametrize("how", ["", pytest.param(
+    ", creationflags=0x208" if os.name == "nt" else ", start_new_session=True",
+    marks=pytest.mark.skipif(sys.platform == "darwin", reason="macOS does not find it"))],
+    ids=["a helper", "a helper with a session of its own"])
+def test_what_a_crew_leaves_at_work_stops_with_the_crew(shop: Shop, how: str) -> None:
     shop.branch("mine", {"mine.py": "'bad'\n"})
     beats = shop.root / "beats"
     repair(shop, "mine", f"""
 subprocess.Popen([sys.executable, '-c', r'''import time
 for _ in range(600):
   open(r'{beats}', 'a').write('.')
-  time.sleep(.05)'''])
+  time.sleep(.05)''']{how})
 while not os.path.exists(r'{beats}'):
     time.sleep(.05)
 write('mine.py', '')

@@ -16,6 +16,22 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## What a crew started ends with the crew (#662)
+
+- A helper that a crew started in a session of its own went on after the crew. It could change files
+  while its repair was read and tested, and also after the command had ended. An objector's test had
+  found that. On Windows so did every helper that the crew did not wait for, and after a SIGKILL of
+  the command the crew itself.
+- `gates/offspring.py` starts a crew now. On Linux and macOS it is a small keeper process, one for
+  each crew. Linux gives it every process of the crew whose parent ends, and nobody else's, so what
+  others start at the same time goes on. The keeper stops all of it when the crew ends or when its
+  pipe to the command closes, and the system closes that also when somebody kills the command. On
+  Windows each crew has a job, which works the same way. When the system refuses the keeper or the
+  job, no crew starts.
+- Not solved: macOS does not find a helper with a session of its own. Nobody finds one that another
+  service started for the crew, such as a container, and we may not stop one of another user. Of the
+  command that tests a merge we stop only the process group, and only after its time or Ctrl+C.
+
 ## A proof is a commit, and anyone can fetch ours from GitHub (#662)
 
 - The first push of our own proofs failed. GitHub takes only commits outside of branches and tags,
