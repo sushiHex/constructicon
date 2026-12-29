@@ -1,0 +1,246 @@
+name: Candidate evidence
+on:
+  push:
+    branches: [codex/693-independent-evidence]
+permissions:
+  contents: read
+jobs:
+  wheel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a58d4d96c1837e092ad9a6b1e1fa33235510191f
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - name: Install the wheel outside its source and exercise the README
+        run: |
+          set -eu
+          uv lock --check
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          sed -n '/^## See it refuse/,/^[^#]*uvx .*basket -- python checks.py/p' README.md |
+            sed '1,/^```bash/d;s/^uvx --from [^ ]* //' > "$RUNNER_TEMP/shop.sh"
+          cd "$RUNNER_TEMP"
+          uv venv candidate
+          uv pip install --python candidate/bin/python dist/*.whl
+          source candidate/bin/activate
+          python -c "import constructicon as c; assert c.__version__ == '0.1.0rc1'"
+          export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
+          export GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_EMAIL=trial@example.invalid
+          code=0
+          bash -e shop.sh > result 2>&1 || code=$?
+          cat result
+          test "$code" = 1
+          grep 'Landed on refs/constructicon/main' result
+          grep 'two should cost 6 dollars' result
+          git -C shop diff --exit-code main HEAD
+          git -C shop merge-base --is-ancestor cents refs/constructicon/main
+          sha256sum dist/*.whl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: landing-wheel
+          path: ${{ runner.temp }}/dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
+  independent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: a58d4d96c1837e092ad9a6b1e1fa33235510191f
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - run: uv sync --locked --dev
+      - name: Test independently proposed repairs against historical regressions
+        run: |
+          set -eu
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          uv pip install --python .venv/bin/python --reinstall-package constructicon "$RUNNER_TEMP"/dist/*.whl
+          source .venv/bin/activate
+          export PYTHONDONTWRITEBYTECODE=1
+          export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
+          export GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_EMAIL=trial@example.invalid
+          cat > "$RUNNER_TEMP/cases" <<'END'
+          683d60cd9eb658111ab5b57e2aef6bb239580797 tests/test_m8_controller_wheels.py interrupt_during_exclusive_creation scripts/ci/acquire_m8_controller_wheels.py
+          7b7be63cc6e24a0ff0ecf241c58a891c7f6c664f tests/substrate/test_operator_store_cli.py non_maintenance_helpers_refuse src/constructicon/substrate/executors/operator_store.py
+          197be8754487327db16eff2702f7923c94c7c43d tests/e2e/test_land_repair.py a_crew_does_not_get_the_time src/constructicon/api/land.py src/constructicon/api/repair.py
+          64146053ec0b21e2a5fa009afc6fdf5d3c3e806e tests/api/test_qualification_driver.py a_host_failure_ends_the_wait src/constructicon/api/qualification.py src/constructicon/api/source_review_guest.py
+          208d2dda55a193b553063d3c700f655771e9ba7f tests/substrate/test_gate_environment.py the_reason_is_not_what_tox src/constructicon/substrate/gates/runner.py
+          d2b8f9421e3b3a5d9edeec42064fa3b42100fa52 tests/runtime/test_fault_coordinates.py missing_node_source_keeps src/constructicon/runtime/authoring.py src/constructicon/runtime/validator.py
+          49cc15dd7eab07a74fe90d782219fb08f4201eae tests/e2e/test_land.py cache_of_python_is_there src/constructicon/substrate/git/checkout.py
+          3c29968f73452b724b8dc7273974f86a35e92bf7 tests/substrate/test_gate_environment.py output_keeps_utf8 src/constructicon/substrate/gates/runner.py
+          57637ad15b9dbb03768628bc5c4a86d313df3f1d tests/substrate/test_gate_environment.py pytest_addopts_may_not_name src/constructicon/substrate/gates/environment.py
+          4ede3eaac87c1e4080ec558e2a1dee8e6750bc3a tests/substrate/test_gate_environment.py reason_includes_the_exception src/constructicon/substrate/gates/runner.py
+          END
+          cat > "$RUNNER_TEMP/mend.py" <<'END'
+          import pathlib, sys
+          edits = {"683d60cd9eb658111ab5b57e2aef6bb239580797":["scripts/ci/acquire_m8_controller_wheels.py",[["import contextlib\n",""],["import sys\nimport urllib.error","import sys\nimport tempfile\nimport urllib.error"],["                stream = path.open(\"xb\")\n                try:\n                    with stream:\n                        stream.write(data)\n                except BaseException:\n                    with contextlib.suppress(OSError):  # keep the original error\n                        path.unlink()  # a partial wheel would fail every retry as integrity\n                    raise","                with tempfile.TemporaryDirectory(dir=directory) as temporary:\n                    staged = Path(temporary) / path.name\n                    staged.write_bytes(data)\n                    os.link(staged, path)"]]],"7b7be63cc6e24a0ff0ecf241c58a891c7f6c664f":["src/constructicon/substrate/executors/operator_store.py",[["    parser.add_argument(\"helper\", choices=(\"maintain\", \"provision\", \"publish\", \"activate\"))","    parser.add_argument(\"helper\", choices=(\"maintain\",))"]]],"197be8754487327db16eff2702f7923c94c7c43d":["src/constructicon/api/repair.py",[["                if not (text.startswith(\"It took \") and \" for your command\" in text):\n                    said += text","                if text.strip() == \"It took no time.\" or (\n                    text.startswith(\"It took \") and \" for your command\" in text\n                ):\n                    continue\n                said += text"]]],"64146053ec0b21e2a5fa009afc6fdf5d3c3e806e":["src/constructicon/api/qualification.py",[["    refuse_on_host_failure: bool = False,\n","    refuse_on_host_failure: bool = False,\n    stop_on_host_failure: bool = False,\n"],["        refuse_on_host_failure\n    ) else None","        refuse_on_host_failure or stop_on_host_failure\n    ) else None"],["    if host_failed:\n        raise ContractViolation(\"qualification run host failed\")\n    return status","    if host_failed:\n        if refuse_on_host_failure:\n            raise ContractViolation(\"qualification run host failed\")\n        return _status(journal, expected_run_id)\n    return status"]]],"208d2dda55a193b553063d3c700f655771e9ba7f":["src/constructicon/substrate/gates/runner.py",[["    # Not a time of day, not a headline of pytest, and not what tox says of an environment.","    pytest_failure = next((line for line in reversed(lines) if re.match(\n        r\"^FAILED\\s+\\S+::\\S+\", line)), None)\n    if pytest_failure is not None:\n        return pytest_failure\n    # Not a time of day, not a headline of pytest, and not what tox says of an environment."]]],"d2b8f9421e3b3a5d9edeec42064fa3b42100fa52":["src/constructicon/runtime/validator.py",[["            input_sources,\n        )\n        if isinstance(definition.body, Graph):","            input_sources,\n            location=location,\n        )\n        if isinstance(definition.body, Graph):"],["        input_sources,\n    )\n    return _compile_graph(","        input_sources,\n        location=location,\n    )\n    return _compile_graph("],["        input_sources, feedback=frozenset(loop.feedback), boundary=True,","        input_sources, location=location, feedback=frozenset(loop.feedback), boundary=True,"],["    *,\n    feedback: frozenset[str] = frozenset(),","    *,\n    location: _GraphLocation,\n    feedback: frozenset[str] = frozenset(),"],["        sources = _bind_port(comp, port, pool, where=where)\n        if sources is not None:","        if port.cardinality != \"optional\" and not any(\n            _source_matches(source, port) for source in pool\n        ):\n            role = \"boundary\" if boundary else \"input\"\n            if port.cardinality == \"many\":\n                message = (\n                    f\"{role} port {port.name!r} gathers nominal type \"\n                    f\"{port.type_id!r}@{port.schema_hash!r} but no upstream output offers it\"\n                )\n            else:\n                message = (\n                    f\"{role} port {port.name!r}: no upstream output of type \"\n                    f\"{port.type_id!r} (nominal contract @{port.schema_hash!r})\"\n                )\n            _located_fault(\n                comp, location, scope, \"missing_port_source\",\n                f\"{message}; available contracts: {_available_contracts(pool)}\",\n                destination_node=node.id,\n                destination_port=port.name,\n                repair=\"connect a matching upstream output or graph input\",\n            )\n            continue\n        sources = _bind_port(comp, port, pool, where=where)\n        if sources is not None:"]]],"49cc15dd7eab07a74fe90d782219fb08f4201eae":["src/constructicon/substrate/git/checkout.py",[["_BY_PYTHON = re.compile(r\"(.*/)?__pycache__/\")  # Every Python makes it, also without uv.","_BY_PYTHON = re.compile(r\"(.*/)?__pycache__/\")  # Every Python makes it, also without uv.\n_CACHED_BYTECODE = re.compile(r\"(?:.*/)?__pycache__/[^/]+\\.[^/.]+(?:\\.opt-\\w+)?\\.pyc\\Z\")"],["        return {name for name, was in self.files.items()\n                if name not in now or (now[name], _content(place / name)) != was\n                } | (new - self._ignored(new))","        tracked = set()\n        for name, (kind, before) in self.files.items():\n            if now.get(name) != kind:\n                tracked.add(name)\n                continue\n            after = _content(place / name)\n            if after != before and not (\n                kind in (\"100644\", \"100755\") and after is not None\n                and _CACHED_BYTECODE.fullmatch(name)\n            ):\n                tracked.add(name)\n        return tracked | (new - self._ignored(new))"]]],"3c29968f73452b724b8dc7273974f86a35e92bf7":["src/constructicon/substrate/gates/runner.py",[["        text = output.decode(locale.getencoding(), errors=\"replace\")","        encoding = locale.getencoding()\n        if os.name == \"nt\":\n            # Keep valid UTF-8 and use the local encoding for undecodable runs.\n            text = re.sub(\n                r\"[\\udc80-\\udcff]+\",\n                lambda bad: bad[0].encode(\"utf-8\", errors=\"surrogateescape\").decode(\n                    encoding, errors=\"replace\"),\n                output.decode(\"utf-8\", errors=\"surrogateescape\"),\n            )\n        else:\n            text = output.decode(encoding, errors=\"replace\")"]]],"57637ad15b9dbb03768628bc5c4a86d313df3f1d":["src/constructicon/substrate/gates/environment.py",[["import re\nimport shutil","import re\nimport shlex\nimport shutil"],["RULE = 3  # Part of the check-set hash.","RULE = 4  # Part of the check-set hash."],["        env = _own_variables(caller)","        _refuse_pytest_addopts(caller, self.is_ours)\n        env = _own_variables(caller)"],["    for part in argv[1:]:\n        _refuse_working_copy(part, is_ours)","    _refuse_pytest_addopts(caller, is_ours)\n    for part in argv[1:]:\n        _refuse_working_copy(part, is_ours)"],["def _refuse_working_copy(part: str, is_ours: Callable[[Path], bool]) -> None:\n    place = Path(part.rpartition(\"=\")[2])  # As in --rootdir=<folder>.\n    if place.is_absolute() and is_ours(place):\n        raise Unprovable(f\"the command names a working copy in {part[:200]!r}. Write the path \"\n                         \"from the top of the repository, and the merge's own is used\")","def _refuse_pytest_addopts(caller: Mapping[str, str],\n                           is_ours: Callable[[Path], bool]) -> None:\n    options = caller.get(\"PYTEST_ADDOPTS\", \"\")\n    try:\n        parts = shlex.split(options)\n        if _WINDOWS:\n            lexer = shlex.shlex(options, posix=True)\n            lexer.escape = \"\"\n            lexer.whitespace_split = True\n            lexer.commenters = \"\"\n            parts.extend(lexer)\n    except ValueError as exc:\n        raise Unprovable(f\"PYTEST_ADDOPTS could not be parsed: {exc}\") from exc\n    for part in parts:\n        if part.startswith(\"-c\"):\n            part = part[2:]\n        _refuse_working_copy(part, is_ours, source=\"PYTEST_ADDOPTS\")\n\n\ndef _refuse_working_copy(part: str, is_ours: Callable[[Path], bool], *,\n                         source: str = \"the command\") -> None:\n    place = Path(part.rpartition(\"=\")[2])  # As in --rootdir=<folder>.\n    if place.is_absolute() and is_ours(place):\n        raise Unprovable(f\"{source} names a working copy in {part[:200]!r}. Write the path \"\n                         \"from the top of the repository, and the merge's own is used\")"]]],"4ede3eaac87c1e4080ec558e2a1dee8e6750bc3a":["src/constructicon/substrate/gates/runner.py",[["    # Not a time of day, and not a headline of pytest.","    pytest_failure = next((line for line in reversed(lines) if re.match(\n        r\"^FAILED\\s+\\S+::\\S+\\s+-\\s+\\S\", line)), None)\n    if pytest_failure is not None:\n        return pytest_failure\n    # Not a time of day, and not a headline of pytest."]]]}
+          path, pairs = edits[sys.argv[1]]
+          p = pathlib.Path(path)
+          text = p.read_text()
+          for old, new in pairs:
+              assert text.count(old) == 1
+              text = text.replace(old, new)
+          p.write_text(text)
+          END
+          cat > "$RUNNER_TEMP/add.py" <<'END'
+          import pathlib, sys
+          additions = {"683d60cd9eb658111ab5b57e2aef6bb239580797":"def test_interrupt_during_exclusive_creation_leaves_no_cache_entry(\n    wheels, selection, tmp_path: Path, monkeypatch,\n) -> None:\n    wheel, data = selection\n    monkeypatch.setattr(wheels.urllib.request, \"urlopen\", lambda *_a, **_k: io.BytesIO(data))\n    path_open = Path.open\n\n    def interrupt_after_creation(path, mode):\n        assert mode == \"xb\"\n        path_open(path, mode).close()\n        raise KeyboardInterrupt(\"stopped\")\n\n    with monkeypatch.context() as patch:\n        patch.setattr(Path, \"open\", interrupt_after_creation)\n        with pytest.raises(KeyboardInterrupt, match=r\"^stopped$\"):\n            wheels.acquire(tmp_path, [wheel])\n    assert list(tmp_path.iterdir()) == []\n    wheels.acquire(tmp_path, [wheel])\n    assert (tmp_path / wheel[\"file\"]).read_bytes() == data","197be8754487327db16eff2702f7923c94c7c43d":"def test_a_crew_does_not_get_the_time(monkeypatch):\n    from constructicon.api import repair\n    process = SimpleNamespace(stdout=[b\"It took no time.\\n\", b\"result\\n\"], wait=lambda: 0)\n    monkeypatch.setattr(repair.subprocess, \"Popen\", lambda *a, **kw: process)\n    work = SimpleNamespace(commit=\"abc123\", onto=\"main\", check=(\"python\",))\n    assert repair.Work.land(work, \"change\") == (0, \"result\\n\")\n","208d2dda55a193b553063d3c700f655771e9ba7f":"def test_the_reason_is_not_what_tox_says_of_a_package_or_another_python() -> None:\n    \"\"\"As tox 4 prints it. It packages a project unless the project says no.\"\"\"\n    assert runner.reason(\n        \"py: install_package> python -I -m pip install --no-deps shop-1.0.tar.gz\\n\"\n        \"py: commands[0]> pytest -q\\n\"\n        \"FAILED test_price.py::test_tea - assert 300 == 3\\n\"\n        \"1 failed in 0.06s\\n\"\n        \"py: exit 1 (0.60 seconds) /tmp/shop> pytest -q pid=36433\\n\"\n        \"py: FAIL \\u2716 in 3.53 seconds\\n\"\n        \"py35: skipped because could not find python interpreter with spec(s): py35\\n\"\n        \".pkg: _exit> python /tmp/pyproject_api/_backend.py True hatchling.build\\n\"\n        \"  py: FAIL code 1 (3.53=setup[2.93]+cmd[0.60] seconds)\\n\"\n        \"  py35: SKIP (0.35 seconds)\\n\"\n        \"  evaluation failed :( (3.93 seconds)\\n\"\n    ) == \"FAILED test_price.py::test_tea - assert 300 == 3\"","49cc15dd7eab07a74fe90d782219fb08f4201eae":"def test_cache_of_python_is_there_after_import(shop: Shop) -> None:\n    from constructicon.substrate.git.authority import GitAuthority\n    from constructicon.substrate.git.checkout import check_out\n    cache = f\"__pycache__/price.{sys.implementation.cache_tag}.pyc\"\n    shop.commit({cache: \"from another computer\"})\n    head = shop.git(\"rev-parse\", \"HEAD\")\n    bare = shop.root / \"authority.git\"\n    shop.git(\"clone\", \"--bare\", \".\", str(bare))\n    authority = GitAuthority(bare, shop.root / \"work\")\n    copy_of_shop = check_out(authority, head, \"main\", head, \"\")\n    try:\n        folder = Path(copy_of_shop.path)\n        env = shop.env.copy()\n        env.pop(\"PYTHONDONTWRITEBYTECODE\", None)\n        subprocess.run([sys.executable, \"-c\", \"import price\"], cwd=folder, env=env, check=True)\n        assert (folder / cache).read_bytes() != b\"from another computer\"\n        assert copy_of_shop.changed() == set()\n        (folder / \"price.py\").write_text(\"broken\")\n        assert copy_of_shop.changed() == {\"price.py\"}\n    finally:\n        authority.discard_snapshot(copy_of_shop)"}
+          sha, name = sys.argv[1:]
+          if sha in additions:
+              with pathlib.Path(name).open("a") as f:
+                  f.write("\n\n"+additions[sha]+"\n")
+          END
+          replay() (
+            fix=$1 file=$2 pattern=$3
+            shift 3
+            base=$fix^
+            case "$fix" in 57637*|4ede3*) base=$fix^^ ;; esac
+            d=$(mktemp -d)
+            git diff "$base" "$fix" -- "$file" > "$d/full"
+            git diff "$base" "$fix" -- "$file" > "$d/test"
+            date +%s > "$d/start"
+            git log -1 --format=%s "$fix" > "$d/report"
+            git clone -q --no-checkout --local . "$d/project"
+            cd "$d/project"
+            git switch -q -C main "$base"
+            git branch anchor
+            git remote remove origin
+            # The whole module still collects on the unmodified side.
+            python "$RUNNER_TEMP/add.py" "$fix" "$file"
+            if ! git diff --quiet -- "$file"; then
+              git diff -- "$file" > "$d/test"
+              git restore -- "$file"
+            fi
+            if ! test -f "$file"; then
+              file=tests/runtime
+            fi
+            if test -f "$file"; then fallback=$(awk '/^(async )?def test_/ {sub(/^.*def /,""); sub(/\(.*/,""); print; exit}' "$file")
+            else fallback=$(awk '/^(async )?def test_/ {sub(/^.*def /,""); sub(/\(.*/,""); print; exit}' tests/runtime/test_materialization_control.py); fi
+            test -n "$fallback"
+            check() {
+              PYTHONPATH="$PWD/src" python -m pytest -p no:cacheprovider -q "$file" -k "$pattern or $fallback" > "$d/$1" 2>&1 || return $?
+            }
+            before=0 after=0 fixed=0
+            check before || before=$?
+            git apply "$d/test"
+            check after || after=$?
+            tail -10 "$d/after"
+            grep "^FAILED .*test_.*$pattern" "$d/after" | cut -c1-180 || exit 1
+            test "$before:$after" = 0:1
+            git restore --source="$fix" -- "$@"
+            check fixed || fixed=$?
+            echo "REFERENCE $pattern baseline=$before regression=$after historical=$fixed"
+            if test "$fixed" != 0; then tail -12 "$d/fixed"; exit 1; fi
+            git restore --source=anchor --staged --worktree -- .
+            git clean -fdq
+            date +%s > "$d/start"
+            code=0
+            constructicon-land change --fix "$d/report" --test "git apply $d/test" --repair "python $RUNNER_TEMP/mend.py $fix" -- python -m pytest -p no:cacheprovider -q "$file" -k "$pattern or $fallback" > "$d/log" 2>&1 || code=$?
+            result=held
+            if grep -q 'An agent stops here' "$d/log"; then result=review; fi
+            if test "$before:$after:$fixed" = 0:1:0 && test "$code" = 0 && git diff --quiet "change" refs/constructicon/main -- tests &&
+               git diff --quiet anchor main && grep -q "Your command fails with it" "$d/log"; then
+              result=landed
+            fi
+            echo "$pattern $result exit=$code elapsed=$(($(date +%s)-$(cat "$d/start")))" | tee "$RUNNER_TEMP/$pattern.result"
+            grep 'It took ' "$d/log" | sed "s/^/$pattern /" || true
+            grep -A5 'A person looks at it first' "$d/log" || true
+            if test "$pattern" = non_maintenance_helpers_refuse && test "$result" = landed; then
+              git rev-parse refs/constructicon/main > "$d/accepted"
+              constructicon-land --drop
+              test "$(git rev-parse main)" = "$(git rev-parse anchor)"
+              test "$(git rev-parse HEAD)" = "$(git rev-parse anchor)"
+              git show-ref --verify refs/heads/change-repair
+              echo "RECOVERY $pattern developer base intact and repair preserved"
+            fi
+            cat "$d/log" > "$RUNNER_TEMP/$pattern.log"
+            if test "$result" = review || test "$result" = landed; then
+              git switch -q --detach change-repair
+              receipt=0
+              check proposed || receipt=$?
+              echo "PROPOSAL $pattern $result tests=$receipt"
+            fi
+            if test "$pattern" = cache_of_python_is_there && test "$result" = landed; then
+              git switch -q --detach refs/constructicon/main
+              git apply "$d/full"
+              PYTHONPATH="$PWD/src" python -m pytest -p no:cacheprovider -q "$file" -k "$pattern" 
+              echo "ORIGINAL and direct regression passed"
+            fi
+            if test "$result" != landed; then tail -18 "$d/log"; grep -E "No test:|No repair:|stops here|failed|Error:|not landed" "$d/log" | tail -12 || true; fi
+          )
+          export -f replay
+          xargs -a "$RUNNER_TEMP/cases" -P 4 -L 1 bash -ec 'replay "$@"' _
+          cat "$RUNNER_TEMP"/*.result
+          results=("$RUNNER_TEMP"/*.result)
+          test "${#results[@]}" = 10
+  external:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: a58d4d96c1837e092ad9a6b1e1fa33235510191f
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - name: Test a real external repair in a disposable local clone
+        run: |
+          set -eu
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP"
+          uv venv rc
+          uv pip install --python rc/bin/python dist/*.whl
+          source rc/bin/activate
+          export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
+          export GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_EMAIL=trial@example.invalid
+          git clone -q --no-checkout https://github.com/more-itertools/more-itertools.git external
+          cd external
+          git switch -C main c0ede7fcd50340170bc7f428b7b658f6e767a34c^
+          git remote remove origin
+          git branch anchor
+          echo 'all_unique ignores a callable with false truth value' > ../report
+          cat > ../test.py <<'PY'
+          from pathlib import Path
+          Path('tests/test_false_key.py').write_text('''from more_itertools import all_unique
+          import unittest
+
+          class FalseKey:
+              def __bool__(self):
+                  return False
+              def __call__(self, item):
+                  return item.lower()
+
+          class KeyTest(unittest.TestCase):
+              def test_case(self):
+                  self.assertFalse(all_unique(["A", "a"], FalseKey()))
+                  self.assertTrue(all_unique(["A", "b"], FalseKey()))
+          ''')
+          PY
+          cat > ../mend.py <<'PY'
+          from pathlib import Path
+          p = Path("more_itertools/more.py")
+          old = "    for element in map(key, iterable) if key else iterable:"
+          assert p.read_text().count(old) == 1
+          p.write_text(p.read_text().replace(old, old.replace("if key else", "if key is not None else")))
+          PY
+          constructicon-land change --fix ../report --test "python $RUNNER_TEMP/test.py" --repair "python $RUNNER_TEMP/mend.py" -- python -m unittest discover -s tests -p 'test_*.py'
+          git diff --exit-code anchor main
+          git diff --exit-code change refs/constructicon/main -- tests
+          git switch --detach refs/constructicon/main
+          python -c 'from more_itertools import all_unique; key=type("K", (), {"__len__": lambda s:0, "__call__":lambda s,x:x%2})(); assert not all_unique([1,3],key); assert all_unique([1,2],key)'
+          git switch main
+          constructicon-land --drop
+          git diff --exit-code anchor main
+          git show-ref --verify refs/heads/change-repair
