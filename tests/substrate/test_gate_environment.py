@@ -736,3 +736,9 @@ def test_check_output_keeps_utf8_around_bad_bytes(monkeypatch, encoding):
     fallback = b"\x96\x81".decode(encoding, errors="replace")
     assert runner._text(raw) == f"{before} {fallback} {after}\n"
     assert runner._text(None) == ""
+
+
+def test_local_characters_can_end_in_ascii(monkeypatch):
+    monkeypatch.setattr(runner.locale, "getencoding", lambda: "cp932")
+    raw = "失敗 ".encode() + "テスト ソ".encode("cp932") + " café".encode()
+    assert runner._text(raw) == "失敗 テスト ソ café"

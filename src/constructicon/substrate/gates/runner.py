@@ -757,11 +757,16 @@ def _text(output: bytes | None) -> str:
     """Keep valid UTF-8 and use the local encoding only for undecodable runs."""
     text = (output or b"").decode(errors="surrogateescape")
 
-    def local(match: re.Match[str]) -> str:
-        raw = match[0].encode(errors="surrogateescape")
-        return raw.decode(locale.getencoding(), errors="replace")
+    if re.search(r"[\udc80-\udcff]", text):
+        # Local multibyte characters can end in ASCII (e.g. Shift JIS).
+        # Only valid non-ASCII UTF-8 separates regions of local text.
+        encoding = locale.getencoding()
 
-    text = re.sub(r"[\udc80-\udcff]+", local, text)
+        def local(match: re.Match[str]) -> str:
+            raw = match[0].encode(errors="surrogateescape")
+            return raw.decode(encoding, errors="replace")
+
+        text = re.sub(r"[\x00-\x7f\udc80-\udcff]+", local, text)
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
