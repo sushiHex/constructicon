@@ -17,8 +17,10 @@ import pytest
 
 from constructicon.substrate.gates import offspring
 
+QUIET = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
 BEAT = """import os, sys, time
-if os.name == "nt" and os.environ.get("CHECK_NO_CONSOLE"):
+if os.name == "nt":
     import ctypes
     assert not ctypes.windll.kernel32.GetConsoleWindow()
 for _ in range(2400):
@@ -30,7 +32,6 @@ for _ in range(2400):
 APART = """import os, subprocess, sys
 flags = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
          if os.name == 'nt' else {'start_new_session': True})
-os.environ["CHECK_NO_CONSOLE"] = "1"
 subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                  stderr=subprocess.DEVNULL, **flags)
 """
@@ -52,7 +53,7 @@ class Place:
         self.wait.append(str(self.beats))
 
     def started(self) -> None:
-        subprocess.run(self.wait, check=True, timeout=60)
+        subprocess.run(self.wait, check=True, timeout=60, creationflags=QUIET)
 
     def silent(self) -> bool:
         """If nobody beats any more."""
@@ -88,27 +89,33 @@ def test_everything_that_a_program_started_stops_with_it(
 ) -> None:
     argv = [word for name in deep for word in getattr(place, name)] + place.beat
     process, stop = offspring.begin(shell(argv, place.wait))  # A helper is at work by its end.
-    place.started()
-    if deep:
-        assert process.wait(60) == 0
-    else:
-        assert process.poll() is None
-    stop()
+    try:
+        place.started()
+        if deep:
+            assert process.wait(60) == 0
+        else:
+            assert process.poll() is None
+    finally:
+        stop()
     assert place.silent() and process.poll() is not None
 
 
 def test_what_others_start_goes_on(places: list[Place]) -> None:
     before, mine, after = places
-    first = subprocess.Popen(before.beat)
-    process, stop = offspring.begin(shell(mine.beat))
-    subprocess.run(after.apart + after.beat, check=True)  # Nobody waits for this one.
-    for each in places:
-        each.started()
-    stop()
-    assert mine.silent() and process.poll() is not None
-    assert not before.silent() and not after.silent() and first.poll() is None
-    Path(f"{before.beats}.enough").touch()
-    assert first.wait(60) == 0
+    first = subprocess.Popen(before.beat, creationflags=QUIET)
+    try:
+        process, stop = offspring.begin(shell(mine.beat))
+        try:
+            subprocess.run(after.apart + after.beat, check=True, creationflags=QUIET, timeout=60)
+            for each in places:
+                each.started()
+        finally:
+            stop()
+        assert mine.silent() and process.poll() is not None
+        assert not before.silent() and not after.silent() and first.poll() is None
+    finally:
+        Path(f"{before.beats}.enough").touch()
+        assert first.wait(60) == 0
 
 
 @pytest.mark.parametrize("deep", [0, pytest.param(1, marks=alone)], ids=["itself", "a helper"])
@@ -117,11 +124,13 @@ def test_a_killed_command_takes_all_of_it_along(place: Place, deep: int) -> None
         "import sys\nfrom constructicon.substrate.gates import offspring\n"
         "process, stop = offspring.begin(sys.argv[1])\nprocess.wait()"),
         shell(place.apart * deep + place.beat, [sys.executable, "-c", "input()"])],
-        stdin=subprocess.PIPE)
-    place.started()
-    assert not place.silent()
-    command.kill()
-    command.wait()
+        stdin=subprocess.PIPE, creationflags=QUIET)
+    try:
+        place.started()
+        assert not place.silent()
+    finally:
+        command.kill()
+        command.wait(timeout=60)
     deadline = time.monotonic() + 20
     while not place.silent():
         assert time.monotonic() < deadline
