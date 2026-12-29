@@ -471,9 +471,12 @@ assert git('diff', '--name-only', 'main...HEAD') == 'test_coffee.py\\n'
                       if event.path and (done := journal.checkpoint(run, event.path)))
         assert tested["printed"].endswith(printed) and tested["shifts"][0]["seconds"] > 0
     page = html.unescape(land_page._page(shop.repo, state, {}))
-    assert re.search(r"coffee, landed after \d+ \w+: \d+ s for 2 crews, \d+ \w+ for what tests "
-                     r"their work\. They read 2,350 tokens, 1,700 of these from a cache, and wrote "
-                     r"70<br>.* other, did not land after \d+ \w+: \d+ s for 1 crew, ", page), page
+    assert re.search(r"coffee, landed after \d+ \w+: \d+ s for 2 crews, \d+ \w+ for checks and "
+                     r"coordination\. They read 2,350 tokens, 1,700 of these from a cache, and wrote "
+                     r"70\. Repair attempts: 1\. Crew-reported cost: unknown<br>.* other, "
+                     r"did not land after \d+ \w+: \d+ s for 1 crew, ", page), page
+    assert "1 of 2 recorded runs landed" in page
+    assert "0 of 3 crew calls reported USD" in page
 
 
 # Claude Code counts the cache beside its input, and Codex counts it as a part of that.
@@ -654,8 +657,9 @@ def test_the_wait_for_another_landing_counts_for_itself(
     assert code == 0 and land.WAITS in said and 1.5 < work.waited < 60, said
     assert work.land("mine")[0].waited == work.waited
     shown = land.Repair("mine", datetime.now(), True, 100, 40, (Shift(seconds=10).model_dump(),))
-    assert shown.used == ("10 s for 1 crew, 50 s for what tests their work, 40 s of waiting for "
-                          "other landings")
+    assert shown.used == ("10 s for 1 crew, 50 s for checks and coordination, 40 s of waiting for "
+                          "other landings. Token total unknown. Repair attempts: 1. "
+                          "Crew-reported cost: unknown")
 
 
 @pytest.mark.parametrize("spent", [
@@ -768,3 +772,27 @@ def test_the_next_repair_deletes_what_a_killed_command_left_in_crews(shop: Shop)
 def test_the_readme_names_the_time_of_a_crew() -> None:
     readme = " ".join((REPO_ROOT / "README.md").read_text("utf-8").split())
     assert f"for at most {CREW_TIMEOUT_S / 60:g} minutes" in readme
+
+
+def test_cost_includes_unsuccessful_attempts_and_never_prices_missing_reports() -> None:
+    def run(landed: bool, *reports: str) -> land.Repair:
+        return land.Repair("branch", datetime.now(), landed, 10, 0,
+                           tuple(_shift(1, line).model_dump() for line in reports))
+
+    paid = '{"type":"result","total_cost_usd":0.25}'
+    free = '{"type":"result","total_cost_usd":0}'
+    accepted = run(True, paid, free)
+    refused = run(False, paid)
+    assert "Repair attempts: 2" in accepted.used
+    assert "cost: $0.250000" in accepted.used
+    assert "cost: $0.000000" in run(True, free).used
+    assert "runs: $0.500000" in land_page._economics([accepted, refused])
+    assert "runs: unknown" in land_page._economics([refused])
+    legacy = land.Repair("old", datetime.now(), True, 2, 0, (
+        {"seconds": 1, "read": None, "cached": None, "wrote": None},))
+    assert "cost: unknown" in legacy.used
+    assert "runs: unknown" in land_page._economics([accepted, legacy])
+    for invalid in ("true", "-1", "NaN", "1e999", '"1"', "null"):
+        assert "cost: unknown" in run(True, paid.replace("0.25", invalid)).used
+    assert "cost: unknown" in run(True, paid + "\n" + paid).used
+    assert "cost: unknown" in run(True, paid, "no receipt").used
