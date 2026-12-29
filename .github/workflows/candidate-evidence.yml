@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        id: [41, 48, 56, 59, 74, 30]
+        id: [29, 30, 41, 47, 48, 56, 59, 74, 18, 19]
     timeout-minutes: 38
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +26,8 @@ jobs:
       - name: Test independently proposed repairs against historical regressions
         run: |
           set -eu
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          uv pip install --python .venv/bin/python --reinstall-package constructicon "$RUNNER_TEMP"/dist/*.whl
           source .venv/bin/activate
           export PYTHONDONTWRITEBYTECODE=1
           export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
@@ -56,23 +58,50 @@ jobs:
               tests=list(ET.parse(out).iter('testcase'))
               passed=sorted((x.get('classname'),x.get('name')) for x in tests if not any(x.find(tag) is not None for tag in ['skipped','failure','error']))
               return code,passed
-          git('switch','-q','--detach',sha+'^')
+          git('switch','-q','-C','main',sha+'^')
+          git('switch','-q','-c','change')
           git('restore','--source='+sha,'--',module)
-          for lap in range(2):
-              for focus in ([True,False] if lap==0 else [False,True]):
-                  assert run('fail'+str(lap)+str(focus),focus)[0]==1
-
-          if key in edits:
-              for path,pairs in edits[key].items():
-                  p=pathlib.Path(path)
-                  s=p.read_text()
-                  for old,new in pairs:
-                      assert s.count(old)==1,(path,old[:90],s.count(old))
-                      s=s.replace(old,new)
-                  p.write_text(s)
-              for lap in range(2):
-                  for focus in ([False,True] if lap==0 else [True,False]):
-                      result=run('pass'+str(lap)+str(focus),focus)
-                      assert result[0]==0 and result[1]
+          git('add',module)
+          git('commit','-qm','regression')
+          git('switch','-q','main')
+          lengths={"18":{"src/constructicon/api/land.py":1},"19":{"src/constructicon/api/land.py":3,"src/constructicon/substrate/gates/environment.py":1},"29":{"src/constructicon/api/repair.py":2},"30":{"src/constructicon/api/land.py":5,"src/constructicon/api/land_page.py":2},"41":{"src/constructicon/substrate/gates/left_out.py":4},"47":{"src/constructicon/api/land_page.py":3},"48":{"src/constructicon/substrate/gates/runner.py":1},"56":{"examples/change_review.py":2},"59":{"src/constructicon/runtime/authoring.py":1},"74":{"scripts/ops/change_review_input.py":3}}
+          first={key:{p:x[:lengths[key][p]] for p,x in edits[key].items()}}
+          crew=scratch/'mend.py'
+          crew.write_text('import sys,pathlib\nfirst='+repr(first[key])+'\nfinal='+repr(edits[key])+'''
+          feedback=sys.stdin.read()
+          count=pathlib.Path(__file__).with_suffix('.count')
+          second=count.exists()
+          if second:
+              assert 'fail' in feedback.lower()
+          count.write_text('2' if second else '1')
+          for path,pairs in final.items():
+              p=pathlib.Path(path)
+              s=p.read_text()
+              for old,new in (pairs[len(first[path]):] if second else first[path]):
+                  assert s.count(old)==1
+                  s=s.replace(old,new)
+              p.write_text(s)
+          ''')
+          del os.environ['PYTHONPATH']
+          t=time.monotonic()
+          cmd=['constructicon-land','change','--repair','python '+str(crew),'--','python','-m','pytest','-p','no:cacheprovider','-q',module,'-k',pattern]
+          proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+          count=crew.with_suffix('.count')
+          def ref(name):
+              return subprocess.run(['git','rev-parse','--verify','--quiet',name],capture_output=True,text=True).stdout.strip()
+          landed=ref('refs/constructicon/main')
+          held='An agent stops here' in proc.stdout
+          print('RESULT',key,proc.returncode,count.read_text() if count.exists() else 'none','landed' if landed else 'held' if held else 'refused',round(time.monotonic()-t,1),flush=True)
+          print(proc.stdout[-850:])
+          assert ref('main')==ref(sha+'^')
+          if landed or held:
+              git('switch','--detach',landed or 'change-repair')
+              git('diff','--exit-code','change','HEAD','--','tests')
+              os.environ['PYTHONPATH']=str(root/'src')+':'+str(root)
+              actual=run('module',False)
+              git('switch','--detach',sha)
+              control=run('control',False)
+              print('MATCH',key,actual==control and actual[0]==0 and bool(actual[1]),len(actual[1]),len(control[1]))
+              assert actual==control and actual[0]==0 and actual[1]
           PY
           python "$RUNNER_TEMP/check.py" ${{ matrix.id }}
