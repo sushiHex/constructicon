@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import functools
 import json
+import math
 import os
 import re
 import signal
@@ -96,6 +97,7 @@ class Shift(BaseModel, frozen=True):
     read: int | None = None
     cached: int | None = None  # Of those that it read.
     wrote: int | None = None
+    reported_usd: float | None = None  # Crew output, never a billing receipt.
 
 
 class Work(BaseModel, frozen=True):
@@ -266,10 +268,20 @@ def _at_work(state: Path, run_id: RunId) -> Iterator[None]:
 def _shift(seconds: float, printed: str) -> Shift:
     """Add up the tokens that the crew's program says it used, one JSON object to a line."""
     found = []
+    reports = 0
+    cost = None
     for line in map(str.strip, printed.splitlines()):
         with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
             said = json.loads(line) if line.startswith("{") else {}
-            used = said["usage"] if said.get("type") in ("result", "turn.completed") else {}
+            if said.get("type") not in ("result", "turn.completed"):
+                continue
+            reports += 1
+            # A final total may include earlier turns. Never add overlapping reports.
+            amount = said.get("total_cost_usd")
+            if (said["type"] == "result" and type(amount) in (int, float)
+                    and 0 <= amount <= sys.float_info.max and math.isfinite(amount)):
+                cost = float(amount)
+            used = said["usage"]
             hit = used.get("cached_input_tokens", used.get("cache_read_input_tokens", 0))
             # Claude Code counts what comes from a cache, or goes to it, beside the other input.
             beside = hit + used.get("cache_creation_input_tokens", 0) if (
@@ -277,7 +289,7 @@ def _shift(seconds: float, printed: str) -> Shift:
             counts = used["input_tokens"] + beside, hit, used["output_tokens"]
             if all(type(count) is int and count >= 0 for count in counts):
                 found.append(counts)
-    return Shift(seconds=seconds, **dict(zip(
+    return Shift(seconds=seconds, reported_usd=cost if reports == 1 else None, **dict(zip(
         ("read", "cached", "wrote"), map(sum, zip(*found, strict=True)), strict=False)))
 
 
