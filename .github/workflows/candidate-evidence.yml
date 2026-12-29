@@ -34,7 +34,7 @@ jobs:
           code=0
           bash -e shop.sh > result 2>&1 || code=$?
           cat result
-          test "$code" = 10
+          test "$code" = 1
           grep 'Landed on refs/constructicon/main' result
           grep 'two should cost 6 dollars' result
           git -C shop diff --exit-code main HEAD
@@ -176,4 +176,6 @@ jobs:
           xargs -a "$RUNNER_TEMP/cases" -P 4 -L 1 bash -ec 'replay "$@"' _
           cat "$RUNNER_TEMP"/*.result
           results=("$RUNNER_TEMP"/*.result)
-          test "${#results[@]}" = 1
+          test "${#results[@]}" = 10
+          test "$(grep -l ' landed exit=0 ' "${results[@]}" | wc -l)" = 8
+          test "$(grep -l ' review exit=1 ' "${results[@]}" | wc -l)" = 2
