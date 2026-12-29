@@ -397,10 +397,10 @@ def tested(path: PurePosixPath, lines: str) -> bool:
 # quotes and every line through the closing quotes. A changed expected value
 # has no prompt of its own. Leave escapes and ambiguous boundaries for review.
 DOC_CONTEXT = re.compile(
-    r"(?m)^ def [^\n]+:\n     (?P<quote>\"{3}|'{3})"
+    r"(?m)^ (?P<indent> *)(?:async )?def [^\n]+:\n (?P=indent)(?P<body> +)(?P<quote>\"{3}|'{3})"
     r"(?:(?!(?P=quote))[^\n\\])*\n"
     r"(?: (?:(?!(?P=quote))[^\n\\])*\n)*"
-    r"     (?P=quote)$")
+    r" (?P=indent)(?P=body)(?P=quote)$")
 
 
 def _review_test(path: PurePosixPath, lines: str) -> bool:
