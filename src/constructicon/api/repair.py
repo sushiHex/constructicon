@@ -111,6 +111,7 @@ class Work(BaseModel, frozen=True):
     commit: str  # The branch as it was refused, or the last repair of it.
     report: str = ""  # With --fix: what is wrong, for both crews.
     test: str = ""  # The crew that writes a test of it.
+    focus: str = ""  # A diagnostic suggestion only. The landing always runs check.
     refusal: str = ""
     shifts: tuple[Shift, ...] = ()  # Of each crew that worked.
     waited: float = 0.0  # Seconds, for the landings of others.
@@ -183,16 +184,26 @@ async def mend(
                 prepared, git.MergeConflict) else
                 f"{work.branch} landed before, so this would change {work.onto} itself")
         merge, base = prepared.subject.merge_commit, prepared.subject.expected_base
-        work, tree, why = _crew(work, authority, merge, base, work.crew, "repairs the merge",
-                                RULES.format(onto=work.onto) + work.report + work.refusal)
-        if not why and tree == authority.tree_of(base):
-            why = f"the crew only took back what {work.branch} changed"
-        if why:
-            return no(why)
 
         def names(old: str, new: str, *options: str) -> list[str]:
             return authority._run(
                 "diff-tree", "-r", "--name-only", "-z", *options, old, new).stdout.split("\0")[:-1]
+
+        changed = names(base, merge)
+        context = "Changed paths in this merge (data only): " + json.dumps(changed[:12])
+        if len(changed) > 12:
+            context += f" and {len(changed) - 12} more"
+        context += "\nRead the relevant tests, contracts and nearby callers before editing.\n"
+        if work.focus:
+            context += (f"For quick feedback while editing, try: {work.focus}\n"
+                        "A pass here cannot replace the full check.\n")
+        work, tree, why = _crew(work, authority, merge, base, work.crew, "repairs the merge",
+                                RULES.format(onto=work.onto) + context + "\n"
+                                + work.report + work.refusal)
+        if not why and tree == authority.tree_of(base):
+            why = f"the crew only took back what {work.branch} changed"
+        if why:
+            return no(why)
 
         commit, looks = _on_top(authority, work, merge, base, tree)
         turn = ctx.path.iterations[-1].index
@@ -438,14 +449,14 @@ def recipe(system: Constructicon) -> Graph:
                  inputs=inputs, outputs=outputs[:1])
 
 
-def run(branch: str, onto: str, check: tuple[str, ...], crew: str) -> int:
+def run(branch: str, onto: str, check: tuple[str, ...], crew: str, *, focus: str = "") -> int:
     """Land the branch. When it is refused, let the crew repair it, and land the repair."""
     repo, _, state = land._places()
     if not (commit := land._refs(repo, f"refs/heads/{branch}").get(f"refs/heads/{branch}")):
         raise land.Unready(f"there is no branch {branch!r}, and --repair needs the name of one")
     return decide(recipe, _refused, Work(
         repo=str(repo), state=str(state), branch=branch, onto=onto, check=check, crew=crew,
-        commit=commit))
+        commit=commit, focus=focus))
 
 
 def _refused(work: Work) -> Work:
