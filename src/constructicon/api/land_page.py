@@ -106,7 +106,7 @@ def _economics(done: list[Repair]) -> str:
     cost, known, calls = _reported_cost(done, landed)
     return (f"{landed} of {len(done)} recorded runs landed. "
             f"Crew-reported cost per landing including unsuccessful runs: {cost}. "
-            f"{known} of {calls} crew calls reported USD. "
+            f"{known} of {calls} recorded crew calls reported USD. "
             "Billing and manual interventions are not tracked.")
 
 
