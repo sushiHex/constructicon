@@ -13,6 +13,7 @@ import functools
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -40,6 +41,8 @@ from constructicon.substrate.gates.runner import (
     NEW,
     UNPROVEN,
     YOURS,
+    CheckSpec,
+    GateRunner,
     _bounded,
     _text,
     start,
@@ -111,7 +114,7 @@ class Work(BaseModel, frozen=True):
     commit: str  # The branch as it was refused, or the last repair of it.
     report: str = ""  # With --fix: what is wrong, for both crews.
     test: str = ""  # The crew that writes a test of it.
-    focus: str = ""  # A diagnostic suggestion only. The landing always runs check.
+    focus: str = ""  # A diagnostic only. The landing always runs check.
     refusal: str = ""
     shifts: tuple[Shift, ...] = ()  # Of each crew that worked.
     waited: float = 0.0  # Seconds, for the landings of others.
@@ -195,7 +198,7 @@ async def mend(
             context += f" and {len(changed) - 12} more"
         context += "\nRead the relevant tests, contracts and nearby callers before editing.\n"
         if work.focus:
-            context += (f"For quick feedback while editing, try: {work.focus}\n"
+            context += (f"First repair diagnostic: {work.focus}\n"
                         "A pass here cannot replace the full check.\n")
         work, tree, why = _crew(work, authority, merge, base, work.crew, "repairs the merge",
                                 RULES.format(onto=work.onto) + context + "\n"
@@ -228,6 +231,30 @@ async def mend(
     return work.model_copy(update={"commit": commit, "code": 1 if looks else None})
 
 
+def _diagnose(work: Work) -> str:
+    """A quick failure can inform another attempt. Nothing here can land a change."""
+    state = Path(work.state)
+    argv = shlex.split(work.focus)
+    with land._room(state) as place:
+        authority = git.GitAuthority(state / "authority.git", place)
+        target = f"refs/heads/{work.onto}"
+        prepared = authority.prepare_merge(GitSha(work.commit), target)
+        if not isinstance(prepared, git.PreparedMerge):
+            return ""
+        subject = prepared.subject
+        program = land._program(state / "authority.git", (work.commit, subject.expected_base),
+                                *argv)
+        spec = CheckSpec(work.focus, (program, *argv[1:]), land.CHECK_TIMEOUT_S)
+        runner = GateRunner(journal=SqliteJournal(place / "diagnostic.db"), authority=authority,
+                            target_ref=target, checks=(spec,), checkout=True)
+        result = runner._check(subject.merge_commit, subject, _tags(work, authority))[0]
+        if result.name == spec.name and result.status == "failed":
+            return (f"Diagnostic failed on {subject.merge_commit}: {work.focus}\n"
+                    f"{result.detail}\nThe full check is still required: "
+                    f"{land._typed(*work.check)}")
+    return ""
+
+
 @task("repair/land", outputs={
     "work": Annotated[Work, port_type("repair/Work")],
     "again": Annotated[bool, port_type(CONTINUE_TYPE)]})
@@ -237,6 +264,15 @@ async def judge(
     """Land the repair as any other branch. When it is refused, say whether a crew tries again."""
     if mended.code is not None:
         return {"work": mended, "again": False}
+    if mended.focus and ctx.path.iterations[-1].index + 1 < ROUNDS:
+        try:
+            failure = _diagnose(mended)
+        except (*UNPROVEN, land.Unready) as exc:
+            print(f"Diagnostic unavailable: {exc}. Running the full check.")
+        else:
+            if failure:
+                print(failure, flush=True)
+                return {"work": mended.model_copy(update={"refusal": failure}), "again": True}
     mended, code, said = mended.land(mended.name)
     # A loop that ends while it wants to go on has no output.
     again = code == 1 and ctx.path.iterations[-1].index + 1 < ROUNDS
@@ -303,14 +339,18 @@ def _shift(seconds: float, printed: str) -> Shift:
         ("read", "cached", "wrote"), map(sum, zip(*found, strict=True)), strict=False)))
 
 
+def _tags(work: Work, authority: git.GitAuthority) -> str:
+    # Without those that are newer than the check: the authority does not have them.
+    return re.sub(r"(?m)^\w+ missing\n", "", authority._run(
+        "cat-file", "--batch-check=%(objectname) %(rest)",
+        input_text=land._tags(Path(work.repo))).stdout)
+
+
 def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha, crew: str,
           does: str, told: str) -> tuple[Work, GitSha, str]:
     """Run a crew in a checkout of the commit. Returns the tree that it made of it, and why that
     does not count, if it does not."""
-    # Without those that are newer than the check: the authority does not have them.
-    tags = re.sub(r"(?m)^\w+ missing\n", "", authority._run(
-        "cat-file", "--batch-check=%(objectname) %(rest)",
-        input_text=land._tags(Path(work.repo))).stdout)
+    tags = _tags(work, authority)
     checkout, same = check_out(authority, commit, work.onto, base, tags), authority.tree_of(commit)
     print(f"\nThe crew {does} now, as you, with no sandbox, for at most "
           f"{CREW_TIMEOUT_S / 60:g} minutes: {crew}", flush=True)
