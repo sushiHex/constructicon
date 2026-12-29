@@ -217,8 +217,9 @@ changed a test, a setting or another file that is not program code, or a test in
 file, nothing lands until a person has looked at it. These rules know tests by common names and
 words. They catch mistakes, and not an agent that wants to cheat. `main` does not move until its
 owner takes the landing. A pass does not prove that the repair is in the right place: look at it
-before you take it. The crew runs as you, **with no sandbox**. It stops when you stop the command
-with Ctrl+C. If the command is killed, stop the crew yourself.
+before you take it. The crew runs as you, **with no sandbox**. What it started stops when it ends,
+and all of it stops with the command, also when the command is killed. Two kinds of helpers go on:
+on macOS one with a session of its own, and one of another user, such as `sudo` starts.
 
 To get a tested repair from a report about a fault, name a new branch, the text file and two crews:
 `constructicon-land fix-tea --fix report.txt --test CREW --repair CREW -- pytest`. The first crew

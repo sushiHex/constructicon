@@ -240,7 +240,7 @@ assert 'bad' not in said"""
         assert "refused" in re.findall("<h1>(.*?)</h1>", page)[0], page
     finally:
         process.kill()
-        for file in (one, tested, two):  # The crew and the check outlive their command.
+        for file in (one, tested, two):  # A check outlives its command.
             file.touch()
 
 

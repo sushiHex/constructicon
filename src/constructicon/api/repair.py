@@ -34,6 +34,7 @@ from constructicon.core.manifest import CONTINUE_TYPE
 from constructicon.core.run import RunStatus
 from constructicon.runtime.context import NodeContext
 from constructicon.sdk import flow, loop, port_type, task
+from constructicon.substrate.gates import offspring
 from constructicon.substrate.gates.renewed import Which
 from constructicon.substrate.gates.runner import (
     NEW,
@@ -306,16 +307,14 @@ def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha,
         given.write(told.encode("utf-8", "replace"))
         given.seek(0)
         began = time.monotonic()
-        process = subprocess.Popen(
-            crew, shell=True, cwd=checkout.path, env=env, stdin=given, stdout=out,
-            stderr=subprocess.STDOUT, start_new_session=True,  # The whole process tree is ours.
+        process, stop = offspring.begin(
+            crew, cwd=checkout.path, env=env, stdin=given, stdout=out, stderr=subprocess.STDOUT,
             pass_fds=() if os.name == "nt" else (checkout.claim.fileno(),))
         try:  # Windows can interrupt a sleep, and not a wait for a process.
             while (code := process.poll()) is None and time.monotonic() - began < CREW_TIMEOUT_S:
                 time.sleep(0.1)
         finally:  # Also what the crew leaves at work, before anybody reads what it did.
-            with_suppress_kill(process.pid)
-            process.wait()
+            stop()
         seconds = time.monotonic() - began
         out.seek(0)
         printed = _text(out.read())
