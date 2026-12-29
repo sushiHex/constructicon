@@ -122,15 +122,16 @@ jobs:
               file=tests/runtime
             fi
             if test -f "$file"; then fallback=$(awk '/^(async )?def test_/ {sub(/^.*def /,""); sub(/\(.*/,""); print; exit}' "$file")
-            else fallback=$(awk '/^(async )?def test_/ {sub(/^def /,""); sub(/\(.*/,""); print; exit}' tests/runtime/test_materialization_control.py); fi
+            else fallback=$(awk '/^(async )?def test_/ {sub(/^.*def /,""); sub(/\(.*/,""); print; exit}' tests/runtime/test_materialization_control.py); fi
             test -n "$fallback"
             check() {
-              python -m pytest -p no:cacheprovider -q "$file" -k "$pattern or $fallback" > "$d/$1" 2>&1 || return $?
+              PYTHONPATH="$PWD/src" python -m pytest -p no:cacheprovider -q "$file" -k "$pattern or $fallback" > "$d/$1" 2>&1 || return $?
             }
             before=0 after=0 fixed=0
             check before || before=$?
             git apply "$d/test"
             check after || after=$?
+            grep "^FAILED .*test_.*$pattern" "$d/after" | cut -c1-180 || echo "NO MATCH $pattern"
             git restore --source="$fix" -- "$@"
             check fixed || fixed=$?
             echo "REFERENCE $pattern baseline=$before regression=$after historical=$fixed"
@@ -149,8 +150,16 @@ jobs:
             echo "$pattern $result exit=$code elapsed=$(($(date +%s)-$(cat "$d/start")))" | tee "$RUNNER_TEMP/$pattern.result"
             grep 'It took ' "$d/log" | sed "s/^/$pattern /" || true
             grep -A5 'A person looks at it first' "$d/log" || true
+            if test "$pattern" = non_maintenance_helpers_refuse && test "$result" = landed; then
+              git rev-parse refs/constructicon/main > "$d/accepted"
+              constructicon-land --drop
+              git diff --quiet anchor main
+              test "$(git rev-parse HEAD)" = "$(git rev-parse anchor)"
+              git show-ref --verify refs/heads/change-repair
+              echo "RECOVERY $pattern developer base intact and repair preserved"
+            fi
             cat "$d/log" > "$RUNNER_TEMP/$pattern.log"
-            if test "$result" != landed; then grep -E "No test:|No repair:|stops here|failed|Error:|not landed" "$d/log" | tail -12 || true; fi
+            if test "$result" != landed; then tail -10 "$d/log"; grep -E "No test:|No repair:|stops here|failed|Error:|not landed" "$d/log" | tail -12 || true; fi
           )
           export -f replay
           xargs -a "$RUNNER_TEMP/cases" -P 4 -L 1 bash -ec 'replay "$@"' _
