@@ -64,7 +64,8 @@ if sys.platform == "win32":
             sure(kernel.SetInformationJobObject(
                 job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
             # CREATE_SUSPENDED: it must not start anything before it is in the job.
-            process = subprocess.Popen(command, shell=True, creationflags=4, **how)
+            process = subprocess.Popen(
+                command, shell=True, creationflags=4 | subprocess.CREATE_NO_WINDOW, **how)
             try:
                 handle = ctypes.c_void_p(int(process._handle))  # type: ignore[attr-defined]
                 sure(kernel.AssignProcessToJobObject(job, handle))
