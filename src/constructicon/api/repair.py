@@ -398,7 +398,7 @@ def tested(path: PurePosixPath, lines: str) -> bool:
 # has no prompt of its own. Leave escapes and ambiguous boundaries for review.
 DOC_CONTEXT = re.compile(
     r"(?m)^ (?P<indent> *)(?:async )?def \w+\("
-    r"(?:\n(?: (?P=indent) +[^\n]*\n)* (?P=indent))?[^\n]*\)[^\n]*:\n"
+    r"(?:\n(?: (?P=indent) [^\n]*\n)* (?P=indent))?[^\n]*\)(?: -> [^\n]+)?:\n"
     r" (?P=indent)(?P<body> +)(?P<quote>\"{3}|'{3})"
     r"(?:(?!(?P=quote))[^\n\\])*\n"
     r"(?: (?:(?!(?P=quote))[^\n\\])*\n)*"
