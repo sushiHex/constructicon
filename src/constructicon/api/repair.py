@@ -11,7 +11,6 @@ import asyncio
 import contextlib
 import functools
 import json
-import math
 import os
 import re
 import signal
@@ -278,8 +277,8 @@ def _shift(seconds: float, printed: str) -> Shift:
             reports += 1
             # A final total may include earlier turns. Never add overlapping reports.
             amount = said.get("total_cost_usd")
-            if (said["type"] == "result" and type(amount) in (int, float)
-                    and 0 <= amount <= sys.float_info.max and math.isfinite(amount)):
+            if (said["type"] == "result" and isinstance(amount, (int, float))
+                    and not isinstance(amount, bool) and 0 <= amount <= sys.float_info.max):
                 cost = float(amount)
             used = said["usage"]
             hit = used.get("cached_input_tokens", used.get("cache_read_input_tokens", 0))
