@@ -1,0 +1,85 @@
+{
+  "1_3": [
+    "src/humanize/time.py",
+    [
+      [
+        "    if delta.days < 0:\n        now = _now()\n        return now - (now + delta)\n    return delta\n\n\ndef _date_and_delta(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> tuple[Any, Any]:\n    \"\"\"Turn a value into a date and a timedelta which represents how long ago it was.\n\n    If that's not possible, return `(None, value)`.\n    \"\"\"\n    import datetime as dt\n\n    if not now:\n        now = _now()\n    if isinstance(value, dt.datetime):\n        date = value\n        delta = now - value\n    elif isinstance(value, dt.timedelta):\n        date = now - value\n        delta = value\n    else:\n        try:\n            value = value if precise else round(value)\n            delta = dt.timedelta(seconds=value)\n            date = now - delta\n        except (ValueError, TypeError):\n            return None, value\n    return date, _abs_timedelta(delta)\n",
+        "    return abs(delta)\n\n\ndef _delta_and_future(\n    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n) -> tuple[dt.timedelta | None, bool | None]:\n    \"\"\"Return an absolute duration and the inferred tense, when available.\"\"\"\n    import datetime as dt\n\n    if isinstance(value, dt.datetime):\n        delta = (now or _now()) - value\n        future = delta.days < 0\n    elif isinstance(value, dt.timedelta):\n        delta = value\n        future = delta.days < 0\n    else:\n        try:\n            delta = dt.timedelta(seconds=value if precise else round(value))\n        except (OverflowError, ValueError, TypeError):\n            return None, None\n        future = None\n    return _abs_timedelta(delta), future\n"
+      ],
+      [
+        "    date, delta = _date_and_delta(value, now=now)\n    if date is None:\n        return str(value)\n    # determine tense by value only if datetime/timedelta were passed\n    if isinstance(value, (dt.datetime, dt.timedelta)):\n        future = date > now\n",
+        "    delta, inferred_future = _delta_and_future(value, now=now)\n    if delta is None:\n        return str(value)\n    if inferred_future is not None:\n        future = inferred_future\n"
+      ],
+      [
+        "    date, delta = _date_and_delta(value, precise=True)\n    if date is None:",
+        "    delta, _future = _delta_and_future(value, precise=True)\n    if delta is None:"
+      ],
+      [
+        "    import datetime as dt\n\n    value = _convert_aware_datetime(value)\n    when = _convert_aware_datetime(when)",
+        "    value = _convert_aware_datetime(value)\n    when = _convert_aware_datetime(when)"
+      ]
+    ]
+  ],
+  "1_8": [
+    "src/humanize/number.py",
+    [
+      [
+        "rounded_value * power == powers[ordinal + 1]",
+        "rounded_value >= powers[ordinal + 1] / power"
+      ]
+    ]
+  ],
+  "1_10": [
+    "src/humanize/time.py",
+    [
+      [
+        "    return _ngettext(\"%d year\", \"%d years\", years).replace(\"%d\", \"%s\") % intcomma(years)",
+        "    years = round(delta.days / 365)\n    return _ngettext(\"%d year\", \"%d years\", years).replace(\"%d\", \"%s\") % intcomma(years)"
+      ]
+    ]
+  ],
+  "1_11": [
+    "src/humanize/number.py",
+    [
+      [
+        "    digits = int(max(0, precision - exponent % 3 - 1))\n    if exponent < 30 and round(abs(value), digits) >= 1000:",
+        "    digits = int(max(0, precision - exponent % 3 - 1))\n    rounded = round(abs(value), digits)\n    if exponent < 30 and rounded >= 1000:"
+      ],
+      [
+        "        digits = int(max(0, precision - exponent % 3 - 1))\n\n    if exponent >= 3:",
+        "        digits = int(max(0, precision - exponent % 3 - 1))\n    elif rounded >= 10 ** (exponent % 3 + 1):\n        digits = max(0, digits - 1)\n\n    if exponent >= 3:"
+      ]
+    ]
+  ],
+  "1_12": [
+    "src/humanize/number.py",
+    [
+      [
+        "    if whole_number and not numerator and denominator == 1:\n        # this means that an integer was passed in\n        # (or variants of that integer like 1.0000)\n        return f\"{whole_number:.0f}\"",
+        "    if denominator == 1:\n        return str(whole_number + numerator)"
+      ]
+    ]
+  ],
+  "1_13": [
+    "src/humanize/filesize.py",
+    [
+      [
+        "    ret: str = format % (bytes_ / (base**exp)) + space + _(suffix[exp - 1])\n    return ret",
+        "    number = format % (bytes_ / (base**exp))\n    if exp < len(suffix):\n        try:\n            rollover = abs(float(number)) >= base\n        except ValueError:\n            rollover = False\n        if rollover:\n            exp += 1\n            number = format % (bytes_ / (base**exp))\n    return number + space + _(suffix[exp - 1])"
+      ]
+    ]
+  ],
+  "1_17": [
+    "src/humanize/time.py",
+    [
+      [
+        "    import datetime as dt\n\n    try:\n        value = dt.date(value.year, value.month, value.day)\n    except AttributeError:\n        # Passed value wasn't date-ish\n        return str(value)\n    except (OverflowError, ValueError):\n        # Date arguments out of range\n        return str(value)\n    delta = value - dt.date.today()",
+        "    import datetime as dt\n\n    try:\n        value = _convert_aware_datetime(value)\n        value = dt.date(value.year, value.month, value.day)\n    except AttributeError:\n        # Passed value wasn't date-ish\n        return str(value)\n    except (OverflowError, ValueError, OSError):\n        # Date arguments out of range\n        return str(value)\n    delta = value - dt.date.today()"
+      ],
+      [
+        "    import datetime as dt\n\n    try:\n        value = dt.date(value.year, value.month, value.day)\n    except AttributeError:\n        # Passed value wasn't date-ish\n        return str(value)\n    except (OverflowError, ValueError):\n        # Date arguments out of range\n        return str(value)\n    delta = _abs_timedelta(value - dt.date.today())",
+        "    import datetime as dt\n\n    try:\n        value = _convert_aware_datetime(value)\n        value = dt.date(value.year, value.month, value.day)\n    except AttributeError:\n        # Passed value wasn't date-ish\n        return str(value)\n    except (OverflowError, ValueError, OSError):\n        # Date arguments out of range\n        return str(value)\n    delta = _abs_timedelta(value - dt.date.today())"
+      ]
+    ]
+  ]
+}
