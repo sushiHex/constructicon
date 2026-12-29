@@ -1155,7 +1155,8 @@ def main() -> None:
             stream.reconfigure(errors="replace")  # type: ignore[union-attr]
     parser = argparse.ArgumentParser(
         prog="constructicon-land", allow_abbrev=False,
-        usage="constructicon-land BRANCH [--why | --repair CREW] [--onto main] -- COMMAND ...\n"
+        usage="constructicon-land BRANCH [--why | --repair CREW [--focus CHECK]] "
+        "[--onto main] -- COMMAND ...\n"
         "       constructicon-land BRANCH --fix REPORT --test CREW --repair CREW [--onto main] "
         "-- COMMAND ...\n"
         "       constructicon-land --drop [--onto main]\n"
@@ -1173,7 +1174,7 @@ def main() -> None:
                         help="when the branch is refused, let this command line of an agent repair "
                              "it, and land BRANCH-repair")
     parser.add_argument("--focus", metavar="CHECK",
-                        help="suggest a quick diagnostic command to the repair crew only")
+                        help="try this quick check before the first repair's full check")
     parser.add_argument("--fix", metavar="REPORT",
                         help="make the new BRANCH from this text file about a fault, with a test "
                              "that shows it, and let the crew of --repair repair the program")
@@ -1191,8 +1192,13 @@ def main() -> None:
     if more and check:
         parser.error(f"unknown: {' '.join(more)}")
     check = check or tuple(more)  # "poetry run" takes the -- away.
-    if options.focus is not None and (not options.repair or not options.focus.strip()):
-        parser.error("--focus needs a diagnostic command and --repair")
+    if options.focus is not None:
+        try:
+            diagnostic = shlex.split(options.focus)
+        except ValueError as exc:
+            parser.error(f"--focus: {exc}")
+        if not options.repair or not diagnostic or not diagnostic[0]:
+            parser.error("--focus needs a diagnostic command and --repair")
     crews = options.test, options.repair
     if (options.fix, options.test) != (None, None) and (
             None in (options.fix, *crews) or not all(map(str.strip, crews))):
