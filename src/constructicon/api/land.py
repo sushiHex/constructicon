@@ -806,8 +806,8 @@ def _reported_cost(runs: list[Repair], divisor: int) -> tuple[str, int, int]:
     amounts = [shift.get("reported_usd") for run in runs for shift in run.shifts]
     known = [amount for amount in amounts if amount is not None]
     total = sum(known)
-    complete = (amounts and len(known) == len(amounts) and all(run.complete and run.shifts for run in runs)
-                and total <= sys.float_info.max)
+    complete = (len(known) == len(amounts) and total <= sys.float_info.max
+                and all(run.complete and run.shifts for run in runs))
     cost = f"${total / divisor:,.6f}" if complete and divisor else "unknown"
     return cost, len(known), len(amounts)
 
