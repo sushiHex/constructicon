@@ -46,7 +46,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   independent:
-    if: github.head_ref == 'codex/quiet-landing-rc1'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -148,6 +147,8 @@ jobs:
               result=landed
             fi
             echo "$pattern $result exit=$code elapsed=$(($(date +%s)-$(cat "$d/start")))" | tee "$RUNNER_TEMP/$pattern.result"
+            grep 'It took ' "$d/log" | sed "s/^/$pattern /" || true
+            grep -A5 'A person looks at it first' "$d/log" || true
             cat "$d/log" > "$RUNNER_TEMP/$pattern.log"
             if test "$result" != landed; then grep -E "No test:|No repair:|stops here|failed|Error:|not landed" "$d/log" | tail -12 || true; fi
           )
