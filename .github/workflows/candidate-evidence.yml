@@ -1,0 +1,109 @@
+name: Candidate evidence
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  wheel:
+    if: github.head_ref == 'codex/quiet-landing-rc1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - name: Install the wheel outside its source and exercise the README
+        run: |
+          set -eu
+          uv lock --check
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          sed -n '/^## See it refuse/,/^[^#]*uvx .*basket -- python checks.py/p' README.md |
+            sed '1,/^```bash/d;s/^uvx --from [^ ]* //' > "$RUNNER_TEMP/shop.sh"
+          cd "$RUNNER_TEMP"
+          uv venv candidate
+          uv pip install --python candidate/bin/python dist/*.whl
+          source candidate/bin/activate
+          python -c "import constructicon as c; assert c.__version__ == '0.1.0rc1'"
+          export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
+          export GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_EMAIL=trial@example.invalid
+          code=0
+          bash -e shop.sh > result 2>&1 || code=$?
+          cat result
+          test "$code" = 1
+          grep 'Landed on refs/constructicon/main' result
+          grep 'two should cost 6 dollars' result
+          git -C shop diff --exit-code main HEAD
+          git -C shop merge-base --is-ancestor cents refs/constructicon/main
+          sha256sum dist/*.whl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: landing-wheel
+          path: ${{ runner.temp }}/dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
+  replay:
+    if: github.head_ref == 'codex/quiet-landing-rc1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - run: uv sync --locked --dev
+      - name: Ten historical repairs with scripted crews
+        run: |
+          set -eu
+          source .venv/bin/activate
+          export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
+          export GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_EMAIL=trial@example.invalid
+          cat > "$RUNNER_TEMP/cases" <<'END'
+          683d60cd9eb658111ab5b57e2aef6bb239580797 tests/test_m8_controller_wheels.py interrupt_during_exclusive_creation scripts/ci/acquire_m8_controller_wheels.py
+          7b7be63cc6e24a0ff0ecf241c58a891c7f6c664f tests/substrate/test_operator_store_cli.py non_maintenance_helpers_refuse src/constructicon/substrate/executors/operator_store.py
+          197be8754487327db16eff2702f7923c94c7c43d tests/e2e/test_land_repair.py a_crew_does_not_get_the_time src/constructicon/api/land.py src/constructicon/api/repair.py
+          64146053ec0b21e2a5fa009afc6fdf5d3c3e806e tests/api/test_qualification_driver.py a_host_failure_ends_the_wait src/constructicon/api/qualification.py src/constructicon/api/source_review_guest.py
+          e796394369a2db7a4090bf56b58d24a27f290768 tests/runtime/test_materialization_control.py cancellation_during_ownership_loss src/constructicon/runtime/walker.py
+          d2b8f9421e3b3a5d9edeec42064fa3b42100fa52 tests/runtime/test_fault_coordinates.py missing_node_source_keeps src/constructicon/runtime/authoring.py src/constructicon/runtime/validator.py
+          49cc15dd7eab07a74fe90d782219fb08f4201eae tests/e2e/test_land.py cache_of_python_is_there src/constructicon/substrate/git/checkout.py
+          3c29968f73452b724b8dc7273974f86a35e92bf7 tests/substrate/test_gate_environment.py output_keeps_utf8 src/constructicon/substrate/gates/runner.py
+          57637ad15b9dbb03768628bc5c4a86d313df3f1d tests/substrate/test_gate_environment.py pytest_addopts_may_not_name src/constructicon/substrate/gates/environment.py
+          4ede3eaac87c1e4080ec558e2a1dee8e6750bc3a tests/substrate/test_gate_environment.py reason_includes_the_exception src/constructicon/substrate/gates/runner.py
+          END
+          replay() (
+            fix=$1 file=$2 pattern=$3
+            shift 3
+            base=$fix^
+            case "$fix" in 57637*|4ede3*) base=$fix^^ ;; esac
+            d=$(mktemp -d)
+            git diff "$base" "$fix" -- "$file" > "$d/test"
+            git diff "$base" "$fix" -- "$@" > "$d/fix"
+            git log -1 --format=%s "$fix" > "$d/report"
+            git clone -q --no-checkout --local . "$d/project"
+            cd "$d/project"
+            git switch -q -C main "$base"
+            git branch anchor
+            git remote remove origin
+            # The whole module still collects on the unmodified side.
+            code=0
+            constructicon-land change --fix "$d/report" --test "git apply $d/test" --repair "git apply $d/fix" -- python -m pytest -p no:cacheprovider -q "$file" > "$d/log" 2>&1 || code=$?
+            result=held
+            if test "$code" = 0 && git diff --quiet "$fix" refs/constructicon/main -- "$file" "$@" &&
+               test "$(git rev-parse anchor)" = "$(git rev-parse main)" && grep -q "Your command fails with it" "$d/log"; then
+              result=matched
+            fi
+            echo "$pattern $result exit=$code" | tee "$RUNNER_TEMP/$pattern.result"
+            if test "$result" != matched; then tail -18 "$d/log"; fi
+          )
+          export -f replay
+          xargs -P 4 -L 1 bash -ec 'replay "$@"' _ < "$RUNNER_TEMP/cases"
+          cat "$RUNNER_TEMP"/*.result
+          test "$(ls "$RUNNER_TEMP"/*.result | wc -l)" = 10
