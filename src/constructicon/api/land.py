@@ -779,19 +779,37 @@ class Repair:
     took: float
     waited: float
     shifts: tuple[Mapping[str, Any], ...]  # As ``repair.Shift``, one for each crew that worked.
+    test_first: bool = False
+    complete: bool = True
 
     @property
     def used(self) -> str:
         """Where its time went, and its tokens."""
+        if not self.shifts or not self.complete:
+            return "Incomplete crew record. Attempts, tokens and cost unknown."
         crews, read, cached, wrote = (sum(shift[part] or 0 for shift in self.shifts)
                                       for part in ("seconds", "read", "cached", "wrote"))
-        known = all(shift["read"] is not None for shift in self.shifts)
+        known = self.complete and all(shift["read"] is not None for shift in self.shifts)
+        attempts = len(self.shifts) - int(self.test_first)
+        cost, _, _ = _reported_cost([self], 1)
         return (f"{_long(crews)} for {len(self.shifts)} crew{'s' * (len(self.shifts) != 1)}, "
-                f"{_long(self.took - crews - self.waited)} for what tests their work" + (
+                f"{_long(self.took - crews - self.waited)} for checks and coordination" + (
                     f", {_long(self.waited)} of waiting for other landings"
                     if self.waited >= 1 else "") + (
                     f". They read {read:,} tokens, {cached:,} of these from a cache, and wrote "
-                    f"{wrote:,}" if known else ""))
+                    f"{wrote:,}" if known else ". Token total unknown") +
+                f". Repair attempts: {attempts}. Crew-reported cost: {cost}")
+
+
+def _reported_cost(runs: list[Repair], divisor: int) -> tuple[str, int, int]:
+    """Only a complete set of crew reports supports a total or an average."""
+    amounts = [shift.get("reported_usd") for run in runs for shift in run.shifts]
+    known = [amount for amount in amounts if amount is not None]
+    total = sum(known)
+    complete = (len(known) == len(amounts) and total <= sys.float_info.max
+                and all(run.complete and run.shifts for run in runs))
+    cost = f"${total / divisor:,.6f}" if complete and divisor else "unknown"
+    return cost, len(known), len(amounts)
 
 
 def _repairs(state: Path, known: dict[str, Any]) -> list[Repair]:
@@ -811,10 +829,12 @@ def _repairs(state: Path, known: dict[str, Any]) -> list[Repair]:
                     work = next((it.payload for it in done.outputs.values()
                                  if isinstance(it.payload, dict) and "branch" in it.payload), work)
             known[run.run_id] = Repair(
-                work["branch"], run.created_at.astimezone(), work.get("code") == 0,
+                work.get("branch", "(unknown)"), run.created_at.astimezone(),
+                work.get("code") == 0 and run.status is RunStatus.SUCCEEDED,
                 (ended - run.created_at).total_seconds(), work.get("waited", 0.0),
-                tuple(work["shifts"]),
-            ) if work.get("shifts") else None  # Runs of an older version have none.
+                tuple(work.get("shifts") or ()), bool(work.get("test")),
+                run.status is RunStatus.SUCCEEDED,
+            )
     return [each for each in known.values() if isinstance(each, Repair)]
 
 

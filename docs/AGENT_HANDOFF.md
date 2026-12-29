@@ -16,6 +16,15 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Repair accounting (#693)
+
+`constructicon-land --page` shows recorded repair attempts and crew-reported USD.
+Cost per landing includes unsuccessful runs with crew records. A missing or ambiguous
+report leaves the total unknown. Crew output is unverified and says nothing about actual
+billing or manual work. Time outside crews and lane waits includes coordination.
+Environment preparation reuses the current project's parsed declarations within one
+call only. Every tested checkout still gets its own environment.
+
 ## Landing advice (#693)
 
 Successful landings skip the CLI's second merge and tree lookup. The gate still builds

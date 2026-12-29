@@ -23,6 +23,7 @@ from typing import Any
 from constructicon.api.land import (
     LOST,
     Entry,
+    Repair,
     Unready,
     _crews,
     _entries,
@@ -34,6 +35,7 @@ from constructicon.api.land import (
     _places,
     _plain,
     _repairs,
+    _reported_cost,
 )
 from constructicon.core.errors import ConstructiconError
 
@@ -96,6 +98,16 @@ def _item(kind: str, name: str, *lines: str, todo: str = "") -> str:
     return (f'<li class="{kind}"><h3>{_text(name)}</h3>' + "".join(
         f"<p>{_text(line)}</p>" for line in lines if line) + f"<pre>{_text(todo)}</pre>"
         * bool(todo) + "</li>")
+
+
+def _economics(done: list[Repair]) -> str:
+    """Include unsuccessful work in the cost of each recorded landing."""
+    landed = sum(run.landed for run in done)
+    cost, known, calls = _reported_cost(done, landed)
+    return (f"{landed} of {len(done)} recorded runs landed. "
+            f"Crew-reported cost per landing including unsuccessful runs: {cost}. "
+            f"{known} of {calls} recorded crew calls reported USD. "
+            "Billing and manual interventions are not tracked.")
 
 
 def _page(repo: Path, state: Path, known: dict[str, Any], ended: bool = False) -> str:
@@ -215,7 +227,9 @@ def _page(repo: Path, state: Path, known: dict[str, Any], ended: bool = False) -
     crewed = "<br>".join(_text(
         f"{each.began:%d %b %H:%M}  {each.branch}, {'landed' if each.landed else 'did not land'} "
         f"after {_long(each.took)}: {each.used}") for each in done)
-    crewed = f"<h3>Repairs by crews</h3><pre>{crewed}</pre>" * bool(done)
+    if done:
+        crewed = (f"<h3>Repairs by crews</h3><p>{_text(_economics(done))}</p>"
+                  f"<pre>{crewed}</pre>")
     died = sum(entry.state == "interrupted" and entry.took is None for entry in entries)
     more = (f"There is no branch {main}, so this cannot say which branches were not tried."
             if target not in refs else f"{len(fresh) - most} more branches were not tried. These "

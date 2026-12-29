@@ -186,7 +186,8 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
 
     was = folder.with_name(f"{folder.name}-was")
     for at in (merge, *_earlier(["pyproject.toml", *files], merge, older, was)):
-        for place, names in _places(files, at).items():
+        declared_places = now if at == merge else _places(files, at)
+        for place, names in declared_places.items():
             way(at, place, names, *(_OWN if place[0] == "--extra" else ()), *place)
     for place, needs in _extras(mine).items():  # Also those of a setup.py.
         was.mkdir(exist_ok=True)
