@@ -1,0 +1,15 @@
+{
+  "0_10": [
+    "src/click/formatting.py",
+    [
+      [
+        "        usage_prefix = f\"{prefix:>{self.current_indent}}{prog} \"\n        text_width = self.width - self.current_indent",
+        "        usage_prefix = f\"{' ' * self.current_indent}{prefix}{prog}\"\n        if not args.strip():\n            self.write(f\"{usage_prefix}\\n\")\n            return\n\n        text_width = self.width\n        usage_prefix += \" \""
+      ],
+      [
+        "            indent = \" \" * (max(self.current_indent, term_len(prefix)) + 4)",
+        "            indent = \" \" * (self.current_indent + term_len(prefix) + 4)"
+      ]
+    ]
+  ]
+}
