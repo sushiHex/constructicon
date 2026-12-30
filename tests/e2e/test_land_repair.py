@@ -801,6 +801,12 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
                       "\t\tt.Fail()\n", ""),
         "edit.py": ("def tea(\n    x=1,\n):\n    '''Tea.\n    >>> tea()\n    3\n    '''\n",
                     "x=1", "x=2"),
+        "cup.py": ("class Cup:\n    def tea(  # type: ignore[misc]\n"
+                   "        self,\n    ):\n        '''Tea.\n"
+                   "        >>> Cup().tea()\n"
+                   "        3\n        '''\n        return 4\n", "return 4", "return 3"),
+        "tea.py": ("def tea():\n    '''Tea.\n    >>> tea()\n    3\n    '''\n    return 4\n",
+                   "return 4", "return 3"),
         "annotated.py": ("def tea(  # type: ignore[misc]\n    x=1,\n):\n"
                          "    '''Tea.\n    >>> tea()\n    3\n    '''\n    return 3\n",
                          "3\n    '''", "4\n    '''"),
@@ -822,11 +828,6 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
         "a.cs": ("class A {\n  [Test]\n  void Tea() {\n    Same(3);\n  }\n}\n", "3", "4"),
         "a.cc": ("TEST_F(Shop, Tea) {\n  same(tea, 3);\n}\n", "3", "4")}
     program = {
-        "cup.py": ("class Cup:\n    def tea(  # type: ignore[misc]\n        self,\n    ):\n        '''Tea.\n"
-                   "        >>> Cup().tea()\n"
-                   "        3\n        '''\n        return 4\n", "return 4", "return 3"),
-        "tea.py": ("def tea():\n    '''Tea.\n    >>> tea()\n    3\n    '''\n    return 4\n",
-                   "return 4", "return 3"),
         "nested.py": ("def tea():\n    def test():\n        return 3\n    x()\n", "3", "4"),
         "next.rs": (RUST, "no test here", "a test"),
         "words.py": ("# What the test wants.\nlatest = contest(3)\ntest = load(3)\n", "3", "4"),
@@ -837,6 +838,12 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
         "shift.js": ("function n(a) {\n  // Test for 3.\n  return /3/.test(a) && a >>> 3\n}\n",
                      "3", "4"),
         "a.tsx": ("const a = () =>\n  <b data-test=\"3\">tea</b>\n", "3", "4")}
+    # The example text survives, but the method may no longer be discoverable.
+    for n, change in enumerate(("def tea(self): return 5", "tea = property(tea)",
+                                "del tea", "tea.__doc__ = None")):
+        before = looks["cup.py"][0]
+        looks[f"binding{n}.py"] = (before, "return 4", "return 4\n    " + change)
+    looks["wrapped.py"] = (looks["cup.py"][0], "def tea(", "@wrap\n    def tea(")
     both = looks | program
     shop.commit({name: text for name, (text, _, _) in both.items()})
     shop.commit({name: text.replace(old, new) for name, (text, old, new) in both.items()})
