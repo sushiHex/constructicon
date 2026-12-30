@@ -49,18 +49,7 @@ jobs:
           SH
           chmod +x ../preflight
           set +e
-          constructicon-land change --repair "$RUNNER_TEMP/preflight" -- git grep -q '^ok result.txt > ../out 2>&1
-          rc=$?
-          set -e
-          cat ../out
-          test "$rc" = 1
-          test "$(grep -c '    CHECK_STARTED' ../out)" = 1
-          grep -i 'not logged in' ../out
-          grep 'crew ended with exit code 75' ../out
-          test -z "$(git for-each-ref refs/constructicon/main refs/heads/change-repair)"
-          test -z "$(git status --porcelain)"
-          echo "AB missing-login stopped pre-dispatch; no landing"
- result.txt > ../out 2>&1
+          constructicon-land change --repair "$RUNNER_TEMP/preflight" -- git grep -q '^ok$' result.txt > ../out 2>&1
           rc=$?
           set -e
           cat ../out
