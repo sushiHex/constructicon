@@ -27,7 +27,7 @@ jobs:
           set -eu
           uv venv --python 3.12
           source .venv/bin/activate
-          uv pip install pytest pytest-mock pytest-freezer freezegun pretend hypothesis tomli_w tzdata markupsafe requests colorama pytest-timeout pytest-xprocess pytest-asyncio
+          uv pip install pytest pytest-mock pytest-freezer freezegun pretend hypothesis tomli_w tzdata markupsafe requests colorama pytest-timeout pytest-xprocess ephemeral-port-reserve cryptography watchdog
           export PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
           export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
           export GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_EMAIL=trial@example.invalid
@@ -49,7 +49,7 @@ jobs:
           def run(name):
               t=time.monotonic()
               out=scratch/(name+'.xml')
-              cmd=[sys.executable,'-m','pytest','-o','addopts=','-p','no:cacheprovider','-p','pytest_asyncio.plugin','-p','pytest_mock','-p','pytest_freezer','--disable-warnings','--tb=short','-q','--junitxml',str(out),module]
+              cmd=[sys.executable,'-m','pytest','-o','addopts=','-p','no:cacheprovider','-p','pytest_mock','-p','pytest_freezer','--disable-warnings','--tb=short','-q','--junitxml',str(out),module]
               proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
               print('SCORE',key,name,proc.returncode,round(time.monotonic()-t,2),proc.stdout.splitlines()[-1][:130],flush=True)
               if proc.returncode: print(proc.stdout[-1500:])
