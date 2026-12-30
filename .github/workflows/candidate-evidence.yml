@@ -5,26 +5,62 @@ on:
 permissions:
   contents: read
 jobs:
-  focus:
+  independent:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ["0_0","0_1","0_2","0_3","0_6","0_8","0_10","0_11","0_16","0_17","1_0","1_1","1_2","1_3","1_4","1_5","1_7","1_12","1_14","1_16"]
+    timeout-minutes: 38
     steps:
-      - run: |
-          python - <<'PY'
-          import subprocess as sp,os,tempfile
-          for i,repo in enumerate(['pallets/click','pallets/werkzeug','pytest-dev/pytest','pallets/flask','python-attrs/attrs']):
-              os.chdir(tempfile.mkdtemp())
-              sp.run(['git','clone','-q','--depth=650','https://github.com/'+repo+'.git','.'],check=True)
-              def git(*a):return sp.check_output(['git',*a],text=True).strip()
-              n=0
-              for line in git('log','--no-merges','--format=%H %P %s').splitlines():
-                  if len(line.split())<3:continue
-                  h,p,title=line.split(' ',2)
-                  if len(p)!=40 or not any(x in title.lower() for x in ('fix','avoid','allow','handle','support','prevent','correct','when','raise','ignore')):continue
-                  paths=git('diff','--name-only',p,h).splitlines()
-                  src=[x for x in paths if x.startswith('src/') and x.endswith('.py')]
-                  tests=[x for x in paths if x.startswith('tests/') and x.endswith('.py')]
-                  if len(src)==len(tests)==1 and len(paths)<=5 and int(git('diff','--numstat',p,h,'--',src[0]).split()[0])<=15:
-                      print('PICK',i,n,repo,h,p,src[0],tests[0],title[:125])
-                      n+=1
-                      if n==18:break
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: 86380ad0d38b838af13d16acacb4dc30909e4718
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - name: Exercise historical checkout without upstream access
+        run: |
+          set -eu
+          uv venv --python 3.12
+          source .venv/bin/activate
+          uv pip install pytest pytest-mock pytest-freezer freezegun pretend hypothesis tomli_w tzdata markupsafe requests colorama pytest-timeout pytest-xprocess pytest-asyncio
+          export PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+          export GIT_AUTHOR_NAME=Trial GIT_COMMITTER_NAME=Trial
+          export GIT_AUTHOR_EMAIL=trial@example.invalid GIT_COMMITTER_EMAIL=trial@example.invalid
+          cat > "$RUNNER_TEMP/check.py" <<'PY'
+          import json, os, sys, pathlib, time, subprocess, xml.etree.ElementTree as ET
+          cases={"0_0":["pallets/click","c53d3732b98c764932e146c007146ad402acb229","tests/test_options.py"],"0_1":["pallets/click","f58ca3e81424a35626c8a475eb59ab95589008ce","tests/test_utils/test_sentinel.py"],"0_2":["pallets/click","93ba0075f4881b858b61f89a753c7c10e330027e","tests/test_termui.py"],"0_3":["pallets/click","762c97eef7c1b3779678992f26a553a2a8c80793","tests/test_basic.py"],"0_6":["pallets/click","b7e5fd4cc7de70280eccd39f2bb956df617e5519","tests/test_shell_completion.py"],"0_8":["pallets/click","4d3db84b251518e97299a38a5ca4bab3d01873a2","tests/test_utils.py"],"0_10":["pallets/click","0551bf53588ae87f462d336f24f853a156fefe3a","tests/test_formatting.py"],"0_11":["pallets/click","a09c1c655eef3d43181eb46036b66cf058d72df4","tests/test_termui.py"],"0_16":["pallets/click","701b313160be12752e49b3f7cea32402c0969a69","tests/test_shell_completion.py"],"0_17":["pallets/click","812b8000f79c1fbb747a2de5114fc74515558857","tests/test_utils.py"],"1_0":["pallets/werkzeug","6c4c680f5392342a68065114987f39160388064c","tests/test_exceptions.py"],"1_1":["pallets/werkzeug","594452f6a4fe4de38a544962fbf04bfc9d37fbc2","tests/test_routing.py"],"1_2":["pallets/werkzeug","0c419f951f3206c89e7c95155f0bd771b02a961f","tests/test_http.py"],"1_3":["pallets/werkzeug","884437aef93e543ebaff3b9cdbe857ee47e7e00c","tests/test_routing.py"],"1_4":["pallets/werkzeug","f88164a271dd3e86a3241389ddc5c53eca4b9e4a","tests/test_routing.py"],"1_5":["pallets/werkzeug","051fd66352cf8b3f0797249858068dedaead6d39","tests/test_http.py"],"1_7":["pallets/werkzeug","afc4ea7b5e969d501194d8acdc88025f877a5510","tests/test_datastructures.py"],"1_12":["pallets/werkzeug","f516c4005c7c4510b61ae07969450771b929809d","tests/test_datastructures.py"],"1_14":["pallets/werkzeug","a3a313a3a65d6404592aa2508a50f133e3d16e7c","tests/test_test.py"],"1_16":["pallets/werkzeug","23593ae58d1146d646fd766b88c690fc5286176f","tests/test_routing.py"]}
+          edits={}
+          key=sys.argv[1]
+          repo,sha,module=cases[key]
+          scratch=pathlib.Path(os.environ['RUNNER_TEMP'])
+          root=scratch/'sample'
+          def git(*args):
+              return subprocess.run(['git',*args],check=True)
+          git('init','-q',str(root))
+          os.chdir(root)
+          git('fetch','-q','--depth=2','https://github.com/'+repo+'.git',sha)
+          git('switch','-q','-C','main',sha+'^')
+          os.environ['PYTHONPATH']=str(root/'src')+':'+str(root)
+          def run(name):
+              t=time.monotonic()
+              out=scratch/(name+'.xml')
+              cmd=[sys.executable,'-m','pytest','-o','addopts=','-p','no:cacheprovider','-p','pytest_asyncio.plugin','-p','pytest_mock','-p','pytest_freezer','--disable-warnings','--tb=short','-q','--junitxml',str(out),module]
+              proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              print('SCORE',key,name,proc.returncode,round(time.monotonic()-t,2),proc.stdout.splitlines()[-1][:130],flush=True)
+              if proc.returncode: print(proc.stdout[-1500:])
+              return proc.returncode,sorted((x.get('classname'),x.get('name')) for x in ET.parse(out).iter('testcase') if not any(x.find(tag) is not None for tag in ['skipped','failure','error'])) if out.exists() else []
+          visible=run('visible')
+          git('restore','--source='+sha,'--',module)
+          parent=run('parent')
+          git('switch','-q','-f','--detach',sha)
+          control=run('control')
+          valid=parent[0]==1 and control[0]==0 and bool(control[1])
+          print('MATCH',key,valid,visible[0],parent[0],control[0])
+          assert valid
           PY
+          python "$RUNNER_TEMP/check.py" ${{ matrix.id }}
