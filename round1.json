@@ -1,0 +1,44 @@
+{
+  "0_0": [
+    [
+      "        if self.show_envvar and self.envvar is not None:\n            result += f\" (env var: '{self.envvar}')\"",
+      "        if self.show_envvar and self.envvar:\n            envvars = (self.envvar,) if isinstance(self.envvar, str) else self.envvar\n            names = \", \".join(f\"'{name}'\" for name in envvars)\n            result += f\" (env var: {names})\""
+    ],
+    [
+      "            if envvar is None:\n                if (\n                    self.allow_from_autoenv\n                    and ctx.auto_envvar_prefix is not None\n                    and self.name\n                ):\n                    envvar = f\"{ctx.auto_envvar_prefix}_{self.name.upper()}\"\n\n            if envvar is not None:",
+      "            if (\n                not envvar\n                and self.allow_from_autoenv\n                and ctx.auto_envvar_prefix is not None\n                and self.name\n            ):\n                envvar = f\"{ctx.auto_envvar_prefix}_{self.name.upper()}\"\n\n            if envvar:"
+    ]
+  ],
+  "0_1": [
+    [
+      "    def __repr__(self) -> str:\n        return f\"{self.__class__.__name__}.{self.name}\"",
+      "    def __repr__(self) -> str:\n        return f\"{self.__class__.__name__}.{self.name}\"\n\n    def __reduce_ex__(\n        self, protocol: int\n    ) -> tuple[t.Callable[..., Sentinel], tuple[type[Sentinel], str]]:\n        return getattr, (type(self), self.name)"
+    ]
+  ],
+  "0_2": [
+    [
+      "from ._compat import isatty\nfrom ._compat import strip_ansi",
+      "from ._compat import isatty\nfrom ._compat import should_strip_ansi\nfrom ._compat import strip_ansi"
+    ],
+    [
+      "    readline can handle line editing and cursor positioning correctly.\n    \"\"\"\n    if err:",
+      "    readline can handle line editing and cursor positioning correctly.\n    \"\"\"\n    stream = sys.stderr if err else sys.stdout\n\n    if should_strip_ansi(stream, color=resolve_color_default()):\n        text = strip_ansi(text)\n\n    if err:"
+    ]
+  ],
+  "0_3": [
+    [
+      "        if self.deprecated:\n            var += \"!\"\n        if not self.required:\n            var = f\"[{var}]\"",
+      "        if not self.required and var.startswith(\"[\") and var.endswith(\"]\"):\n            var = var[1:-1]\n        if self.deprecated:\n            var += \"!\"\n        if not self.required:\n            var = f\"[{var}]\""
+    ]
+  ],
+  "0_6": [
+    [
+      "        set -l metadata (string split \\n $completion);\n\n        if test $metadata[1] = \"dir\";\n            __fish_complete_directories $metadata[2];\n        else if test $metadata[1] = \"file\";\n            __fish_complete_path $metadata[2];\n        else if test $metadata[1] = \"plain\";\n            if test $metadata[3] != \"_\";\n                echo $metadata[2]\\t$metadata[3];\n            else;\n                echo $metadata[2];\n            end;\n        end;",
+      "        set -l metadata (string split -m 1 , -- \"$completion\");\n\n        if test \"$metadata[1]\" = \"dir\";\n            __fish_complete_directories \"$metadata[2]\";\n        else if test \"$metadata[1]\" = \"file\";\n            __fish_complete_path \"$metadata[2]\";\n        else if test \"$metadata[1]\" = \"plain\";\n            printf '%%s\\\\n' \"$metadata[2]\";\n        end;"
+    ],
+    [
+      "        # The fish completion script splits each response line on literal\n        # newlines, so any newline in the value or help would corrupt the\n        # frame. Replace them with the two-character escape \"\\n\" so the text\n        # round-trips through fish without breaking the format. The \"_\"\n        # sentinel for missing help mirrors :class:`ZshComplete`.\n        help_ = item.help or \"_\"\n        value = item.value.replace(\"\\n\", r\"\\n\")\n        help_escaped = help_.replace(\"\\n\", r\"\\n\")\n        return f\"{item.type}\\n{value}\\n{help_escaped}\"",
+      "        # Fish reads one completion per line and uses a tab to separate help.\n        value = item.value.replace(\"\\n\", r\"\\n\")\n        completion = f\"{item.type},{value}\"\n\n        if item.help and item.type == \"plain\":\n            help_ = item.help.replace(\"\\n\", r\"\\n\")\n            completion = f\"{completion}\\t{help_}\"\n\n        return completion"
+    ]
+  ]
+}
