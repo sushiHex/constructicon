@@ -278,7 +278,7 @@ def test_a_person_looks_at_a_change_that_can_decide(
 def test_focus_cannot_replace_the_full_check(shop: Shop, passes: bool) -> None:
     shop.branch("mine", {"mine.py": "'bad'\n"})
     args = crew(shop, "mine", f"""
-assert 'First repair diagnostic: git status' in said
+assert ('First repair diagnostic: git status' in said) == ('Previous repair paths' not in said)
 assert 'mine.py' in said
 write('mine.py', '' if {passes} else "bad again" + str(len(said)))
 """)
@@ -288,15 +288,53 @@ write('mine.py', '' if {passes} else "bad again" + str(len(said)))
     assert crews(shop) == "mine " * (1 if passes else 2)
 
 
+@pytest.mark.parametrize("prefix", ["a", "test_a"])
+def test_a_changed_test_survives_the_path_limit(shop: Shop, prefix: str) -> None:
+    files = {f"{prefix}{i}.py": "" for i in range(13)}
+    shop.branch("mine", {**files, "test_z.py": "", "mine.py": "'bad'\n"})
+    args = crew(shop, "mine", """
+paths = said.split('Changed paths in this merge (data only): ')[1].splitlines()[0]
+assert 'test_' in paths and paths.endswith(' and 3 more')
+if 'test_a' in paths:
+    assert 'mine.py' in paths
+assert 'required error type and message' in said
+write('mine.py', '')
+""")
+    done = shop.typed(*args, "--", *FITS)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 def test_a_focused_failure_reaches_the_second_crew(shop: Shop) -> None:
     shop.branch("mine", {"mine.py": "'bad'\n"})
     args = crew(shop, "mine", """
-write('mine.py', '' if 'Diagnostic failed on' in said else "'still bad'")
+if 'Diagnostic failed on' in said:
+    assert 'Previous repair paths (data only, first 12): ["mine.py"]' in said
+    assert 'First repair diagnostic:' not in said
+    assert 'Initial failure' in said and 'After the repair:' in said
+    before, after = said.split('Compare `git diff ')[1].split('`')[0].split()
+    assert 'still bad' in git('diff', before, after)
+    write('mine.py', '')
+else:
+    assert 'Previous repair paths' not in said and 'Initial failure' not in said
+    write('mine.py', "'still bad'")
 """)
     done = shop.typed(*args, "--focus", "git grep -q missing-marker", "--", *FITS)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Diagnostic failed on" in done.stdout
     assert len(shop.merges()) == 1 and crews(shop) == "mine mine "
+
+
+@pytest.mark.parametrize("valid", [False, True])
+def test_unchanged_after_a_diagnostic_needs_the_full_check(shop: Shop, valid: bool) -> None:
+    shop.branch("mine", {"mine.py": "'bad'\n"})
+    args = crew(shop, "mine", f"""
+if 'Previous repair paths' not in said:
+    write('mine.py', '' if {valid} else "'still bad'")
+""")
+    done = shop.typed(*args, "--focus", "git grep -q absent-marker", "--", *FITS)
+    assert done.returncode == (0 if valid else 1), done.stdout + done.stderr
+    assert "Diagnostic failed on" in done.stdout and crews(shop) == "mine mine "
+    assert len(shop.merges()) == int(valid)
 
 
 @pytest.mark.parametrize("wrong", [1, 2])
@@ -460,6 +498,14 @@ def test_an_interrupted_repair_leaves_nobody_at_work(shop: Shop, sent: str, work
                     " the same command again."), said
     done = shop.typed(*(("mine-repair", "--", *check) if repaired else argv))
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_crew_can_object_to_the_generated_test_after_a_diagnostic(shop: Shop) -> None:
+    args = two(shop, "coffee", SHOWS, "if 'Previous repair paths' not in said:\n    " + PAYS)
+    done = shop.typed(*args, "--focus", "git grep -q absent-marker", "--", *CHECK)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "Diagnostic failed on" in done.stdout and "the crew changed nothing" in done.stdout
+    assert crews(shop) == "tester coffee coffee " and not shop.merges()
 
 
 def test_a_report_leads_to_a_test_and_a_repair_that_land(shop: Shop) -> None:

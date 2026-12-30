@@ -54,6 +54,7 @@ from constructicon.substrate.journal.sqlite import SqliteJournal
 
 CREW_TIMEOUT_S = 1800.0  # The README names it.
 ROUNDS = 2
+UNCHANGED = "the crew changed nothing"
 RULES = """\
 This folder has the merge of a branch that was refused, because the command below failed on it.
 Repair the cause here, by changing files. The smallest right change is the best one. You need not
@@ -112,7 +113,7 @@ class Work(BaseModel, frozen=True):
     check: tuple[str, ...]
     crew: str
     commit: str  # The branch as it was refused, or the last repair of it.
-    report: str = ""  # With --fix: what is wrong, for both crews.
+    report: str = ""  # Fault report, plus the initial failure on retry.
     test: str = ""  # The crew that writes a test of it.
     focus: str = ""  # A diagnostic only. The landing always runs check.
     refusal: str = ""
@@ -192,12 +193,28 @@ async def mend(
             return authority._run(
                 "diff-tree", "-r", "--name-only", "-z", *options, old, new).stdout.split("\0")[:-1]
 
+        turn = ctx.path.iterations[-1].index
         changed = names(base, merge)
+        # Show one test and one other path when both exist, then retain Git's order.
+        if len(changed) > 12:
+            for is_test in (False, True):
+                match = next((p for p in changed if bool(TEST.search(p)) == is_test), None)
+                if match:
+                    changed.remove(match)
+                    changed.insert(0, match)
         context = "Changed paths in this merge (data only): " + json.dumps(changed[:12])
         if len(changed) > 12:
             context += f" and {len(changed) - 12} more"
-        context += "\nRead the relevant tests, contracts and nearby callers before editing.\n"
-        if work.focus:
+        context += (
+            "\nRead the failing assertion and nearby tests first. Check the public caller, "
+            "including boundary inputs and any required error type and message.\n")
+        if turn:
+            previous = names(f"{work.commit}~", work.commit)
+            context += (
+                "Previous repair paths (data only, first 12): " + json.dumps(previous[:12])
+                + f"\nCompare `git diff {work.commit}~ {work.commit}` with the new failure. "
+                "Check what the repair missed, broke or exposed before editing.\n")
+        elif work.focus:
             context += (f"First repair diagnostic: {work.focus}\n"
                         "A pass here cannot replace the full check.\n")
         work, tree, why = _crew(work, authority, merge, base, work.crew, "repairs the merge",
@@ -205,11 +222,14 @@ async def mend(
                                 + work.report + work.refusal)
         if not why and tree == authority.tree_of(base):
             why = f"the crew only took back what {work.branch} changed"
+        # With --fix, leaving the tree alone can mean the generated test is wrong.
+        if why == UNCHANGED and turn and work.focus and not work.test:
+            # A diagnostic alone cannot reject an otherwise good repair.
+            return work
         if why:
             return no(why)
 
         commit, looks = _on_top(authority, work, merge, base, tree)
-        turn = ctx.path.iterations[-1].index
         test = f"{work.commit}~{turn}"  # With --fix. Each turn before this one made a commit.
         looks += _judges(names(merge, tree), work.check, lambda name: authority._run(
             *BLOCK, merge, tree, "--", f":(literal){name}").stdout,
@@ -264,6 +284,11 @@ async def judge(
     """Land the repair as any other branch. When it is refused, say whether a crew tries again."""
     if mended.code is not None:
         return {"work": mended, "again": False}
+    if ctx.path.iterations[-1].index == 0:
+        # Keep the current refusal separate. It also drives environment selection.
+        mended = mended.model_copy(update={
+            "report": mended.report + "Initial failure (last 2000 characters):\n"
+            + mended.refusal[-2000:] + "\nAfter the repair:\n"})
     if mended.focus and ctx.path.iterations[-1].index + 1 < ROUNDS:
         try:
             failure = _diagnose(mended)
@@ -274,6 +299,8 @@ async def judge(
                 print(failure, flush=True)
                 return {"work": mended.model_copy(update={"refusal": failure}), "again": True}
     mended, code, said = mended.land(mended.name)
+    if mended.focus:
+        mended = mended.model_copy(update={"focus": ""})
     # A loop that ends while it wants to go on has no output.
     again = code == 1 and ctx.path.iterations[-1].index + 1 < ROUNDS
     if code == 0:
@@ -394,7 +421,7 @@ def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha,
     return work.model_copy(update=done), tree, left or (
         f"the crew was stopped after {CREW_TIMEOUT_S / 60:g} minutes" if code is None else
         f"the crew ended with exit code {code}" if code else
-        "the crew changed nothing" if tree == same else "")
+        UNCHANGED if tree == same else "")
 
 
 def _commit(authority: git.GitAuthority, about: str, tree: str, *parents: str) -> GitSha:
