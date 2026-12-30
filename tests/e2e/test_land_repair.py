@@ -500,6 +500,14 @@ def test_an_interrupted_repair_leaves_nobody_at_work(shop: Shop, sent: str, work
     assert done.returncode == 0, done.stdout + done.stderr
 
 
+def test_a_crew_can_object_to_the_generated_test_after_a_diagnostic(shop: Shop) -> None:
+    args = two(shop, "coffee", SHOWS, "if 'Previous repair paths' not in said:\n    " + PAYS)
+    done = shop.typed(*args, "--focus", "git grep -q absent-marker", "--", *CHECK)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "Diagnostic failed on" in done.stdout and "the crew changed nothing" in done.stdout
+    assert crews(shop) == "tester coffee coffee " and not shop.merges()
+
+
 def test_a_report_leads_to_a_test_and_a_repair_that_land(shop: Shop) -> None:
     assert shop.land("cents").returncode == 0  # It waits, so the fix is made on top of it.
     base, before = shop.merges()[0], shop.git("for-each-ref", "refs/heads")
