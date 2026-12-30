@@ -7,11 +7,6 @@ permissions:
 jobs:
   focus:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        id: ["557","564","584","609","653","attrs1","attrs2","attrs3"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,38 +18,45 @@ jobs:
           version: "0.13.7"
           python-version: "3.12"
       - run: |
-          python - "${{ matrix.id }}" <<'PY'
-          import sys,subprocess as sp,os,pathlib,xml.etree.ElementTree as ET
-          key=sys.argv[1]
-          sha,module,name={"557":["10b4139ddd4b2540096f999d999a973e5528b218","tests/test_change_review_batch_report.py","test_accepted_copies_must_agree_and_unavailable_windows_stay_path_scoped"],"564":["94b5d690d6b29e25af47f00baf4dbe5c38cadce7","tests/api/test_change_review_advice.py","test_unavailable_comparison_claims_refuse_before_capability_lookup"],"584":["63f2f1feb4cc22be8f7ad4f80ece03ec27a198a0","tests/test_change_review_input.py","test_bounded_git_killed_by_its_deadline_is_a_timeout"],"609":["2730f922beaed291f44120b409b424c3f3516593","tests/core/test_run_lease.py","test_transition_rejects_mismatched_event_without_writing"],"653":["e37b9edce8667455dd6e4058011115b3d94487a0","tests/e2e/test_change_review_latency.py","test_bench_refuses_bad_input_before_any_child_runs"],"attrs1":["97f8d175656bc03c373a1c9038048a4d312c307c","tests/test_annotations.py",""],"attrs2":["a572c3a4c558a8b9b48cf989fcd956ab1a279439","tests/test_setattr.py",""],"attrs3":["af9c510912ce604a94896cc35c27368d5baf6ae6","tests/test_validators.py",""]}[key]
-          def git(*args):sp.run(['git',*args],check=True)
-          external=key.startswith('attrs')
-          if external:
-              os.chdir(os.environ['RUNNER_TEMP'])
-              os.mkdir('sample')
-              os.chdir('sample')
-              git('init','-q')
-              git('fetch','--depth=2','https://github.com/python-attrs/attrs.git',sha)
-          git('switch','--detach',sha+'^')
-          if external:
-              sp.run(['uv','venv','--python','3.12'],check=True)
-              sp.run(['uv','pip','install','pytest==8.4.2','hypothesis','cloudpickle','zope.interface','typing_extensions','pympler'],check=True)
-          else:sp.run(['uv','sync','--locked','--dev'],check=True)
-          os.environ['PYTHONPATH']=os.path.abspath('src')+':'+os.getcwd()
-          def run(label):
-              out=os.environ['RUNNER_TEMP']+'/'+label+'.xml'
-              cmd=['.venv/bin/python','-m','pytest','-q','--tb=short','--junitxml',out,module]
-              if name:cmd+=['-k',name]
-              else:cmd+=['-o','addopts=']
-              code=sp.run(cmd).returncode
-              tests=list(ET.parse(out).iter('testcase'))
-              failed={t.get('name') for t in tests if t.find('failure') is not None}
-              passed={t.get('name') for t in tests if not len(t)}
-              print('AB',key,label,code,len(tests),len(failed),len(passed),flush=True)
-              return code,failed,passed
-          git('restore','--source='+sha,'--',module)
-          rc,failed,_=run('broken')
-          git('switch','--discard-changes','--detach',sha)
-          good,_,passed=run('reference')
-          assert rc==1 and failed and good==0 and failed<=passed
-          PY
+          set -eu
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          sha256sum "$RUNNER_TEMP"/dist/*.whl
+          uv venv --python 3.12
+          uv pip install "$RUNNER_TEMP"/dist/*.whl
+          source .venv/bin/activate
+          cd "$RUNNER_TEMP"
+          npm install --ignore-scripts --no-audit --no-fund @openai/codex
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          codex --version
+          mkdir clean guest sample
+          cd sample
+          git init -q -b main
+          git config user.email test@example.invalid
+          git config user.name Test
+          echo ok > result.txt
+          git add result.txt && git commit -qm base
+          git switch -qc change
+          echo broken > result.txt
+          git commit -qam change
+          git switch -q main
+          cat > ../preflight <<'SH'
+          #!/bin/sh
+          set -eu
+          echo CHECK_STARTED
+          if env -i HOME="$RUNNER_TEMP/clean" CODEX_HOME="$RUNNER_TEMP/guest" PATH="$PATH" codex login status; then exit 99; fi
+          echo ABSENT_LOGIN
+          exit 75
+          SH
+          chmod +x ../preflight
+          set +e
+          constructicon-land change --repair "$RUNNER_TEMP/preflight" -- git grep -q ok result.txt > ../out 2>&1
+          rc=$?
+          set -e
+          cat ../out
+          test "$rc" = 1
+          test "$(grep -c '    CHECK_STARTED' ../out)" = 1
+          grep -i 'not logged in' ../out
+          grep 'crew ended with exit code 75' ../out
+          test -z "$(git for-each-ref refs/constructicon/main refs/heads/change-repair)"
+          test -z "$(git status --porcelain)"
+          echo "AB missing-login stopped pre-dispatch; no landing"
