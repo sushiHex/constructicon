@@ -11,36 +11,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: 7cd57f344333684e2e7884cc2716fd1092f5a7e6
+          ref: b5d78458912c28d279386fae94046e7721e42245
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
         with:
           version: "0.13.7"
           python-version: "3.12"
       - run: uv sync --locked --dev
-      - run: |
-          uv run python - <<'PY'
-          import subprocess as sp,tempfile,doctest,types,pathlib,os
-          from constructicon.api.repair import _review_test,BLOCK
-          os.chdir(tempfile.mkdtemp())
-          def git(*args):return sp.check_output(['git',*args],text=True)
-          git('init','-q')
-          for comment in ('','  # type: ignore[misc]'):
-              p=pathlib.Path('cup.py')
-              original=f"class Cup:\n    def tea({comment}\n        self,\n    ):\n        '''Tea.\n        >>> Cup().tea()\n        3\n        '''\n        return 3\n"
-              p.write_text(original)
-              git('add','.')
-              git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','before')
-              def count(code):
-                  m=types.ModuleType('cup')
-                  exec(code,m.__dict__)
-                  return sum(len(t.examples) for t in doctest.DocTestFinder().find(m))
-              for edit in ['    def tea(self): return 5','    tea = property(tea)','    del tea','    tea.__doc__ = None','decorator','    other = 1']:
-                  s=original+edit+'\n' if edit!='decorator' else original.replace('    def tea','    @(lambda f: lambda self: 5)\n    def tea')
-                  p.write_text(s)
-                  git('add','.')
-                  diff=git(*BLOCK,'HEAD',git('write-tree').strip(),'--','cup.py')
-                  print('AB',repr(comment),edit,count(original),count(s),'held',_review_test(p,diff),'context', '>>>' in diff)
-              p.write_text(original)
-              git('add','.')
-          PY
+      - run: uv run pytest -q tests/e2e/test_land_repair.py -k 'among_program_code or interrupted or leaves_at_work or killed_command or can_decide or changes_the_test or skip_mark or no_fault or report_leads' --tb=short
+      - if: always()
+        run: uv run ruff check src tests && uv run mypy --strict src/constructicon
