@@ -1,0 +1,12 @@
+{
+  "1_15": [
+    [
+      "        if data.find(b\"--\" + self.boundary, data_start) == -1:",
+      "        if self.buffer.find(b\"--\" + self.boundary) == -1:"
+    ],
+    [
+      "            match = self.boundary_re.search(data, data_start)",
+      "            match = self.boundary_re.search(data)"
+    ]
+  ]
+}
