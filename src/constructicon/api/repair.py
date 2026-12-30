@@ -222,7 +222,8 @@ async def mend(
                                 + work.report + work.refusal)
         if not why and tree == authority.tree_of(base):
             why = f"the crew only took back what {work.branch} changed"
-        if why == UNCHANGED and turn and work.focus:
+        # With --fix, leaving the tree alone can mean the generated test is wrong.
+        if why == UNCHANGED and turn and work.focus and not work.test:
             # A diagnostic alone cannot reject an otherwise good repair.
             return work
         if why:
