@@ -16,6 +16,14 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Valid reclaim after repair (#693)
+
+A historical repair passed all 15 lease tests while rejecting a valid
+`RunReclaimed` transition. The added test checks that a running run stays
+running and records the next event. It fails on that repair and passes on
+`833a11ae`. The candidate stayed in a disposable repository. Five of eight
+cases ran before the stop, so unattended qualification remains open.
+
 ## Repair feedback and Windows helpers (#693)
 
 The repair crew sees changed paths and an optional diagnostic command.
