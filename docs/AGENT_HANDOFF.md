@@ -16,6 +16,23 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## Second unattended run (#693)
+
+Eight new repairs ran with the whole suite as the check. Seven landed in one
+round, and one was held for its `>>>` example. Five landings are right, one is
+incomplete, and one changes behaviour that the project's own repair keeps. All
+tests pass on that one. The target was missed, so unattended repair is not
+qualified. Somebody should read a repair before taking its landing.
+
+A display of changed program output was tried and not built. It showed seven of
+eight planted wrong repairs and the wrong landing. Four model readers refused
+seven of eight wrong repairs with it, and seven of eight without it. Blind tests
+of preserved behaviour were tried before, caught nothing, and were not built.
+
+The [rules](https://github.com/sushiHex/constructicon/issues/693#issuecomment-8233446495)
+were public before any case was chosen. The README now asks for the whole suite
+after `--`. It names `--focus` for a quick test, and the hold for `>>>` examples.
+
 ## Valid reclaim after repair (#693)
 
 A historical repair passed all 15 lease tests while rejecting a valid
