@@ -839,11 +839,11 @@ def test_a_change_in_a_test_among_program_code_is_known(shop: Shop) -> None:
                      "3", "4"),
         "a.tsx": ("const a = () =>\n  <b data-test=\"3\">tea</b>\n", "3", "4")}
     # The example text survives, but the method may no longer be discoverable.
+    before = looks["cup.py"][0].replace("  # type: ignore[misc]", "")
     for n, change in enumerate(("def tea(self): return 5", "tea = property(tea)",
                                 "del tea", "tea.__doc__ = None")):
-        before = looks["cup.py"][0]
         looks[f"binding{n}.py"] = (before, "return 4", "return 4\n    " + change)
-    looks["wrapped.py"] = (looks["cup.py"][0], "def tea(", "@wrap\n    def tea(")
+    looks["wrapped.py"] = (before, "def tea(", "@wrap\n    def tea(")
     both = looks | program
     shop.commit({name: text for name, (text, _, _) in both.items()})
     shop.commit({name: text.replace(old, new) for name, (text, old, new) in both.items()})
