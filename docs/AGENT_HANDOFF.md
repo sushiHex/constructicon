@@ -27,11 +27,10 @@ probe checks console attachment, not the user's desktop or old terminals.
 
 ## Repair review (#693)
 
-A Python function can keep its examples while its implementation changes.
-Only repair review discounts prompts in uninterrupted Git context from a
-simple function or method header through the closing docstring delimiter.
-An edited answer still calls for review. Test authoring uses the original
-classifier. This heuristic does not establish that doctests ran.
+Repair review and test authoring use the same test detector. A Python
+doctest visible in Git's function context can require review even when
+its text is unchanged. A decorator or another binding can prevent
+discovery. A diff alone cannot establish that the example still ran.
 
 ## Repair accounting (#693)
 

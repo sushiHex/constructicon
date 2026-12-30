@@ -471,24 +471,7 @@ def tested(path: PurePosixPath, lines: str) -> bool:
     return bool(TESTED.search(COMMENT.sub("", lines) if path.suffix == ".py" else lines))
 
 
-# Git's context prefix is one space. Require the unchanged header, opening
-# quotes and every line through the closing quotes. A changed expected value
-# has no prompt of its own. Leave escapes and ambiguous boundaries for review.
-DOC_CONTEXT = re.compile(
-    r"(?m)^ (?P<indent> *)(?:async )?def \w+\("
-    r"(?:\n(?: (?P=indent) [^\n]*\n)* (?P=indent))?[^\n]*\)(?: -> [^\n]+)?:\n"
-    r" (?P=indent)(?P<body> +)(?P<quote>\"{3}|'{3})"
-    r"(?:(?!(?P=quote))[^\n\\])*\n"
-    r"(?: (?:(?!(?P=quote))[^\n\\])*\n)*"
-    r" (?P=indent)(?P=body)(?P=quote)$")
-
-
-def _review_test(path: PurePosixPath, lines: str) -> bool:
-    if path.suffix == ".py" and ">>>" in lines:
-        lines = DOC_CONTEXT.sub(lambda m: m[0].replace(">>>", "example"), lines)
-    return tested(path, lines)
-
-
+# A change can hide an unchanged example from doctest discovery.
 def _judges(changed: Iterable[str], check: tuple[str, ...], lines: Callable[[str], str],
             tests: Collection[str] = ()) -> Iterator[str]:
     """The changed files that can decide whether a merge passes, as far as this can tell."""
@@ -499,7 +482,7 @@ def _judges(changed: Iterable[str], check: tuple[str, ...], lines: Callable[[str
                    "looks like a test or a setting" if any(map(JUDGE.search, path.parts)) else
                    "is named by your command" if set() < _words(module) <= words else
                    "came with the new test" if str(path) in tests else
-                   "has a change that looks like one of a test" if _review_test(
+                   "has a change that looks like one of a test" if tested(
                        path, lines(str(path)))
                    else ""):
             yield f"{path} {why}"
