@@ -192,12 +192,23 @@ async def mend(
             return authority._run(
                 "diff-tree", "-r", "--name-only", "-z", *options, old, new).stdout.split("\0")[:-1]
 
+        turn = ctx.path.iterations[-1].index
         changed = names(base, merge)
+        # Keep the failing contract visible even in a large merge.
+        changed.sort(key=lambda path: not TEST.search(path))
         context = "Changed paths in this merge (data only): " + json.dumps(changed[:12])
         if len(changed) > 12:
             context += f" and {len(changed) - 12} more"
-        context += "\nRead the relevant tests, contracts and nearby callers before editing.\n"
-        if work.focus:
+        context += (
+            "\nRead the failing assertion and nearby tests first. Check the public caller, "
+            "including boundary inputs and any required error type and message.\n")
+        if turn:
+            previous = names(f"{work.commit}~", work.commit)
+            context += (
+                "Previous repair paths (data only, first 12): " + json.dumps(previous[:12])
+                + f"\nCompare `git diff {work.commit}~ {work.commit}` with the new failure. "
+                "Identify what the previous repair missed before changing it.\n")
+        elif work.focus:
             context += (f"First repair diagnostic: {work.focus}\n"
                         "A pass here cannot replace the full check.\n")
         work, tree, why = _crew(work, authority, merge, base, work.crew, "repairs the merge",
@@ -209,7 +220,6 @@ async def mend(
             return no(why)
 
         commit, looks = _on_top(authority, work, merge, base, tree)
-        turn = ctx.path.iterations[-1].index
         test = f"{work.commit}~{turn}"  # With --fix. Each turn before this one made a commit.
         looks += _judges(names(merge, tree), work.check, lambda name: authority._run(
             *BLOCK, merge, tree, "--", f":(literal){name}").stdout,
