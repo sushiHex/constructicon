@@ -1,0 +1,120 @@
+{
+  "1_0": [
+    "src/werkzeug/exceptions.py",
+    [
+      [
+        "_default_exceptions: dict[int, type[HTTPException]] = {}",
+        "default_exceptions: dict[int, type[HTTPException]] = {}\n_default_exceptions = default_exceptions"
+      ],
+      [
+        "_default_exceptions.get(obj.code, None)",
+        "default_exceptions.get(obj.code, None)"
+      ],
+      [
+        "_default_exceptions[obj.code] = obj",
+        "default_exceptions[obj.code] = obj"
+      ],
+      [
+        "mapping = _default_exceptions",
+        "mapping = default_exceptions"
+      ]
+    ]
+  ],
+  "1_1": [
+    "src/werkzeug/routing/converters.py",
+    [
+      [
+        "        return f\"0.{'0' * (-exp - len(left))}{left}{right}\"",
+        "        sign = \"-\" if left.startswith(\"-\") else \"\"\n        left = left.removeprefix(\"-\")\n        return f\"{sign}0.{'0' * (-exp - len(left))}{left}{right}\""
+      ]
+    ]
+  ],
+  "1_2": [
+    "src/werkzeug/http.py",
+    [
+      [
+        "            except ValueError:\n                return None\n            end = None\n            last_end = -1",
+        "            except ValueError:\n                return None\n\n            if begin == 0:\n                return None\n\n            end = None\n            last_end = -1"
+      ]
+    ]
+  ],
+  "1_3": [
+    "src/werkzeug/routing/map.py",
+    [
+      [
+        "            and (self.map.subdomain_matching or self.map.host_matching)\n            and (\n                (self.map.subdomain_matching and domain_part == self.subdomain)\n                or (self.map.host_matching and host == self.server_name)\n            )",
+        "            and (\n                (not self.map.subdomain_matching and not self.map.host_matching)\n                or (self.map.subdomain_matching and domain_part == self.subdomain)\n                or (self.map.host_matching and host == self.server_name)\n            )"
+      ]
+    ]
+  ],
+  "1_4": [
+    "src/werkzeug/routing/converters.py",
+    [
+      [
+        "from urllib.parse import quote",
+        "from decimal import Decimal\nfrom urllib.parse import quote"
+      ],
+      [
+        "        super().__init__(map, min=min, max=max, signed=signed)  # type: ignore\n\n\nclass UUIDConverter",
+        "        super().__init__(map, min=min, max=max, signed=signed)  # type: ignore\n\n    def to_url(self, value: t.Any) -> str:\n        value_str = super().to_url(value)\n\n        if \"e\" in value_str:\n            value_str = format(Decimal(value_str), \"f\")\n\n            if \".\" not in value_str:\n                value_str += \".0\"\n\n        return value_str\n\n\nclass UUIDConverter"
+      ]
+    ]
+  ],
+  "1_5": [
+    "src/werkzeug/datastructures/auth.py",
+    [
+      [
+        "        \"\"\"Produce a ``WWW-Authenticate`` header value representing this data.\"\"\"\n        if self.token is not None:\n            return f\"{self.type.title()} {self.token}\"\n\n        if self.type == \"digest\":",
+        "        \"\"\"Produce a ``WWW-Authenticate`` header value representing this data.\"\"\"\n        scheme = self.type.title()\n\n        if self.token is not None:\n            return f\"{scheme} {self.token}\" if self.token else scheme\n\n        if not self.parameters:\n            return scheme\n\n        if self.type == \"digest\":"
+      ],
+      [
+        "            return f\"Digest {', '.join(items)}\"\n\n        return f\"{self.type.title()} {dump_header(self.parameters)}\"",
+        "            return f\"Digest {', '.join(items)}\"\n\n        return f\"{scheme} {dump_header(self.parameters)}\""
+      ]
+    ]
+  ],
+  "1_7": [
+    "src/werkzeug/datastructures/headers.py",
+    [
+      [
+        "        strs = []\n        for key, value in self._list:\n            strs.append(f\"{key}: {value}\")",
+        "        strs = []\n        for key, value in self:\n            strs.append(f\"{key}: {value}\")"
+      ]
+    ]
+  ],
+  "1_12": [
+    "src/werkzeug/datastructures/structures.py",
+    [
+      [
+        "        return it or raise a :exc:`ValueError` if that is not possible.  In\n        this case the function will return the default as if the value was not\n        found:",
+        "        return it or raise a :exc:`ValueError` or :exc:`TypeError` if that is\n        not possible. In that case the function returns the default as if the\n        value was not found:"
+      ],
+      [
+        "                     :class:`MultiDict`.  If a :exc:`ValueError` is raised\n                     by this callable the default value is returned.",
+        "                     :class:`MultiDict`.  If a :exc:`ValueError` or\n                     :exc:`TypeError` is raised by this callable the default\n                     value is returned."
+      ],
+      [
+        "            except ValueError:\n                rv = default",
+        "            except (ValueError, TypeError):\n                rv = default"
+      ]
+    ]
+  ],
+  "1_14": [
+    "src/werkzeug/test.py",
+    [
+      [
+        "                write_binary(encoder.send_event(Data(data=chunk, more_data=True)))\n        else:",
+        "                write_binary(encoder.send_event(Data(data=chunk, more_data=True)))\n\n            write_binary(encoder.send_event(Data(data=b\"\", more_data=False)))\n        else:"
+      ]
+    ]
+  ],
+  "1_16": [
+    "src/werkzeug/routing/map.py",
+    [
+      [
+        "        try:\n            server_name = server_name.encode(\"idna\").decode(\"ascii\")\n        except UnicodeError as e:\n            raise BadHost() from e",
+        "        host, sep, port = server_name.rpartition(\":\")\n\n        # A colon inside an IPv6 address is not a port separator.\n        if not sep or (\":\" in host and not host.endswith(\"]\")):\n            host, sep, port = server_name, \"\", \"\"\n\n        try:\n            host = host.encode(\"idna\").decode(\"ascii\")\n        except UnicodeError as e:\n            raise BadHost() from e\n\n        server_name = f\"{host}{sep}{port}\""
+      ]
+    ]
+  ]
+}
