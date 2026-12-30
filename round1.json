@@ -1,0 +1,82 @@
+{
+  "1_0": [
+    [
+      "_default_exceptions:",
+      "default_exceptions:"
+    ],
+    [
+      "_default_exceptions.get",
+      "default_exceptions.get"
+    ],
+    [
+      "_default_exceptions[obj.code]",
+      "default_exceptions[obj.code]"
+    ],
+    [
+      "mapping = _default_exceptions",
+      "mapping = default_exceptions"
+    ]
+  ],
+  "1_1": [
+    [
+      "        return f\"0.{'0' * (-exp - len(left))}{left}{right}\"",
+      "        sign = \"-\" if left.startswith(\"-\") else \"\"\n        left = left.removeprefix(\"-\")\n        return f\"{sign}0.{'0' * (-exp - len(left))}{left}{right}\""
+    ]
+  ],
+  "1_2": [
+    [
+      "                begin = _plain_int(item)\n            except ValueError:\n                return None\n            end = None",
+      "                begin = _plain_int(item)\n            except ValueError:\n                return None\n            if begin == 0:\n                return None\n            end = None"
+    ]
+  ],
+  "1_3": [
+    [
+      "            and (self.map.subdomain_matching or self.map.host_matching)\n            and (\n                (self.map.subdomain_matching and domain_part == self.subdomain)",
+      "            and (\n                (not self.map.subdomain_matching and not self.map.host_matching)\n                or (self.map.subdomain_matching and domain_part == self.subdomain)"
+    ]
+  ],
+  "1_4": [
+    [
+      "import uuid\nfrom urllib.parse import quote",
+      "import uuid\nfrom decimal import Decimal\nfrom urllib.parse import quote"
+    ],
+    [
+      "\n\nclass UUIDConverter",
+      "\n\n    def to_url(self, value: t.Any) -> str:\n        value_str = super().to_url(value)\n\n        if \"e\" in value_str:\n            value_str = format(Decimal(value_str), \"f\")\n\n            if \".\" not in value_str:\n                value_str += \".0\"\n\n        return value_str\n\n\nclass UUIDConverter"
+    ]
+  ],
+  "1_5": [
+    [
+      "        \"\"\"Produce a ``WWW-Authenticate`` header value representing this data.\"\"\"\n        if self.token is not None:\n            return f\"{self.type.title()} {self.token}\"\n\n        if self.type == \"digest\":",
+      "        \"\"\"Produce a ``WWW-Authenticate`` header value representing this data.\"\"\"\n        scheme = self.type.title()\n\n        if self.token is not None:\n            return f\"{scheme} {self.token}\" if self.token else scheme\n\n        if not self.parameters:\n            return scheme\n\n        if self.type == \"digest\":"
+    ],
+    [
+      "            return f\"Digest {', '.join(items)}\"\n\n        return f\"{self.type.title()} {dump_header(self.parameters)}\"",
+      "            return f\"Digest {', '.join(items)}\"\n\n        return f\"{scheme} {dump_header(self.parameters)}\""
+    ]
+  ],
+  "1_7": [
+    [
+      "        \"\"\"Returns formatted headers suitable for HTTP transmission.\"\"\"\n        strs = []\n        for key, value in self._list:",
+      "        \"\"\"Returns formatted headers suitable for HTTP transmission.\"\"\"\n        strs = []\n        for key, value in self:"
+    ]
+  ],
+  "1_12": [
+    [
+      "            except ValueError:\n                rv = default",
+      "            except (ValueError, TypeError):\n                rv = default"
+    ]
+  ],
+  "1_14": [
+    [
+      "                chunk = reader(16384)\n\n                if not chunk:\n                    break",
+      "                chunk = reader(16384)\n\n                if not chunk:\n                    write_binary(encoder.send_event(Data(data=b\"\", more_data=False)))\n                    break"
+    ]
+  ],
+  "1_16": [
+    [
+      "        try:\n            server_name = server_name.encode(\"idna\").decode(\"ascii\")\n        except UnicodeError as e:\n            raise BadHost() from e\n\n        return MapAdapter(\n            self,\n            server_name,",
+      "        host, sep, port = server_name.partition(\":\")\n\n        try:\n            host = host.encode(\"idna\").decode(\"ascii\")\n        except UnicodeError as e:\n            raise BadHost() from e\n\n        return MapAdapter(\n            self,\n            f\"{host}{sep}{port}\","
+    ]
+  ]
+}
