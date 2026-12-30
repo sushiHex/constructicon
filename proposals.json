@@ -1,0 +1,120 @@
+{
+  "0_0": [
+    "src/click/core.py",
+    [
+      [
+        "        if self.show_envvar and self.envvar is not None:\n            result += f\" (env var: '{self.envvar}')\"",
+        "        if self.show_envvar and self.envvar:\n            envvars = (self.envvar,) if isinstance(self.envvar, str) else self.envvar\n            hint = \", \".join(f\"'{name}'\" for name in envvars)\n            result += f\" (env var: {hint})\""
+      ],
+      [
+        "            if envvar is not None:\n                if isinstance(envvar, str):\n                    extra[\"envvars\"]",
+        "            if envvar:\n                if isinstance(envvar, str):\n                    extra[\"envvars\"]"
+      ]
+    ]
+  ],
+  "0_1": [
+    "src/click/_utils.py",
+    [
+      [
+        "    UNSET = object()\n    FLAG_NEEDS_VALUE = object()",
+        "    UNSET = object()\n    FLAG_NEEDS_VALUE = object()\n\n    def __reduce_ex__(self, protocol: int) -> tuple[t.Any, tuple[type[Sentinel], str]]:\n        return getattr, (type(self), self.name)"
+      ]
+    ]
+  ],
+  "0_2": [
+    "src/click/termui.py",
+    [
+      [
+        "from ._compat import isatty\n",
+        "from . import _compat\nfrom ._compat import isatty\n"
+      ],
+      [
+        "    if err:\n        with redirect_stdout(sys.stderr):\n            return func(text)\n    return func(text)",
+        "    stream = sys.stderr if err else sys.stdout\n    if _compat.should_strip_ansi(stream, resolve_color_default(None)):\n        text = strip_ansi(text)\n\n    if err:\n        with redirect_stdout(stream):\n            return func(text)\n    return func(text)"
+      ]
+    ]
+  ],
+  "0_3": [
+    "src/click/core.py",
+    [
+      [
+        "        if not var:\n            var = self.name.upper()\n        if self.deprecated:",
+        "        if not var:\n            var = self.name.upper()\n        elif (\n            not self.required\n            and isinstance(self.type, types.Choice)\n            and var.startswith(\"[\")\n            and var.endswith(\"]\")\n        ):\n            var = var[1:-1]\n        if self.deprecated:"
+      ]
+    ]
+  ],
+  "0_6": [
+    "src/click/shell_completion.py",
+    [
+      [
+        "    for completion in $response;\n        set -l metadata (string split \\n $completion);",
+        "    set -l index 1;\n    while set -q response[$index];\n        set -l last (math $index + 2);\n        set -l metadata $response[$index..$last];\n        set index (math $last + 1);"
+      ],
+      [
+        "                echo $metadata[2]\\t$metadata[3];",
+        "                printf '%%s\\\\t%%s\\\\n' \"$metadata[2]\" \"$metadata[3]\";"
+      ],
+      [
+        "        # The fish completion script splits each response line on literal\n        # newlines, so any newline in the value or help would corrupt the\n        # frame. Replace them with the two-character escape \"\\n\" so the text\n        # round-trips through fish without breaking the format. The \"_\"\n        # sentinel for missing help mirrors :class:`ZshComplete`.",
+        "        # Fish reads the response in groups of three lines. Escape newlines\n        # within fields so each field occupies one line. The \"_\" sentinel\n        # for missing help mirrors :class:`ZshComplete`."
+      ]
+    ]
+  ],
+  "0_8": [
+    "src/click/utils.py",
+    [
+      [
+        "    if nl:\n        out = out or \"\"\n        if isinstance(out, str):\n            out += \"\\n\"\n        else:\n            out += b\"\\n\"",
+        "    if nl:\n        if isinstance(out, (bytes, bytearray)):\n            out = out + b\"\\n\"\n        else:\n            out = (out or \"\") + \"\\n\""
+      ]
+    ]
+  ],
+  "0_10": [
+    "src/click/formatting.py",
+    [
+      [
+        "        usage_prefix = f\"{prefix:>{self.current_indent}}{prog} \"\n        text_width = self.width - self.current_indent",
+        "        usage_prefix = f\"{' ' * self.current_indent}{prefix}{prog}\"\n        if not args.strip():\n            self.write(f\"{usage_prefix}\\n\")\n            return\n\n        text_width = self.width\n        usage_prefix += \" \""
+      ],
+      [
+        "            self.write(usage_prefix)\n            self.write(\"\\n\")\n            indent = \" \" * (max(self.current_indent, term_len(prefix)) + 4)",
+        "            self.write(usage_prefix.removesuffix(\" \"))\n            self.write(\"\\n\")\n            indent = \" \" * (self.current_indent + term_len(prefix) + 4)"
+      ]
+    ]
+  ],
+  "0_11": [
+    "src/click/termui.py",
+    [
+      [
+        "            if hide_input:\n                echo(_(\"Error: The value you entered was invalid.\"), err=err)\n            else:\n                echo(_(\"Error: {e.message}\").format(e=e), err=err)",
+        "            message = e.message\n            if hide_input and value:\n                message = message.replace(repr(value), _(\"the entered value\"))\n                if str(value) in message:\n                    message = _(\"The value you entered was invalid.\")\n            echo(_(\"Error: {message}\").format(message=message), err=err)"
+      ]
+    ]
+  ],
+  "0_16": [
+    "src/click/shell_completion.py",
+    [
+      [
+        "        incomplete = os.environ[\"COMP_CWORD\"]\n        args = cwords[1:]",
+        "        current_word = os.environ[\"COMP_CWORD\"]\n        incomplete = next(iter(split_arg_string(current_word)), \"\")\n        args = cwords[1:]"
+      ],
+      [
+        "        if incomplete and args and args[-1] == incomplete:",
+        "        if current_word and args and args[-1] == incomplete:"
+      ]
+    ]
+  ],
+  "0_17": [
+    "src/click/termui.py",
+    [
+      [
+        "            echo(text.rstrip(\" \"), nl=False, err=err)\n            # Echo a space to stdout to work around an issue where\n            # readline causes backspace to clear the whole line.\n            return f(\" \")",
+        "            echo(text.removesuffix(\" \"), nl=False, err=err)\n            # Let readline print the final space when the prompt has one.\n            return f(\" \" if text.endswith(\" \") else \"\")"
+      ],
+      [
+        "            echo(prompt.rstrip(\" \"), nl=False, err=err)\n            # Echo a space to stdout to work around an issue where\n            # readline causes backspace to clear the whole line.\n            value = visible_prompt_func(\" \").lower().strip()",
+        "            echo(prompt.removesuffix(\" \"), nl=False, err=err)\n            # Let readline print the final space when the prompt has one.\n            space = \" \" if prompt.endswith(\" \") else \"\"\n            value = visible_prompt_func(space).lower().strip()"
+      ]
+    ]
+  ]
+}
