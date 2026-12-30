@@ -255,6 +255,22 @@ def test_running_transition_fences_event_kind_against_actual_source(journal: Sql
     assert [(event.seq, event.kind) for event in journal.events(RUN)] == [(1, "RunStarted")]
 
 
+def test_running_run_can_be_reclaimed(journal: SqliteJournal) -> None:
+    make_run(journal)
+    lease = start_test_run(journal, RUN, owner_id="worker-a", ttl_s=LEASE_TTL_S)
+
+    journal.transition_run(
+        lease, expected=frozenset({RunStatus.RUNNING}),
+        target=RunStatus.RUNNING, event_kind="RunReclaimed",
+    )
+
+    state = journal.run_state(RUN)
+    assert state is not None and state.status is RunStatus.RUNNING
+    assert [(event.seq, event.kind) for event in journal.events(RUN)] == [
+        (1, "RunStarted"), (2, "RunReclaimed"),
+    ]
+
+
 def test_create_run_is_write_once(journal: SqliteJournal) -> None:
     make_run(journal)
     make_run(journal)  # identical repetition is idempotent
