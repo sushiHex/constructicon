@@ -1,0 +1,12 @@
+{
+  "0_2": [
+    [
+      "from ._compat import isatty\nfrom ._compat import should_strip_ansi\nfrom ._compat import strip_ansi",
+      "from . import _compat\nfrom ._compat import isatty\nfrom ._compat import strip_ansi"
+    ],
+    [
+      "    if should_strip_ansi(stream, color=resolve_color_default()):",
+      "    if _compat.should_strip_ansi(stream, color=resolve_color_default()):"
+    ]
+  ]
+}
