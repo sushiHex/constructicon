@@ -1,0 +1,36 @@
+{
+  "0_8": [
+    [
+      "    if nl:\n        out = out or \"\"\n        if isinstance(out, str):\n            out += \"\\n\"\n        else:\n            out += b\"\\n\"",
+      "    if nl:\n        if out is None:\n            out = \"\"\n\n        if isinstance(out, str):\n            out += \"\\n\"\n        else:\n            out = out + b\"\\n\""
+    ]
+  ],
+  "0_10": [
+    [
+      "        usage_prefix = f\"{prefix:>{self.current_indent}}{prog} \"\n        text_width = self.width - self.current_indent",
+      "        usage_prefix = f\"{prefix:>{self.current_indent}}{prog}\"\n\n        if not args:\n            self.write(f\"{usage_prefix}\\n\")\n            return\n\n        usage_prefix += \" \"\n        text_width = self.width - self.current_indent"
+    ]
+  ],
+  "0_11": [
+    [
+      "        except UsageError as e:\n            if hide_input:\n                echo(_(\"Error: The value you entered was invalid.\"), err=err)\n            else:\n                echo(_(\"Error: {e.message}\").format(e=e), err=err)\n            continue",
+      "        except UsageError as e:\n            message = e.message\n\n            if hide_input and isinstance(value, str) and value:\n                message = message.replace(repr(value), repr(\"***\"))\n\n                if value in message:\n                    message = _(\"The value you entered was invalid.\")\n            elif hide_input and not isinstance(value, str):\n                message = _(\"The value you entered was invalid.\")\n\n            echo(_(\"Error: {message}\").format(message=message), err=err)\n            continue"
+    ]
+  ],
+  "0_16": [
+    [
+      "        cwords = split_arg_string(os.environ[\"COMP_WORDS\"])\n        incomplete = os.environ[\"COMP_CWORD\"]\n        args = cwords[1:]\n\n        # Fish stores the partial word in both COMP_WORDS and\n        # COMP_CWORD, remove it from complete args.\n        if incomplete and args and args[-1] == incomplete:",
+      "        cwords = split_arg_string(os.environ[\"COMP_WORDS\"])\n        cword = os.environ[\"COMP_CWORD\"]\n        partial = split_arg_string(cword)\n        incomplete = partial[0] if partial else \"\"\n        args = cwords[1:]\n\n        # Fish stores the partial word in both COMP_WORDS and COMP_CWORD.\n        # Compare the parsed words, including an explicitly quoted empty word.\n        if cword and args and args[-1] == incomplete:"
+    ]
+  ],
+  "0_17": [
+    [
+      "            echo(text.rstrip(\" \"), nl=False, err=err)\n            # Echo a space to stdout to work around an issue where\n            # readline causes backspace to clear the whole line.\n            return f(\" \")",
+      "            echo(text[:-1], nl=False, err=err)\n            # Pass the last character to the input function so readline\n            # doesn't clear the whole line when backspace is pressed.\n            return f(text[-1:])"
+    ],
+    [
+      "            echo(prompt.rstrip(\" \"), nl=False, err=err)\n            # Echo a space to stdout to work around an issue where\n            # readline causes backspace to clear the whole line.\n            value = visible_prompt_func(\" \").lower().strip()",
+      "            echo(prompt[:-1], nl=False, err=err)\n            # Pass the last character to the input function so readline\n            # doesn't clear the whole line when backspace is pressed.\n            value = visible_prompt_func(prompt[-1:]).lower().strip()"
+    ]
+  ]
+}
