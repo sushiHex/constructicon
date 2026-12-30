@@ -1,0 +1,50 @@
+{
+  "1_8": [
+    [
+      "    s_maxage = cache_control_property(\"s-maxage\", None, int)",
+      "    s_maxage = cache_control_property(\"s-maxage\", None, int)\n    stale_while_revalidate = cache_control_property(\"stale-while-revalidate\", None, int)\n    stale_if_error = cache_control_property(\"stale-if-error\", None, int)"
+    ]
+  ],
+  "1_10": [
+    [
+      "        \\d+.\\d+|\n        \\d+.|\n        \\d+|",
+      "        \\d+\\.\\d+|\n        \\d+\\.|\n        \\d+|"
+    ],
+    [
+      "    )\\s*,\n    \"\"\",",
+      "    )\\s*,\\s*\n    \"\"\","
+    ],
+    [
+      "    argstr += \",\"\n    args = []\n    kwargs = {}\n\n    for item in _converter_args_re.finditer(argstr):\n        value = item.group(\"stringval\")",
+      "    argstr = argstr.strip()\n\n    if argstr and not argstr.endswith(\",\"):\n        argstr += \",\"\n\n    args = []\n    kwargs = {}\n    pos = 0\n\n    while pos < len(argstr):\n        item = _converter_args_re.match(argstr, pos)\n\n        if item is None:\n            raise ValueError(f\"Cannot parse converter arguments: {argstr[pos:]!r}\")\n\n        pos = item.end()\n        value = item.group(\"stringval\")"
+    ]
+  ],
+  "1_11": [
+    [
+      "    samesite: str | None = None,\n) -> str:\n    \"\"\"Create a Set-Cookie header",
+      "    samesite: str | None = None,\n    partitioned: bool = False,\n) -> str:\n    \"\"\"Create a Set-Cookie header"
+    ],
+    [
+      "        only be attached to requests if those requests are same-site.\n\n    .. _`cookie`:",
+      "        only be attached to requests if those requests are same-site.\n    :param partitioned: Whether the cookie should be partitioned by the\n        top-level site. This also enables ``secure``.\n\n    .. _`cookie`:"
+    ],
+    [
+      "        (\"Secure\", secure),\n        (\"HttpOnly\", httponly),\n        (\"Path\", path),\n        (\"SameSite\", samesite),",
+      "        (\"Secure\", secure or partitioned),\n        (\"HttpOnly\", httponly),\n        (\"Path\", path),\n        (\"SameSite\", samesite),\n        (\"Partitioned\", partitioned),"
+    ]
+  ],
+  "1_15": [
+    [
+      "        if self.buffer.find(b\"--\" + self.boundary) == -1:",
+      "        if data.find(b\"--\" + self.boundary, data_start) == -1:"
+    ],
+    [
+      "            data_end = del_index = self.last_newline(data[data_start:])\n            more_data = True\n        else:\n            match = self.boundary_re.search(data)",
+      "            data_end = del_index = data_start + self.last_newline(data[data_start:])\n            more_data = True\n        else:\n            match = self.boundary_re.search(data, data_start)"
+    ],
+    [
+      "            else:\n                data_end = del_index = self.last_newline(data[data_start:])\n            more_data = match is None",
+      "            else:\n                data_end = del_index = data_start + self.last_newline(data[data_start:])\n            more_data = match is None"
+    ]
+  ]
+}
