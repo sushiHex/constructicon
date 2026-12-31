@@ -208,9 +208,11 @@ result.
 
 To let an agent repair a refused branch, name its command line, the crew:
 `constructicon-land my-branch --repair "claude -p --permission-mode acceptEdits" -- pytest`.
-For slow suites, add `--focus "pytest -q tests/test_prices.py"` before `--`. The first
-repair runs that diagnostic in a separate checkout. A failure goes straight to the second
-crew. Otherwise the full check runs. The last attempt always needs the full check to land.
+Put your whole suite after `--`, because a repair can break what no test there covers, and land.
+When it is slow, do not name fewer tests there. `--focus "pytest -q tests/test_prices.py"` before
+`--` can save one run of it. The first repair runs that diagnostic in a separate checkout. A
+failure goes straight to the second crew. Otherwise the full check runs. The last attempt always
+needs the full check to land.
 Use shell-style quoting inside the option on all platforms. No shell expands the arguments.
 The page lists crew-reported costs for each call in a multi-call
 repair. Missing amounts stay unknown even when another call reported a price.
@@ -221,7 +223,8 @@ and lands when your command passes on it. If that is refused, a second crew trie
 Your branches, folder and environment stay as they are. Only an old `my-branch-repair` goes away,
 if your branch, `main` or a landing has all of it. A conflict starts no crew. When the crew
 changed a test, a setting or another file that is not program code, or a test inside a program
-file, nothing lands until a person has looked at it. These rules know tests by common names and
+file, nothing lands until a person has looked at it. A change in a function or class with a `>>>`
+example usually counts as one of a test. These rules know tests by common names and
 words. They catch mistakes, and not an agent that wants to cheat. `main` does not move until its
 owner takes the landing. A pass does not prove that the repair is in the right place: look at it
 before you take it. The crew runs as you, **with no sandbox**. What it started stops when it ends,
