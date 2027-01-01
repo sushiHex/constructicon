@@ -126,7 +126,7 @@ class Which:
 
 
 class NoInstall(Unprovable):
-    """What the merge declares cannot be installed. The author of a branch can repair it."""
+    """What the merge needs cannot be installed. The author of a branch can repair it."""
 
 
 def maker(argv: tuple[str, ...], python: Path | None, merge: Path, *,
@@ -263,6 +263,7 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
         members = _members((merge / "uv.lock").read_text("utf-8", "replace"))
         every = bool(alone) and any(all_of and all_of.keys() <= own for all_of in (
             members, *(_members(read("uv.lock")) for read in older)))
+        of_root = {*now}  # "uv pip install" reads only the project at the top.
         for at in map(merge.joinpath, members.values() if every else ()):
             now.update((place, names | now.get(place, set())) for place, names in _places(
                 [], at).items() if place[0] == "--extra")
@@ -272,6 +273,8 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
             *["--all-packages"] * every, UV_PROJECT_ENVIRONMENT=str(folder)))
         if words := [word for place in places if place[0] == "-r" for word in place]:
             install(*words)
+        words = [word for place in dict.fromkeys((_OWN, *places)) if place in of_root
+                 for word in place]
     else:
         # As "python -m venv" makes it, unless the developer's was made without pip.
         run("venv", "-q", *["--seed"] * (not chosen_python or "pip" in has), *pin, str(folder))
@@ -293,9 +296,10 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
                          for word in words]
             elif extras and _OWN[1] not in words:
                 words += _OWN
+            words += [word for place in places if not projects or place[0] != "--extra"
+                      for word in place]
             ran.clear()
-            install(*words, *(word for place in places if not projects or place[0] != "--extra"
-                              for word in place))
+            install(*words)
     after = _describe(made, merge)
     ever = set[str]().union(*asked.values(), *now.values())
     for program, version in programs.items():
@@ -307,7 +311,7 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     now_has = {name: _need(name, dist) for dist in after["found"]
                for name in [_normal(dist["name"])]}
     if yours := [need for name, was, need in which.yours if now_has.get(name, "") == was]:
-        install(*yours)
+        install(*words, *yours)  # The merge can declare that it does not go with one of them.
         after = _describe(made, merge)
     _take_notes(made, after["packages"], merge, read_only=False)
     has = {*declared, "pip", "setuptools", "wheel", *(

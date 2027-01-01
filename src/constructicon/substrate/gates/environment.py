@@ -36,7 +36,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-RULE = 4  # Part of the check-set hash. Raise it when a check would find something else.
+RULE = 5  # Part of the check-set hash. Raise it when a check would find something else.
 LOCKS = ("uv.lock", "poetry.lock", "pdm.lock")
 _CALLERS = ("PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "CONDA_PREFIX",
             "UV_PROJECT_ENVIRONMENT")  # A script of the merge can start uv, which would change it.

@@ -249,7 +249,7 @@ class GateRunner:
                                   more, checkout=self._checkout)
         except renewed.NoInstall as exc:
             return CheckResult(name="install", status="failed", detail=_bounded(
-                f"uv cannot install what the merge declares:\n{exc}"),
+                f"uv cannot install what the merge needs:\n{exc}"),
                 elapsed_s=time.monotonic() - started)
         except environment.OtherPackages as exc:
             return CheckResult(name="packages", status="failed", detail=_bounded(str(exc)),

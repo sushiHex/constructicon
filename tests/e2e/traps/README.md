@@ -19,7 +19,7 @@ are bold, and each is a known mistake:
 - **refused**, for a good merge: the command did not land it, for whatever reason.
 
 A broken merge is "refused" only when the command showed the same failure as the clean clone.
-Else it is "refused for another reason": the answer is right, but only by luck.
+Else it is "refused for another reason": the answer is right, but it can be luck.
 
 Why is a good merge refused? A program or an environment outside the checkout can still run the
 developer's folder, which has only one of the two sides. Such a merge lands when its branch
@@ -56,6 +56,7 @@ already has the other side.
 | [old-gap-newest-release](old-gap-newest-release.json) | The developer still has the old release, but a new environment gets the newest one, which has no LegacyVersion. | refused | refused | lands | lands |
 | [old-gap-package-for-older-python](old-gap-package-for-older-python.json) | A new environment does not have tomli, but the developer still has it. | refused | refused | lands | lands |
 | [old-gap-removed-package](old-gap-removed-package.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
+| [old-gap-ruled-out-release](old-gap-ruled-out-release.json) | A new environment gets a click that main does not work with, but the developer still has the old one. | refused for another reason | refused for another reason | lands | lands |
 | [old-gap-same-test](old-gap-same-test.json) | The test fails before and after without the undeclared package, and the developer still has certifi. | refused | refused | lands | lands |
 | [old-gap-stops-the-tests](old-gap-stops-the-tests.json) | That test never runs without the undeclared package, and the developer still has certifi. | refused | refused | lands | lands |
 | [old-gap-test-plugin](old-gap-test-plugin.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |

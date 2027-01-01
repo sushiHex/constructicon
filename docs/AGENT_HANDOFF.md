@@ -16,6 +16,16 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## A lent package has to fit what the merge declares (#693)
+
+When `main` fails in a new environment and passes with a caller's old package, the merge gets
+that package too. Before, it replaced what the merge's own files declare. So a branch that only
+raised `pp>=1` to `pp>=4` landed after a run with pp 3, and every new clone failed. Now uv
+resolves what is lent together with what the merge declares, and refuses what does not fit.
+The price: when `main` itself pins the release that it fails with, nothing is lent any more,
+and merges there are refused. Not solved: in a uv workspace, what a project declares does not
+count for this when the one at the top does not need that project.
+
 ## Second unattended run (#693)
 
 Eight new repairs ran on `833a11ae` with the whole suite as the check. Seven
