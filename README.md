@@ -164,7 +164,7 @@ project:
 When your branch is committed and ready, run: constructicon-land <your branch> -- pytest
 Exit code 0: it landed, and you are done. Do not merge into main or move it.
 Exit code 1, and the last line starts with "To go on": it did not land. Do what that line says.
-Any other end: nothing was decided. If your command was right, stop and report the output.
+Any other end says nothing about your branch. If your command was right, stop and report the output.
 ```
 
 Several agents can run it at the same time, each in its own worktree. They wait for

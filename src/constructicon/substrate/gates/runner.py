@@ -713,8 +713,8 @@ def _about(made: environment.GateEnvironment) -> str:
 
 def _differs(has: Mapping[str, str] | None, named: Mapping[str, str],
              loaded: Mapping[str, str]) -> str:
-    """What a run ``loaded`` that a new environment does not have, or not in the same version. An
-    address is not shown, because it can be private."""
+    """What a run ``loaded`` that the merge's environment does not have, or not in the same
+    version. An address is not shown, because it can be private."""
     if has is None:
         return ""
     gone = ", ".join(sorted(loaded.keys() - has.keys()))
@@ -722,12 +722,13 @@ def _differs(has: Mapping[str, str] | None, named: Mapping[str, str],
     words = []
     for name in sorted(others & named.keys())[:20]:  # The note says more after them.
         (new, _, version), (own, _, yours) = (each[name].partition("==") for each in (has, loaded))
-        words.append(f"{name} {version} (yours: {yours})" if new == own == name else
+        words.append(f"{name} {version} (yours: {yours})" if new == own == name
+                     and re.fullmatch(r"[\w.!+-]+", version + yours) else
                      f"{name} (not the same as yours)")
     if rest := len(others) - len(words):
         words.append(f"{'and ' * bool(words)}{rest}{' more' * bool(words)} not the same as yours")
     parts = [*filter(None, (gone and f"no {gone}", ", ".join(words)))]
-    return (" Of the packages that this run loaded, the new environment has "
+    return (" Of your packages that it loaded, the new environment of the merge has "
             f"{'. It has '.join(parts)}.") if parts else ""
 
 

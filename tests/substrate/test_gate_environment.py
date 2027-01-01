@@ -675,6 +675,7 @@ def test_a_merge_gets_no_package_that_the_commit_before_does_not_need(
     # An address can have a password in it.
     ("one==1, two @ https://a.test/two==1", "one @ file:///a/one, two==1, cup @ https://a.test/cup",
      "one, two, cup", "no cup. It has one (not the same as yours), two (not the same as yours)."),
+    ("one==1", "one==C:/a", "one", "one (not the same as yours)."),  # So can a broken version.
     (None, "scipy==1", "scipy", ""),  # It could not be made.
     ("scipy==1", "", "", ""),
     ("scipy==1, six==1", "scipy==1", "scipy", ""),
@@ -692,7 +693,7 @@ def test_a_refusal_says_what_the_new_environment_lacks(
 
     mine = needs(loaded)
     used = {name: need for name, need in mine.items() if name in named.split(", ")}, mine
-    says = says and f" Of the packages that this run loaded, the new environment has {says}"
+    says = says and f" Of your packages that it loaded, the new environment of the merge has {says}"
     _, about = GateRunner._with_yours(
         cast(Any, None), said(False, None if has is None else needs(has)), cast(Any, None),
         lambda which: said(False, {}) if which else said(own_passes, {}, used), "abc", True)
