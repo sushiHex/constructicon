@@ -263,7 +263,7 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     def install_own(*options: str) -> None:
         """What the merge itself declares. uv changes only what does not fit that."""
         if locked:
-            _sync(merge, lambda: run("sync", "-q", *options, *pin, *(
+            _sync(merge, lambda: run("sync", "-q", *options, *(
                 word for place in places if place[0] != "-r" for word in place),
                 *["--all-packages"] * every, UV_PROJECT_ENVIRONMENT=str(folder)))
         if words:
@@ -282,7 +282,7 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
                 [], at).items() if place[0] == "--extra")
         places = chosen(now)
         words = [word for place in places if place[0] == "-r" for word in place]
-        install_own()
+        install_own(*pin)
     else:
         # As "python -m venv" makes it, unless the developer's was made without pip.
         run("venv", "-q", *["--seed"] * (not chosen_python or "pip" in has), *pin, str(folder))
@@ -321,7 +321,8 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
         install(*yours)
         after = _describe(made, merge)
     if yours and which.declares:
-        install_own("--inexact")  # It keeps what the lock file does not name.
+        # It keeps what the lock file does not name. With the other Python uv can begin anew.
+        install_own("--inexact", "--python", str(made))
         lent, after = after["found"], _describe(made, merge)
         out = {_normal(dist["name"]) for dist in lent if dist not in after["found"]}
         fit = tuple(each for each in which.yours if each[0] not in out)
