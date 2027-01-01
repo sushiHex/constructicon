@@ -128,8 +128,8 @@ When you do not want that, start the command with the path of your own Python, a
 If that commit fails too, and passes with your own packages, your project can need something that
 its files do not declare. Then the command runs on it a few more times, for up to an hour, to find
 which of your packages it needs. The merge gets these, with what they need themselves, and no
-others. The answer names them. What the merge itself installs comes first. When the merge still
-fails, it is refused. Declare them, and a new clone has them too.
+others. None of them replaces what the merge itself installs. The answer names them. When the merge
+still fails, it is refused. Declare them, and a new clone has them too.
 
 A test can skip itself where a package is not there. So when a merge passes, but you can have
 installed an extra, a group or a requirements file that the new environment does not have, the
