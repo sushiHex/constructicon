@@ -1102,12 +1102,17 @@ def _lines(entries: list[Entry]) -> Iterator[str]:
 def _tested(repo: Path, target: str, tip: str, proofs: Mapping[str, tuple[str, ...]],
             waits: bool) -> None:
     """Say what was tested of each commit that a branch got since the first one with files that
-    were."""
+    were, and of a tested one with which command: a proof can be of a lint alone."""
     trees = {proof[3] for proof in proofs.values()}
-    rows = [("tested" if commit in proofs else "same files" if tree in trees else "no proof",
-             commit, subject) for tree, commit, subject in (line.split(" ", 2) for line in _git(
-                 repo, "rev-list", "--first-parent", "--reverse", "--no-commit-header",
-                 "--format=%T %H %s", tip).split("\n"))]
+
+    def row(tree: str, commit: str, subject: str) -> tuple[str, str, str]:
+        if commit in proofs:
+            return "tested", commit, proofs[commit][2]
+        return "same files" if tree in trees else "no proof", commit, subject
+
+    rows = [row(*line.split(" ", 2)) for line in _git(
+        repo, "rev-list", "--first-parent", "--reverse", "--no-commit-header",
+        "--format=%T %H %s", tip).split("\n")]
     rows = [*itertools.dropwhile(lambda row: row[0] == "no proof", rows)]
     name, fetched = short_name(target), ", as last fetched" * target.startswith(REMOTE)
     if not rows:
@@ -1121,8 +1126,8 @@ def _tested(repo: Path, target: str, tip: str, proofs: Mapping[str, tuple[str, .
           f"{count['same files']}. No proof: {count['no proof']}.")
     if len(rows) > NEWEST:
         print(f"    {len(rows) - NEWEST} older, and then:")
-    for said, commit, subject in rows[-NEWEST:]:
-        _row(f"    {commit[:12]}  {said:<10}  {subject}")
+    for said, commit, what in rows[-NEWEST:]:
+        _row(f"    {commit[:12]}  {said:<10}  {what}")
 
 
 def _list() -> int:
