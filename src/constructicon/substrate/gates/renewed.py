@@ -123,6 +123,9 @@ class Which:
     # Packages in the developer's version. Before each is what a new environment of the commit
     # before the merge has instead. When that of the merge has another one, the merge says which.
     yours: tuple[tuple[str, str, str], ...] = ()
+    # Whether these fit what the commit before declares. Then the merge gets only those that fit
+    # what it declares too.
+    fits: bool = False
 
 
 class NoInstall(Unprovable):
@@ -263,15 +266,20 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
         members = _members((merge / "uv.lock").read_text("utf-8", "replace"))
         every = bool(alone) and any(all_of and all_of.keys() <= own for all_of in (
             members, *(_members(read("uv.lock")) for read in older)))
-        for at in map(merge.joinpath, members.values() if every else ()):
-            now.update((place, names | now.get(place, set())) for place, names in _places(
-                [], at).items() if place[0] == "--extra")
+        ours = tuple(now)
+        offers = {at: {place: names for place, names in _places([], merge / at).items()
+                       if place[0] == "--extra"} for at in (members.values() if every else ())}
+        for offered in offers.values():
+            now.update((place, names | now.get(place, set())) for place, names in offered.items())
         places = chosen(now)
         _sync(merge, lambda: run("sync", "-q", *pin, *(
             word for place in places if place[0] != "-r" for word in place),
             *["--all-packages"] * every, UV_PROJECT_ENVIRONMENT=str(folder)))
         if words := [word for place in places if place[0] == "-r" for word in place]:
             install(*words)
+        words = [word for place in ours if place == _OWN or place in places for word in place]
+        for member, offered in offers.items():  # "-r" does not know that they are a workspace.
+            words += ["-e", f"./{member}[{','.join(name for _, name in offered.keys() & places)}]"]
     else:
         # As "python -m venv" makes it, unless the developer's was made without pip.
         run("venv", "-q", *["--seed"] * (not chosen_python or "pip" in has), *pin, str(folder))
@@ -294,8 +302,9 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
             elif extras and _OWN[1] not in words:
                 words += _OWN
             ran.clear()
-            install(*words, *(word for place in places if not projects or place[0] != "--extra"
-                              for word in place))
+            words += [word for place in places if not projects or place[0] != "--extra"
+                      for word in place]
+            install(*words)
     after = _describe(made, merge)
     ever = set[str]().union(*asked.values(), *now.values())
     for program, version in programs.items():
@@ -306,8 +315,24 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     after = _describe(made, merge)
     now_has = {name: _need(name, dist) for dist in after["found"]
                for name in [_normal(dist["name"])]}
-    if yours := [need for name, was, need in which.yours if now_has.get(name, "") == was]:
-        install(*yours)
+    yours = [need for name, was, need in which.yours if now_has.get(name, "") == was]
+
+    def fit(needs: list[str]) -> bool:
+        """Whether uv could install these together with what the merge declares."""
+        try:
+            _must([uv, "pip", "install", "--dry-run", "--python", str(made), *words, *needs],
+                  merge, env)
+        except NoInstall:
+            return False
+        return True
+
+    fits, lent = not yours or fit(yours), yours
+    if which.fits and not fits and fit([]):
+        lent = []
+        for need in yours:
+            lent += [need] * fit([*lent, need])
+    if lent:
+        install(*lent)
         after = _describe(made, merge)
     _take_notes(made, after["packages"], merge, read_only=False)
     has = {*declared, "pip", "setuptools", "wheel", *(
@@ -319,12 +344,14 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     return GateEnvironment(
         made, frozenset({made.parent, *([python.parent] if python else [])}),
         tuple(dict.fromkeys(map(Path, theirs["scripts"]))), frozenset(), is_ours,
-        made_by=f"{' && '.join(ran) or 'uv venv'}, with Python {after['version']}", needs=now_has,
+        made_by=f"{' && '.join(ran) or 'uv venv'}, with Python {after['version']}" + (
+            f", without {', '.join(out)}, which does not fit what the merge declares"
+            if (out := [need for need in yours if need not in lent]) else ""), needs=now_has,
         packages=tuple(sorted(f"{dist['name']} {dist['version']}" for dist in after["found"])),
         left_out=tuple(sorted(f"{dist['name']} {dist['version']}" for dist in left
                               if _normal(dist["name"]) not in needed)),
         more=tuple(place for place in now if place in possible and place != _OWN
-                   and place not in places and not _bare(now[place]) <= has))
+                   and place not in places and not _bare(now[place]) <= has), fits=fits)
 
 
 def used(python: Path, made: GateEnvironment, merge: Path,
@@ -388,7 +415,8 @@ def _must(argv: list[str], merge: Path, env: Mapping[str, str]) -> None:
         done = _run(argv, merge, env)
     if done.returncode:
         said = (done.stderr or done.stdout).strip()[-3000:]
-        if done.returncode == 1 and "network was disabled" not in said:
+        if "conflicting URLs" in said or (
+                done.returncode == 1 and "network was disabled" not in said):
             raise NoInstall(said)
         raise Unprovable(f"uv cannot make the environment of the merge:\n{said}")
 

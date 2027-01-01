@@ -102,6 +102,7 @@ class _Said:
     # What they used of the caller's packages: what the project's files name, and all of it.
     used: tuple[Mapping[str, str], Mapping[str, str]] = ({}, {})
     ran: left_out.Ran = frozenset()
+    fits: bool = False  # Whether what it should be lent fits what it declares.
 
     @property
     def ok(self) -> bool:
@@ -503,14 +504,15 @@ class GateRunner:
             notes.append(about)
         if said.ok and said.more:
             assert self._which is not None
-            more, parts = dataclasses.replace(self._which, more=said.more), _words(said.more)
-            if (wide := this(more)).ok:
+            more, parts = dataclasses.replace(
+                self._which, more=said.more, fits=False), _words(said.more)
+            if (wide := this(both := _fair(more, base))).ok:
                 notes.append(f"It passes with {parts} too.")
             elif wide.uninstallable and base(more).uninstallable:
                 notes.append(f"uv cannot install {parts} for it, and not for {before:.12} either.")
             else:
                 notes.append(f"It does not pass with {parts}, which you can have installed.")
-                self._which, said = more, wide
+                self._which, said = both, wide
         return *said.checks, *(CheckResult(
             name="environment", status="passed", elapsed_s=0.0, detail=_bounded(about))
             for about in notes), *(self._left_out(said, subject, alone) if subject else ())
@@ -563,9 +565,10 @@ class GateRunner:
                 needs, maybe = [maybe[last], *needs], maybe[:last]
             if not enough(needs):
                 break
-            self._which = which = lent(needs)
+            self._which = which = _fair(lent(needs), base)
             words = ", ".join(need for *_, need in which.yours)
-            if (more := this(which)).ok:
+            # To declare what does not fit would contradict what is declared.
+            if (more := this(which)).ok and more.fits:
                 return more, (f"{before} needs {words} too, and has it {YOURS}. Declare that, and "
                               "a new clone has it as well.")
             return more, (f"{before} passes in such an environment with {words}, which it does "
@@ -635,7 +638,8 @@ class GateRunner:
                 spent["more"] += time.monotonic() - began
         return _Said(
             tuple(checks), bool(more), tuple(dict.fromkeys(itertools.chain(*more))),
-            next((made.needs for made in environments.values() if made.made_by), None), used, ran)
+            next((made.needs for made in environments.values() if made.made_by), None), used, ran,
+            bool(environments) and all(made.fits for made in environments.values()))
 
 
 class BoundGateRunner:
@@ -709,6 +713,11 @@ def _about(made: environment.GateEnvironment) -> str:
         f". It is not clear if you installed {_words(made.more)}, so that is left out"
         if made.more else "") + (
         f". Only your own has: {', '.join(made.left_out)}" if made.left_out else "")
+
+
+def _fair(which: renewed.Which, base: Callable[[Which], _Said]) -> renewed.Which:
+    """The merge is not to blame when these do not fit what the commit before declares either."""
+    return dataclasses.replace(which, fits=base(which).fits) if which.yours else which
 
 
 def _differs(has: Mapping[str, str] | None, named: Mapping[str, str],

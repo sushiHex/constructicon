@@ -50,12 +50,16 @@ already has the other side.
 | [old-gap-dropped-extra](old-gap-dropped-extra.json) | A new environment does not have it, but the developer still does. | refused | refused | lands | lands |
 | [old-gap-first-failure](old-gap-first-failure.json) | That test never runs without the undeclared package, and the developer still has certifi. | refused | refused | lands | lands |
 | [old-gap-forgotten-package](old-gap-forgotten-package.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
+| [old-gap-half-installed-file](old-gap-half-installed-file.json) | A clone that installs that file gets a click that main does not work with, but the developer still has the old one. | **lands** | **lands** | lands | lands |
 | [old-gap-install](old-gap-install.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
 | [old-gap-lock](old-gap-lock.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
 | [old-gap-newer-package](old-gap-newer-package.json) | A new environment gets a packaging that has no LegacyVersion. | refused | refused | lands | lands |
 | [old-gap-newest-release](old-gap-newest-release.json) | The developer still has the old release, but a new environment gets the newest one, which has no LegacyVersion. | refused | refused | lands | lands |
+| [old-gap-older-than-the-pin](old-gap-older-than-the-pin.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
+| [old-gap-own-pin](old-gap-own-pin.json) | The developer still has the old click. | refused | refused | lands | lands |
 | [old-gap-package-for-older-python](old-gap-package-for-older-python.json) | A new environment does not have tomli, but the developer still has it. | refused | refused | lands | lands |
 | [old-gap-removed-package](old-gap-removed-package.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
+| [old-gap-ruled-out-release](old-gap-ruled-out-release.json) | A new environment gets a click that main does not work with, but the developer still has the old one. | refused | refused | lands | lands |
 | [old-gap-same-test](old-gap-same-test.json) | The test fails before and after without the undeclared package, and the developer still has certifi. | refused | refused | lands | lands |
 | [old-gap-stops-the-tests](old-gap-stops-the-tests.json) | That test never runs without the undeclared package, and the developer still has certifi. | refused | refused | lands | lands |
 | [old-gap-test-plugin](old-gap-test-plugin.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |

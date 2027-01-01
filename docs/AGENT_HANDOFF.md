@@ -16,6 +16,30 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## A lent package has to fit what the merge declares (#693)
+
+When `main` needs an old package of the developer that no file declares, the merge gets it too.
+It replaced what the merge itself declares: a branch that only raised `pp>=1` to `pp>=4` landed
+after a run with pp 3, and every new clone failed. Now the gate first asks uv, with a dry run, if
+it can install what is lent together with what is declared. It asks that for the commit before and
+for the merge. When only the merge says no, it gets only those that fit.
+
+Other rules were built, attacked with real landings and dropped: to install both together, to
+repeat the installation after lending, to do that only when certain files change, and to read in a
+dry run what uv would replace. Each refused good merges, because of what `main` itself declares or
+because of the order of two lines. Only uv's yes or no does not depend on them.
+
+Still wrong, and older than this. They land, and a clone fails:
+
+- The branch raises a release in a requirements file, an extra or a group that is not installed,
+  because the developer lacks another package of it, or it names nothing that `requirements.txt`
+  does not name (`old-gap-half-installed-file`).
+- One of the lent packages does not fit `main` either, and the branch raises that release or
+  another one.
+- Only the `uv.lock` of the merge rules out what is lent, and no file declares that.
+- The branch declares a package with the same module as the one that is lent.
+- The branch uses a new function of a package whose release with it does not fit what is lent.
+
 ## A refusal says what the new environment lacks (#693)
 
 Two notes of a refusal gave up without a cause, so an agent in a private project

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import venv
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -544,6 +545,11 @@ NOT_MISSING = f"{NOT_NAMED}, base loaded+named failed, base loaded+named+old"
     (f"{HAD}, base named passed, merge named failed", "merge named",
      "base passes in such an environment with named==1, which it does not declare"),
     (f"{HAD}, base named passed, merge named install", "merge named", "with named==1, which"),
+    # To declare what does not fit what is declared is no advice.
+    (f"{HAD}, base named passed, merge named unfit passed", "merge named",
+     "base passes in such an environment with named==1, which it does not declare"),
+    (f"{HAD}, base named unfit passed, merge named unfit passed", "merge named",
+     "base passes in such an environment with named==1, which it does not declare"),
     (f"{NOT_NAMED}, base loaded+named passed, base loaded passed, merge loaded passed",
      "merge loaded", "base needs loaded==1 too"),
     (f"{NOT_NAMED}, base loaded+named passed, base loaded failed, merge loaded+named failed",
@@ -578,8 +584,8 @@ NOT_MISSING = f"{NOT_NAMED}, base loaded+named failed, base loaded+named+old"
     ("merge new more passed, merge yaml install, base yaml install", "merge new", "not for base"),
     ("merge new more passed, merge yaml infrastructure_error", "merge yaml", "not pass with"),
     ("merge new more failed, base new passed", "merge new", "base passes in such an environment"),
-    (f"{HAD}, base named passed, merge named more passed, merge named+yaml failed",
-     "merge named+yaml",
+    (f"{HAD}, base named passed, merge named more passed, base named+yaml passed, "
+     "merge named+yaml failed", "merge named+yaml",
      "base needs named==1 too|It does not pass with --extra yaml"),
 ])
 def test_a_comparison_tells_what_the_merge_may_have(
@@ -589,7 +595,7 @@ def test_a_comparison_tells_what_the_merge_may_have(
     gates = GateRunner(journal=cast(Any, None), authority=cast(Any, None),
                        target_ref="refs/heads/main", checks=(), checkout=True)
     left = [run.split() for run in runs.split(", ")]
-    named = {"named": "named==1"}
+    named, fits = {"named": "named==1"}, dict[str, bool]()
 
     def once(commit: str, _subject: object, _tags: str, older: object, which: Which) -> _Said:
         assert older == ("base", "mine")  # Each looks for the same extras.
@@ -597,6 +603,9 @@ def test_a_comparison_tells_what_the_merge_may_have(
                  ] if which else ["own"]
         assert which is None or {need[0]: need[1] for need in which.yours}.get("old", had) == had
         who, asked, *more, status = left.pop(0)
+        if which and which.yours:  # The merge is told if these fit the base.
+            assert which.fits == (who == "merge" and fits[asked])
+            fits.setdefault(asked, "unfit" not in more)
         assert (commit, "+".join(kinds) or "new") == (who, asked)
         made = asked != "own" and more not in (["none"], ["alone"])
         return _Said((CheckResult.model_validate({
@@ -605,7 +614,8 @@ def test_a_comparison_tells_what_the_merge_may_have(
         }),), made, (("--extra", "yaml"),) * (more == ["more"]),
             {"old": "old==2"} if made and status in ("passed", "failed", "timeout") else None,
             ({}, {}) if made or more == ["alone"] else (
-                named, {"old": "old==1", **named, "loaded": "loaded==1"}))
+                named, {"old": "old==1", **named, "loaded": "loaded==1"}),
+            fits="unfit" not in more)
 
     had = "" if "base new none" in runs else "old==2"  # What a new environment of main has.
     monkeypatch.setattr(gates, "_once", once)
@@ -707,6 +717,107 @@ def test_a_package_from_a_folder_of_a_repository_is_installed_from_there() -> No
     origin = {"url": "https://a.test/b.git", "subdirectory": "packages/one", **COMMIT}
     assert renewed._need("one", {"version": "1", "origin": origin}) == (
         "one @ git+https://a.test/b.git@c0ffee#subdirectory=packages/one")
+
+
+WHEEL = "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+
+
+def _packages(at: Path, *packages: tuple[str, int, str]) -> None:
+    """Empty packages in a folder that uv takes them from: name, version and what each needs."""
+    at.mkdir(exist_ok=True)
+    for name, version, needs in packages:
+        with zipfile.ZipFile(at / f"{name}-{version}-py3-none-any.whl", "w") as wheel:
+            info = f"{name}-{version}.dist-info"
+            wheel.writestr(f"{info}/METADATA",
+                           f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+                           + f"Requires-Dist: {needs}\n" * bool(needs))
+            wheel.writestr(f"{info}/WHEEL", WHEEL)
+            wheel.writestr(f"{info}/RECORD", "")
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to make an environment")
+def test_the_members_of_a_workspace_say_what_a_lent_package_has_to_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression for issue #693. Only a member declares pp>=4, and the extra that is installed."""
+    merge, own = tmp_path / "merge", tmp_path / "own"
+    _packages(tmp_path / "packages", ("pp", 4, ""), ("pp", 3, ""), ("qq", 1, ""), ("new", 1, ""),
+              ("old", 1, "pp<4"))
+    monkeypatch.setenv("UV_FIND_LINKS", str(tmp_path / "packages"))
+    monkeypatch.setenv("UV_NO_INDEX", "1")
+    (own / "part").mkdir(parents=True)
+    (own / "pyproject.toml").write_text(
+        '[project]\nname = "shop"\nversion = "1"\nrequires-python = ">=3.11"\n'
+        '[tool.uv.workspace]\nmembers = ["part", "leaf"]\n')
+    (own / "part/pyproject.toml").write_text(
+        '[project]\nname = "part"\nversion = "1"\nrequires-python = ">=3.11"\n'
+        'dependencies = ["pp>=4", "leaf"]\n[project.optional-dependencies]\nfast = ["qq"]\n'
+        '[tool.uv.sources]\nleaf = { workspace = true }\n'
+        '[build-system]\nrequires = []\nbuild-backend = "build"\nbackend-path = ["."]\n')
+    (own / "leaf").mkdir()
+    (own / "leaf/pyproject.toml").write_text(
+        '[project]\nname = "leaf"\nversion = "1"\nrequires-python = ">=3.11"\n')
+    (own / "part/build.py").write_text(
+        "import zipfile\n\n\ndef build_editable(folder, *_):\n"
+        "    with zipfile.ZipFile(f'{folder}/part-1-py3-none-any.whl', 'w') as wheel:\n"
+        "        for name in ('METADATA', 'WHEEL', 'RECORD'):\n"
+        "            wheel.write(name, f'part-1.dist-info/{name}')\n"
+        "    return 'part-1-py3-none-any.whl'\n")
+    (own / "part/METADATA").write_text(
+        "Metadata-Version: 2.1\nName: part\nVersion: 1\nRequires-Dist: pp>=4\n"
+        "Provides-Extra: fast\nRequires-Dist: qq; extra == 'fast'\n")
+    (own / "part/WHEEL").write_text(WHEEL)
+    (own / "part/RECORD").write_text("")
+    venv.create(tmp_path / "venv", with_pip=False)
+    python = tmp_path / "venv" / SCRIPTS / ("python.exe" if os.name == "nt" else "python")
+    uv = shutil.which("uv") or ""
+    subprocess.run([uv, "lock", "-q", "--python", str(python)], cwd=own, check=True)
+    shutil.copytree(own, merge)
+    subprocess.run(["git", "init", "-q", str(own)], check=True)
+    subprocess.run([uv, "pip", "install", "-q", "--python", str(python), "-e",
+                    f"{own / 'part'}[fast]"], check=True)
+    for name, packages in (("new", ("leaf 1", "new 1", "part 1", "pp 4", "qq 1")),
+                           ("old", ("leaf 1", "part 1", "pp 4", "qq 1"))):
+        made = renewed.make(
+            uv, ("python", "check.py"), python, merge, tmp_path / f"env-{name}",
+            shares_history=lambda _: True, older=(),
+            which=renewed.Which(yours=((name, "", f"{name}==1"),), fits=True))
+        assert "--all-packages" in made.made_by and "--extra fast" in made.made_by
+        assert (made.packages, made.fits) == (packages, name == "new"), made.made_by
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to make an environment")
+def test_a_lent_package_does_not_replace_what_the_merge_declares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression for issue #693. A branch that raised pp to 4 landed after a run with pp 3, or
+    with one that needs pp 3. But it is not to blame when pp 3 does not fit what main declares."""
+    merge = tmp_path / "merge"
+    _packages(tmp_path / "packages", ("pp", 3, ""), ("pp", 4, ""), ("qq", 1, ""),
+              ("old", 1, "pp<4"))
+    monkeypatch.setenv("UV_FIND_LINKS", str(tmp_path / "packages"))
+    monkeypatch.setenv("UV_NO_INDEX", "1")
+    merge.mkdir()
+    (merge / "pyproject.toml").write_text(
+        '[project]\nname = "shop"\nversion = "1"\nrequires-python = ">=3.11"\n'
+        '[dependency-groups]\ndev = ["pp>=4"]\n')  # "uv sync" installs this group too.
+    venv.create(tmp_path / "venv", with_pip=False)
+    python = tmp_path / "venv" / SCRIPTS / ("python.exe" if os.name == "nt" else "python")
+    uv = shutil.which("uv") or ""
+    pp, qq, old = ("pp", "pp==4", "pp==3"), ("qq", "", "qq==1"), ("old", "", "old==1")
+    for number, (locked, fits, yours, packages) in enumerate((
+            (False, False, (pp, qq), ("pp 3", "qq 1")), (False, True, (pp, qq), ("pp 4", "qq 1")),
+            (False, True, (old, qq), ("pp 4", "qq 1")), (False, True, (qq,), ("pp 4", "qq 1")),
+            (True, False, (pp, qq), ("pp 3", "qq 1")), (True, True, (pp, qq), ("pp 4", "qq 1")),
+            (True, True, (old, qq), ("pp 4", "qq 1")), (True, True, (qq,), ("pp 4", "qq 1")))):
+        if locked:
+            subprocess.run([uv, "lock", "-q", "--python", str(python)], cwd=merge, check=True)
+        made = renewed.make(
+            uv, ("python", "check.py"), python, merge, tmp_path / f"env{number}",
+            shares_history=lambda _: False, older=(),
+            which=renewed.Which(yours=yours, fits=fits, more=(("--group", "dev"),)))
+        assert (made.packages, made.fits) == (packages, yours == (qq,)), made.made_by
+        assert ("without" in made.made_by) == (fits and not made.fits), made.made_by
 
 
 def test_the_import_rule_is_part_of_the_check_set(

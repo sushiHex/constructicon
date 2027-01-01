@@ -1,0 +1,25 @@
+{
+  "note": "main needs a click older than 8.2, and no file says so. One side makes requirements-dev.txt obey constraints.txt, and the other asks for click>=8.2 there. The developer took yamllint out, which is in requirements-dev.txt too, so that file does not count as installed. A clone that installs that file gets a click that main does not work with, but the developer still has the old one.",
+  "broken": {"linux": "lands", "windows": "lands"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "unexpected keyword argument 'mix_stderr'",
+  "files": {
+    "requirements.txt": ["click"],
+    "requirements-dev.txt": ["click", "yamllint"],
+    "constraints.txt": ["click>=8"],
+    "check_errors.py": [
+      "from click.testing import CliRunner",
+      "",
+      "assert CliRunner(mix_stderr=False)"
+    ]
+  },
+  "first": {"requirements-dev.txt": ["-c constraints.txt", "click", "yamllint"]},
+  "second": {"constraints.txt": ["click>=8.2"]},
+  "repair": {"constraints.txt": ["click>=8.1"]},
+  "setup": [
+    ["uv", "pip", "install", "-q", "click<8.2"],
+    ["uv", "pip", "install", "-q", "-r", "requirements.txt", "-r", "requirements-dev.txt"],
+    ["uv", "pip", "uninstall", "-q", "yamllint"]
+  ],
+  "command": ["python", "check_errors.py"]
+}
