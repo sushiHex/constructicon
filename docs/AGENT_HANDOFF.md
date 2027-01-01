@@ -16,19 +16,20 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
-## A changed declaration comes before a lent package (#693)
+## A lent package has to fit what the merge declares (#693)
 
 When `main` needs an old package of the developer that no file declares, the merge gets it too.
 It replaced what the merge itself declares: a branch that only raised `pp>=1` to `pp>=4` landed
-after a run with pp 3, and every new clone failed. Now, when the merge changes a file that can
-declare something, uv installs what is lent, and then once more what the merge declares. What
-that puts back is never lent, nor what it brought. Every other merge is treated as before.
+after a run with pp 3, and every new clone failed. Now the gate asks uv if it would replace what
+is lent to install once more what the merge declares. It asks the same for the commit before. What
+does not fit the merge, but fits that one, is not lent, nor what it brought.
 
-Two wider rules were built, attacked with real landings and dropped, because each refused good
-merges that change no declaration: to resolve both together, and to repeat the installation for
-every merge. Still wrong: a branch asks for a newer release in a requirements file, an extra or a
-group of which the developer lacks another package. It lands, and a clone that installs that
-fails (`old-gap-half-installed-file`).
+Three other rules were built, attacked with real landings and dropped: to resolve both together,
+to repeat the installation for every merge, and to do that only when certain files change. Each
+refused good merges because of what `main` itself declares. Do not decide by the name of a file:
+`setup.py` can read any. Still wrong: a branch asks for a newer release in a requirements file, an
+extra or a group of which the developer lacks another package. It lands, and a clone that installs
+that fails (`old-gap-half-installed-file`).
 
 ## A refusal says what the new environment lacks (#693)
 

@@ -545,6 +545,12 @@ NOT_MISSING = f"{NOT_NAMED}, base loaded+named failed, base loaded+named+old"
     (f"{HAD}, base named passed, merge named failed", "merge named",
      "base passes in such an environment with named==1, which it does not declare"),
     (f"{HAD}, base named passed, merge named install", "merge named", "with named==1, which"),
+    # One that does not fit what the merge declares is left out, unless it is so without the merge.
+    (f"{HAD}, base named passed, merge named unfit failed", "merge named",
+     "The merge ran without named==1, because that does not fit what it declares now."),
+    (f"{HAD}, base named passed, merge named unfit passed", "merge named", "ran without named==1"),
+    (f"{HAD}, base named unfit passed, merge named unfit passed", "merge named",
+     "base needs named==1 too"),
     (f"{NOT_NAMED}, base loaded+named passed, base loaded passed, merge loaded passed",
      "merge loaded", "base needs loaded==1 too"),
     (f"{NOT_NAMED}, base loaded+named passed, base loaded failed, merge loaded+named failed",
@@ -579,8 +585,8 @@ NOT_MISSING = f"{NOT_NAMED}, base loaded+named failed, base loaded+named+old"
     ("merge new more passed, merge yaml install, base yaml install", "merge new", "not for base"),
     ("merge new more passed, merge yaml infrastructure_error", "merge yaml", "not pass with"),
     ("merge new more failed, base new passed", "merge new", "base passes in such an environment"),
-    (f"{HAD}, base named passed, merge named more passed, merge named+yaml failed",
-     "merge named+yaml",
+    (f"{HAD}, base named passed, merge named more passed, base named+yaml passed, "
+     "merge named+yaml failed", "merge named+yaml",
      "base needs named==1 too|It does not pass with --extra yaml"),
 ])
 def test_a_comparison_tells_what_the_merge_may_have(
@@ -590,7 +596,7 @@ def test_a_comparison_tells_what_the_merge_may_have(
     gates = GateRunner(journal=cast(Any, None), authority=cast(Any, None),
                        target_ref="refs/heads/main", checks=(), checkout=True)
     left = [run.split() for run in runs.split(", ")]
-    named = {"named": "named==1"}
+    named, unfit = {"named": "named==1"}, dict[str, set[str]]()
 
     def once(commit: str, _subject: object, _tags: str, older: object, which: Which) -> _Said:
         assert older == ("base", "mine")  # Each looks for the same extras.
@@ -598,6 +604,9 @@ def test_a_comparison_tells_what_the_merge_may_have(
                  ] if which else ["own"]
         assert which is None or {need[0]: need[1] for need in which.yours}.get("old", had) == had
         who, asked, *more, status = left.pop(0)
+        if which and which.yours:  # The base has no such set, and the merge has that of the base.
+            assert which.unfit == (None if who == "base" else unfit[asked])
+            unfit.setdefault(asked, {"named"} if "unfit" in more else set())
         assert (commit, "+".join(kinds) or "new") == (who, asked)
         made = asked != "own" and more not in (["none"], ["alone"])
         return _Said((CheckResult.model_validate({
@@ -606,7 +615,8 @@ def test_a_comparison_tells_what_the_merge_may_have(
         }),), made, (("--extra", "yaml"),) * (more == ["more"]),
             {"old": "old==2"} if made and status in ("passed", "failed", "timeout") else None,
             ({}, {}) if made or more == ["alone"] else (
-                named, {"old": "old==1", **named, "loaded": "loaded==1"}))
+                named, {"old": "old==1", **named, "loaded": "loaded==1"}),
+            unfit=frozenset({"named"} if "unfit" in more else ()))
 
     had = "" if "base new none" in runs else "old==2"  # What a new environment of main has.
     monkeypatch.setattr(gates, "_once", once)
@@ -715,8 +725,8 @@ def test_a_lent_package_does_not_replace_what_the_lock_file_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Regression for issue #693. A branch that raised pp to 4 landed after a run with pp 3. What
-    only pp 3 needs has to go with it, or a merge that uses it without declaring it lands. But a
-    merge that changes no declaration rules nothing out: main has the same one."""
+    only pp 3 needs has to go with it, or a merge that uses it without declaring it lands. But the
+    merge is not to blame when pp 3 does not fit what main declares either."""
     packages, merge = tmp_path / "packages", tmp_path / "merge"
     packages.mkdir()
     for name, version, needs in (("pp", 3, "bridge"), ("pp", 4, ""), ("qq", 1, ""),
@@ -739,12 +749,15 @@ def test_a_lent_package_does_not_replace_what_the_lock_file_names(
     python = tmp_path / "venv" / SCRIPTS / ("python.exe" if os.name == "nt" else "python")
     uv = shutil.which("uv") or ""
     subprocess.run([uv, "lock", "-q", "--python", str(python)], cwd=merge, check=True)
-    for declares, packages in ((True, ("pp 4", "qq 1")), (False, ("bridge 1", "pp 3", "qq 1"))):
+    for number, (unfit, packages) in enumerate((
+            (None, ("bridge 1", "pp 3", "qq 1")), (set(), ("pp 4", "qq 1")),
+            ({"pp"}, ("bridge 1", "pp 3", "qq 1")))):
         made = renewed.make(
-            uv, ("python", "check.py"), python, merge, tmp_path / f"env-{declares}",
+            uv, ("python", "check.py"), python, merge, tmp_path / f"env{number}",
             shares_history=lambda _: False, older=(), which=renewed.Which(
-                yours=(("pp", "pp==4", "pp==3"), ("qq", "", "qq==1")), declares=declares))
-        assert made.packages == packages, made.made_by
+                yours=(("pp", "pp==4", "pp==3"), ("qq", "", "qq==1")),
+                unfit=None if unfit is None else frozenset(unfit)))
+        assert (made.packages, made.unfit) == (packages, {"pp"}), made.made_by
 
 
 def test_the_import_rule_is_part_of_the_check_set(

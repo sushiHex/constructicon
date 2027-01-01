@@ -102,6 +102,7 @@ class _Said:
     # What they used of the caller's packages: what the project's files name, and all of it.
     used: tuple[Mapping[str, str], Mapping[str, str]] = ({}, {})
     ran: left_out.Ran = frozenset()
+    unfit: frozenset[str] = frozenset()  # What was lent to it against what it declares.
 
     @property
     def ok(self) -> bool:
@@ -249,7 +250,7 @@ class GateRunner:
                                   more, checkout=self._checkout)
         except renewed.NoInstall as exc:
             return CheckResult(name="install", status="failed", detail=_bounded(
-                f"uv cannot install what the merge needs:\n{exc}"),
+                f"uv cannot install what the merge declares:\n{exc}"),
                 elapsed_s=time.monotonic() - started)
         except environment.OtherPackages as exc:
             return CheckResult(name="packages", status="failed", detail=_bounded(str(exc)),
@@ -503,14 +504,15 @@ class GateRunner:
             notes.append(about)
         if said.ok and said.more:
             assert self._which is not None
-            more, parts = dataclasses.replace(self._which, more=said.more), _words(said.more)
-            if (wide := this(more)).ok:
+            more, parts = dataclasses.replace(
+                self._which, more=said.more, unfit=None), _words(said.more)
+            if (wide := this(both := _fair(more, base))).ok:
                 notes.append(f"It passes with {parts} too.")
             elif wide.uninstallable and base(more).uninstallable:
                 notes.append(f"uv cannot install {parts} for it, and not for {before:.12} either.")
             else:
                 notes.append(f"It does not pass with {parts}, which you can have installed.")
-                self._which, said = more, wide
+                self._which, said = both, wide
         return *said.checks, *(CheckResult(
             name="environment", status="passed", elapsed_s=0.0, detail=_bounded(about))
             for about in notes), *(self._left_out(said, subject, alone) if subject else ())
@@ -563,13 +565,19 @@ class GateRunner:
                 needs, maybe = [maybe[last], *needs], maybe[:last]
             if not enough(needs):
                 break
-            self._which = which = lent(needs)
+            self._which = which = _fair(lent(needs), base)
             words = ", ".join(need for *_, need in which.yours)
-            if (more := this(which)).ok:
+            more = this(which)
+            # An advice to declare one of these would contradict what the merge declares.
+            wrong = ", ".join(need for name, _, need in which.yours
+                              if name in more.unfit - (which.unfit or set()))
+            if more.ok and not wrong:
                 return more, (f"{before} needs {words} too, and has it {YOURS}. Declare that, and "
                               "a new clone has it as well.")
             return more, (f"{before} passes in such an environment with {words}, which it does "
-                          f"not declare, and has {YOURS}.")
+                          f"not declare, and has {YOURS}." + (
+                              f" The merge ran without {wrong}, because that does not fit what it "
+                              "declares now.") * bool(wrong))
         return said, (f"{before} does not pass in such an environment either"
                       + ("" if new.ok else f": {new.reason}") + ". It "
                       "passes with your own packages, and it is not clear which of them it needs."
@@ -582,10 +590,6 @@ class GateRunner:
         commit that this one is compared with."""
         self.runs += 1
         began, spent, self._spent = time.monotonic(), self._spent, defaultdict(float)
-        if subject and which:
-            which = dataclasses.replace(which, declares=any(map(
-                renewed.DECLARES.search,
-                self._authority.changed_files(subject.expected_base, commit))))
         more: list[tuple[renewed.Place, ...]] = []  # One for each new environment.
         snapshot = check_out(
             self._authority, commit, self.target_ref.removeprefix("refs/heads/"),
@@ -639,7 +643,8 @@ class GateRunner:
                 spent["more"] += time.monotonic() - began
         return _Said(
             tuple(checks), bool(more), tuple(dict.fromkeys(itertools.chain(*more))),
-            next((made.needs for made in environments.values() if made.made_by), None), used, ran)
+            next((made.needs for made in environments.values() if made.made_by), None), used, ran,
+            frozenset[str]().union(*(made.unfit for made in environments.values())))
 
 
 class BoundGateRunner:
@@ -713,6 +718,11 @@ def _about(made: environment.GateEnvironment) -> str:
         f". It is not clear if you installed {_words(made.more)}, so that is left out"
         if made.more else "") + (
         f". Only your own has: {', '.join(made.left_out)}" if made.left_out else "")
+
+
+def _fair(which: renewed.Which, base: Callable[[Which], _Said]) -> renewed.Which:
+    """The merge is not to blame for what does not fit the commit before it either."""
+    return dataclasses.replace(which, unfit=base(which).unfit) if which.yours else which
 
 
 def _differs(has: Mapping[str, str] | None, named: Mapping[str, str],
