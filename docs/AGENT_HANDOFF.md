@@ -21,8 +21,8 @@ contains the original freeze cited in the revision-unit decision.
 When `main` needs an old package of the developer that no file declares, the merge gets it too.
 It replaced what the merge itself declares: a branch that only raised `pp>=1` to `pp>=4` landed
 after a run with pp 3, and every new clone failed. Now uv installs what is lent, and then once
-more what the merge declares, so only what that rules out is put back. To resolve both together
-was tried, and refused good merges. Two prices: when `main` itself pins the release that it fails
+more what the merge declares. What that rules out is never lent, nor what it brought. To resolve both
+together was tried, and refused good merges. Two prices: when `main` itself pins the release that it fails
 with, it is as if nothing was lent. So it is when `main` takes the package from a repository
 without naming a commit, because uv then gets the newest one. Still wrong: a branch asks for a
 newer release in a requirements file, an extra or a group of which the developer lacks another

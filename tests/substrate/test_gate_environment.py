@@ -735,14 +735,17 @@ def test_the_second_try_replaces_what_the_first_one_left(
 def test_a_lent_package_does_not_replace_what_the_lock_file_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Regression for issue #693. A branch that raised pp to 4 landed after a run with pp 3."""
+    """Regression for issue #693. A branch that raised pp to 4 landed after a run with pp 3. What
+    only pp 3 needs has to go with it, or a merge that uses it without declaring it lands."""
     packages, merge = tmp_path / "packages", tmp_path / "merge"
     packages.mkdir()
-    for name, version in (("pp", 3), ("pp", 4), ("qq", 1)):
+    for name, version, needs in (("pp", 3, "bridge"), ("pp", 4, ""), ("qq", 1, ""),
+                                 ("bridge", 1, "")):
         with zipfile.ZipFile(packages / f"{name}-{version}-py3-none-any.whl", "w") as wheel:
             info = f"{name}-{version}.dist-info"
             wheel.writestr(f"{info}/METADATA",
-                           f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+                           f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+                           + f"Requires-Dist: {needs}\n" * bool(needs))
             wheel.writestr(f"{info}/WHEEL",
                            "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
             wheel.writestr(f"{info}/RECORD", "")

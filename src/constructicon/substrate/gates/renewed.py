@@ -26,7 +26,7 @@ import time
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -255,17 +255,18 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     pin = () if old or (merge / ".python-version").is_file() else (
         "--python", theirs["python"]) if chosen_python or (
             python and re.search(r"\d\.\d", _name(argv[0]))) else ()
+    locked = (merge / "uv.lock").is_file()
 
-    def install_own() -> None:
+    def install_own(*options: str) -> None:
         """What the merge itself declares. uv changes only what does not fit that."""
-        if (merge / "uv.lock").is_file():  # "--inexact" keeps what that does not name.
-            _sync(merge, lambda: run("sync", "-q", *["--inexact"] * bool(ran), *pin, *(
+        if locked:
+            _sync(merge, lambda: run("sync", "-q", *options, *pin, *(
                 word for place in places if place[0] != "-r" for word in place),
                 *["--all-packages"] * every, UV_PROJECT_ENVIRONMENT=str(folder)))
         if words:
             install(*words)
 
-    if (merge / "uv.lock").is_file():
+    if locked:
         # One that nothing needed when it was installed is there because all of them are.
         alone = {_normal(dist["name"]) for dist in mine
                  if _place(dist, declared, merge)[0] != merge} - _bare(_names(
@@ -315,8 +316,14 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
                for name in [_normal(dist["name"])]}
     if yours := [need for name, was, need in which.yours if now_has.get(name, "") == was]:
         install(*yours)
-        install_own()  # A lent package does not replace what the merge asks for.
+        install_own("--inexact")  # It keeps what the lock file does not name.
         after = _describe(made, merge)
+        if out := {*yours}.difference(
+                _need(_normal(dist["name"]), dist) for dist in after["found"]):
+            # The merge rules these out. What they brought has to go too, so they are never lent.
+            return make(uv, argv, python, merge, folder.with_name(f"{folder.name}n"),
+                        shares_history=shares_history, older=older, which=replace(
+                            which, yours=tuple(each for each in which.yours if each[2] not in out)))
     _take_notes(made, after["packages"], merge, read_only=False)
     has = {*declared, "pip", "setuptools", "wheel", *(
         _normal(dist["name"]) for dist in after["found"])}
