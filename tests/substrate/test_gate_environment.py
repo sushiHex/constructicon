@@ -719,24 +719,83 @@ def test_a_package_from_a_folder_of_a_repository_is_installed_from_there() -> No
         "one @ git+https://a.test/b.git@c0ffee#subdirectory=packages/one")
 
 
-@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to make an environment")
-def test_a_lent_package_does_not_replace_what_the_lock_file_names(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Regression for issue #693. A branch that raised pp to 4 landed after a run with pp 3, or
-    with one that needs pp 3. But it is not to blame when pp 3 does not fit what main declares."""
-    packages, merge = tmp_path / "packages", tmp_path / "merge"
-    packages.mkdir()
-    for name, version, needs in (("pp", 3, ""), ("pp", 4, ""), ("qq", 1, ""), ("old", 1, "pp<4")):
-        with zipfile.ZipFile(packages / f"{name}-{version}-py3-none-any.whl", "w") as wheel:
+WHEEL = "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+
+
+def _packages(at: Path, *packages: tuple[str, int, str]) -> None:
+    """Empty packages in a folder that uv takes them from: name, version and what each needs."""
+    at.mkdir(exist_ok=True)
+    for name, version, needs in packages:
+        with zipfile.ZipFile(at / f"{name}-{version}-py3-none-any.whl", "w") as wheel:
             info = f"{name}-{version}.dist-info"
             wheel.writestr(f"{info}/METADATA",
                            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
                            + f"Requires-Dist: {needs}\n" * bool(needs))
-            wheel.writestr(f"{info}/WHEEL",
-                           "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+            wheel.writestr(f"{info}/WHEEL", WHEEL)
             wheel.writestr(f"{info}/RECORD", "")
-    monkeypatch.setenv("UV_FIND_LINKS", str(packages))
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to make an environment")
+def test_the_members_of_a_workspace_say_what_a_lent_package_has_to_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression for issue #693. Only a member declares pp>=4, and the extra that is installed."""
+    merge, own = tmp_path / "merge", tmp_path / "own"
+    _packages(tmp_path / "packages", ("pp", 4, ""), ("pp", 3, ""), ("qq", 1, ""), ("new", 1, ""),
+              ("old", 1, "pp<4"))
+    monkeypatch.setenv("UV_FIND_LINKS", str(tmp_path / "packages"))
+    monkeypatch.setenv("UV_NO_INDEX", "1")
+    (own / "part").mkdir(parents=True)
+    (own / "pyproject.toml").write_text(
+        '[project]\nname = "shop"\nversion = "1"\nrequires-python = ">=3.11"\n'
+        '[tool.uv.workspace]\nmembers = ["part", "leaf"]\n')
+    (own / "part/pyproject.toml").write_text(
+        '[project]\nname = "part"\nversion = "1"\nrequires-python = ">=3.11"\n'
+        'dependencies = ["pp>=4", "leaf"]\n[project.optional-dependencies]\nfast = ["qq"]\n'
+        '[tool.uv.sources]\nleaf = { workspace = true }\n'
+        '[build-system]\nrequires = []\nbuild-backend = "build"\nbackend-path = ["."]\n')
+    (own / "leaf").mkdir()
+    (own / "leaf/pyproject.toml").write_text(
+        '[project]\nname = "leaf"\nversion = "1"\nrequires-python = ">=3.11"\n')
+    (own / "part/build.py").write_text(
+        "import zipfile\n\n\ndef build_editable(folder, *_):\n"
+        "    with zipfile.ZipFile(f'{folder}/part-1-py3-none-any.whl', 'w') as wheel:\n"
+        "        for name in ('METADATA', 'WHEEL', 'RECORD'):\n"
+        "            wheel.write(name, f'part-1.dist-info/{name}')\n"
+        "    return 'part-1-py3-none-any.whl'\n")
+    (own / "part/METADATA").write_text(
+        "Metadata-Version: 2.1\nName: part\nVersion: 1\nRequires-Dist: pp>=4\n"
+        "Provides-Extra: fast\nRequires-Dist: qq; extra == 'fast'\n")
+    (own / "part/WHEEL").write_text(WHEEL)
+    (own / "part/RECORD").write_text("")
+    venv.create(tmp_path / "venv", with_pip=False)
+    python = tmp_path / "venv" / SCRIPTS / ("python.exe" if os.name == "nt" else "python")
+    uv = shutil.which("uv") or ""
+    subprocess.run([uv, "lock", "-q", "--python", str(python)], cwd=own, check=True)
+    shutil.copytree(own, merge)
+    subprocess.run(["git", "init", "-q", str(own)], check=True)
+    subprocess.run([uv, "pip", "install", "-q", "--python", str(python), "-e",
+                    f"{own / 'part'}[fast]"], check=True)
+    for name, packages in (("new", ("leaf 1", "new 1", "part 1", "pp 4", "qq 1")),
+                           ("old", ("leaf 1", "part 1", "pp 4", "qq 1"))):
+        made = renewed.make(
+            uv, ("python", "check.py"), python, merge, tmp_path / f"env-{name}",
+            shares_history=lambda _: True, older=(),
+            which=renewed.Which(yours=((name, "", f"{name}==1"),), fits=True))
+        assert "--all-packages" in made.made_by and "--extra fast" in made.made_by
+        assert (made.packages, made.fits) == (packages, name == "new"), made.made_by
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to make an environment")
+def test_a_lent_package_does_not_replace_what_the_merge_declares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression for issue #693. A branch that raised pp to 4 landed after a run with pp 3, or
+    with one that needs pp 3. But it is not to blame when pp 3 does not fit what main declares."""
+    merge = tmp_path / "merge"
+    _packages(tmp_path / "packages", ("pp", 3, ""), ("pp", 4, ""), ("qq", 1, ""),
+              ("old", 1, "pp<4"))
+    monkeypatch.setenv("UV_FIND_LINKS", str(tmp_path / "packages"))
     monkeypatch.setenv("UV_NO_INDEX", "1")
     merge.mkdir()
     (merge / "pyproject.toml").write_text(

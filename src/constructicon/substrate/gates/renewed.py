@@ -266,16 +266,20 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
         members = _members((merge / "uv.lock").read_text("utf-8", "replace"))
         every = bool(alone) and any(all_of and all_of.keys() <= own for all_of in (
             members, *(_members(read("uv.lock")) for read in older)))
-        for at in map(merge.joinpath, members.values() if every else ()):
-            now.update((place, names | now.get(place, set())) for place, names in _places(
-                [], at).items() if place[0] == "--extra")
+        ours = tuple(now)
+        offers = {at: {place: names for place, names in _places([], merge / at).items()
+                       if place[0] == "--extra"} for at in (members.values() if every else ())}
+        for offered in offers.values():
+            now.update((place, names | now.get(place, set())) for place, names in offered.items())
         places = chosen(now)
         _sync(merge, lambda: run("sync", "-q", *pin, *(
             word for place in places if place[0] != "-r" for word in place),
             *["--all-packages"] * every, UV_PROJECT_ENVIRONMENT=str(folder)))
         if words := [word for place in places if place[0] == "-r" for word in place]:
             install(*words)
-        words = [word for place in now if place == _OWN or place in places for word in place]
+        words = [word for place in ours if place == _OWN or place in places for word in place]
+        for member, offered in offers.items():  # "-r" does not know that they are a workspace.
+            words += ["-e", f"./{member}[{','.join(name for _, name in offered.keys() & places)}]"]
     else:
         # As "python -m venv" makes it, unless the developer's was made without pip.
         run("venv", "-q", *["--seed"] * (not chosen_python or "pip" in has), *pin, str(folder))
