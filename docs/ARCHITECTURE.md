@@ -452,7 +452,10 @@ compare-and-swap, and only to the commit that its own run has just checked. The
 private target follows the developer's branch, except while it is itself a landing on
 that branch, by its effect marker and its message, that the developer's branch does
 not have: then it waits, and new commits of the developer are tested together with
-it. In a checkout the note `changed-files` names the changed Python files that were
+it. With `--onto origin/main` the target is `refs/remotes/origin/main`, in every
+repository. Each command fetches it first, and a landing waits only while the remote
+still has the commit that it stands on, so that a push keeps the remote's own first
+parents. In a checkout the note `changed-files` names the changed Python files that were
 not seen running, and says when none was: the command may have tested another folder, or
 made an environment of its own.
 

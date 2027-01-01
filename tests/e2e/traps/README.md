@@ -143,9 +143,10 @@ What this list does not say:
   projects, so the numbers are not a rate.
 - When Poetry or PDM locks your packages, and yours are others, the command refuses before any
   test runs. Then it refuses a good merge too. No row shows that yet.
-- Two broken merges land. With pytest the command compares the tests of the merge with those of one
-  side only when a changed test did not run at all, or was left out. It does not know which
+- Three broken merges land. With pytest the command compares the tests of the merge with those of
+  one side only when a changed test did not run at all, or was left out. It does not know which
   functions have a test in their docstring, and a test that ran with one parameter counts as run.
+  In the third one a branch raises a release in a file of which the developer lacks a package.
 - Six good merges are refused, because no file says what they need in a way that uv reads. Each
   lands when the command starts with the path of your own Python, as in
   `.venv/bin/python -m pytest`, and then the answer warns:

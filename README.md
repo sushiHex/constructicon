@@ -103,6 +103,7 @@ For one branch, do that. This command helps when several branches are ready at o
 | Python, managed by Poetry, after `poetry install` | `poetry run -- constructicon-land my-branch -- pytest` |
 | Python, tested with tox | `constructicon-land my-branch -- uvx tox -e py` |
 | Lands on another branch than `main` | `constructicon-land my-branch --onto develop -- pytest` |
+| Lands on GitHub, by a push or a pull request | `constructicon-land my-branch --onto origin/main -- pytest` |
 
 Each merge is tested in a new environment. uv makes it beside the checkout, from the merge's own
 `uv.lock`, `requirements.txt` or `pyproject.toml`, as in a new clone. The packages and programs of
@@ -286,11 +287,14 @@ This gets them in another clone:
 git fetch --no-prune origin 'refs/proofs/v2/*:refs/proofs/v2/*'
 ```
 
-Then `constructicon-land --list` works there without a network. It shows the landings, and says of
-the newest commit of `main` that a proof names exactly this commit, or only another one with the
-same files, as after a squash, or neither. Neither does not mean that it is bad: nothing here shows
-that it was tested. A proof is a record and not a signature. Everybody who can push to your
-repository can write one.
+Then `constructicon-land --list` works there without a network. It shows the landings, and then what
+each branch that a proof names really has, such as `main`, or `origin/main` as you last fetched it.
+One line counts the commits since the first one with tested files: how many were tested
+exactly, how many have only the files of a tested one, as after a squash, and how many have no proof.
+Below it are the newest 20. A merge counts as one commit. "Tested" means by the command that the
+proof names, which can be less than your whole suite. No proof does not mean that a commit is bad:
+nothing here shows that it was tested. A proof is a record and not a signature. Everybody who can
+push to your repository can write one.
 
 ## What it does and does not do
 
@@ -304,6 +308,13 @@ repository can write one.
 - If `main` gets other commits before you take a landing, the next run first tests the two
   together. Only when they break does it stop and ask the owner of `main`, who can also
   give up the landings with `constructicon-land --drop`.
+- It lands on your own `main` as it is, and only says when that is behind its remote, as you last
+  fetched it. With `--onto origin/main` it fetches first and lands on exactly what the remote has
+  then. When it cannot fetch, it decides nothing. It pushes nothing, and prints the push to type, and
+  one for a pull request. What waits for `origin/main` waits only until somebody else moves that, also
+  by a squash. Then the next run names what has to land again. Git refuses the push when the remote
+  got something else since the test. But if somebody takes a landing out there again, by setting the
+  branch back, it waits again, and the next push brings it back. `git diff` shows it.
 - Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
 - It names the new or changed Python files that it did not see running. A file that ran is
   not proof that its new behaviour is tested. With tox it cannot see which files ran.
@@ -319,7 +330,8 @@ repository can write one.
   generated `_version.py`, is not in the merge. Your environment variables are there,
   so a test can get its settings, or the path of its data, from one.
 - The checkout is as CI makes it for a pull request: the merge is checked out detached, and
-  `main` is at its commit from before the merge. So `git diff main...HEAD` shows the change.
+  `main` is at its commit from before the merge. So `git diff main...HEAD` shows the change. With
+  `--onto origin/main` only `origin/main` is there, and not `main`.
   A command can use it to run the changed tests first, so that a bad branch is refused early.
   The history and your tags of now are there, and no remote. What your command does with Git
   there changes nothing in your repository.
