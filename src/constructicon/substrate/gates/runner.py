@@ -64,7 +64,7 @@ from constructicon.substrate.git.authority import (
     MergeConflict,
     ReadSnapshot,
 )
-from constructicon.substrate.git.checkout import Checkout, _git, check_out
+from constructicon.substrate.git.checkout import Checkout, _git, check_out, short_name
 
 DETAIL_CAP = 8_000  # bytes of inline check output before truncation
 SIDES = 6  # So many of the commits that a branch merged run alone to show what they bring.
@@ -360,7 +360,7 @@ class GateRunner:
             return ()
         git, merge, lost, unclear = self._authority, subject.merge_commit, set[str](), set[str]()
         main, mine = subject.expected_base, subject.candidate
-        who = {main: f"{self.target_ref.removeprefix('refs/heads/')} alone",
+        who = {main: f"{short_name(self.target_ref)} alone",
                mine: "the branch alone"}
         # A merge in the branch can have left out something too, so to merge main repairs nothing.
         merges = [[merge, main, mine], *([*map(GitSha, line.split())] for line in git._run(
@@ -587,7 +587,7 @@ class GateRunner:
         began, spent, self._spent = time.monotonic(), self._spent, defaultdict(float)
         more: list[tuple[renewed.Place, ...]] = []  # One for each new environment.
         snapshot = check_out(
-            self._authority, commit, self.target_ref.removeprefix("refs/heads/"),
+            self._authority, commit, self.target_ref,
             subject.expected_base if subject else since or commit, tags,
         ) if self._checkout else self._authority.read_snapshot(commit)
         checks: list[CheckResult] = []

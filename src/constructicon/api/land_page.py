@@ -38,6 +38,7 @@ from constructicon.api.land import (
     _reported_cost,
 )
 from constructicon.core.errors import ConstructiconError
+from constructicon.substrate.git.checkout import short_name
 
 NEWEST = 8  # Of the branches that nobody tried. A repository can have hundreds.
 _OURS = '<meta name="generator" content="constructicon-land">'
@@ -121,7 +122,7 @@ def _page(repo: Path, state: Path, known: dict[str, Any], ended: bool = False) -
     busy = {name for crew in crews for name in crew.names}
     targets = [entry.target for entry in entries if entry.target]
     target = "refs/heads/main" if "refs/heads/main" in refs or not targets else targets[-1]
-    main = target.removeprefix("refs/heads/")
+    main = short_name(target)
 
     def those(*which: str) -> dict[str, list[str]]:
         """Some branches, the newest first, each with its commit, date and subject."""
@@ -148,7 +149,7 @@ def _page(repo: Path, state: Path, known: dict[str, Any], ended: bool = False) -
                         *fresh[:most]):
         now, todo = entry.state, ""
         # Of a run that did not finish, or met a conflict, nobody knows for which branch it was.
-        onto = entry.target.removeprefix("refs/heads/") or (
+        onto = short_name(entry.target) or (
             main if {*targets} <= {target} else "BRANCH")
         if now == "already landed":
             now = "landed, dropped" if name in outside else f"landed, waits for {main}"

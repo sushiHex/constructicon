@@ -126,6 +126,10 @@ class Work(BaseModel, frozen=True):
     def name(self) -> str:
         return f"{self.branch}-repair"
 
+    @property
+    def target(self) -> str:
+        return land._target(Path(self.repo), self.onto)
+
     def typed(self, name: str, *options: str) -> str:
         """How a person lands a branch, with no crew."""
         onto = () if self.onto == "main" else ("--onto", self.onto)
@@ -182,7 +186,7 @@ async def mend(
         return work
     with land._room(Path(work.state)) as place:
         authority = git.GitAuthority(Path(work.state, "authority.git"), place)
-        prepared = authority.prepare_merge(GitSha(work.commit), f"refs/heads/{work.onto}")
+        prepared = authority.prepare_merge(GitSha(work.commit), work.target)
         if not isinstance(prepared, git.PreparedMerge):
             return no("two changes of the same lines need somebody who knows both" if isinstance(
                 prepared, git.MergeConflict) else
@@ -257,7 +261,7 @@ def _diagnose(work: Work) -> str:
     argv = shlex.split(work.focus)
     with land._room(state) as place:
         authority = git.GitAuthority(state / "authority.git", place)
-        target = f"refs/heads/{work.onto}"
+        target = work.target
         prepared = authority.prepare_merge(GitSha(work.commit), target)
         if not isinstance(prepared, git.PreparedMerge):
             return ""
@@ -378,7 +382,8 @@ def _crew(work: Work, authority: git.GitAuthority, commit: GitSha, base: GitSha,
     """Run a crew in a checkout of the commit. Returns the tree that it made of it, and why that
     does not count, if it does not."""
     tags = _tags(work, authority)
-    checkout, same = check_out(authority, commit, work.onto, base, tags), authority.tree_of(commit)
+    checkout = check_out(authority, commit, work.target, base, tags)
+    same = authority.tree_of(commit)
     print(f"\nThe crew {does} now, as you, with no sandbox, for at most "
           f"{CREW_TIMEOUT_S / 60:g} minutes: {crew}", flush=True)
     # The crew runs its checkout as the check did, and what it installs is gone with that.
@@ -516,7 +521,7 @@ def _refused(work: Work) -> Work:
     if code == 1 and (old := land._refs(repo, f"refs/heads/{work.name}")):
         names = [name.removeprefix("refs/heads/") for name in old]
         if land._git(repo, "rev-list", "-1", *old, "--not", *land._refs(
-                repo, f"refs/heads/{work.onto}", f"refs/constructicon/{work.onto}"), work.commit):
+                repo, work.target, f"refs/constructicon/{work.onto}"), work.commit):
             raise land.Unready(
                 f"the repair needs the name {work.name}, and it is taken. If nobody needs what "
                 f"is there, type: {land._typed('git', 'branch', '-D', *names)}")

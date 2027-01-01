@@ -330,7 +330,7 @@ def test_an_update_goes_on_with_what_an_older_version_left(shop: Shop, left: str
     listed = shop.listed()
     assert listed.count("landed, waits for main") == 1 and commit[:12] in listed, listed
     shop.git("merge", "-q", "--ff-only", commit)
-    assert "exactly the commit" in shop.listed()
+    assert "Tested exactly: 1." in shop.listed()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows sends Ctrl+C to a whole console")
@@ -446,7 +446,7 @@ def test_the_list_says_what_became_of_every_landing(shop: Shop) -> None:
     assert rows[6].startswith(f"nothing decided         {at['basket']} (basket)")
     assert "...: infrastructure_error: refused: these checks would not" in rows[7], said
     git, *take = shlex.split(said.splitlines()[-1])
-    assert git == "git" and len(rows) == 13, said
+    assert "\nmain is " in said and git == "git" and len(rows) == 15, said
     shop.git(*take)
     shop.git("branch", "-qD", "euros")
     taken = shop.listed()
@@ -563,24 +563,28 @@ def test_a_new_clone_tells_what_was_tested_from_what_was_not(shop: Shop) -> None
     exact = there.listed()
     assert without_time(exact) == without_time(shop.listed()), exact
     assert exact.count("  landed, in main  ") == 2, exact
-    assert f"\nmain is {newest[:12]}, exactly the commit that this proof names:\n" in exact
-    assert re.search(r"names:\n +python -m pytest .*: passed: 1 passed in ", exact), exact
+    assert ("\nmain: 2 commits since the first one with a proof. Tested exactly: 2. Only the files "
+            f"of a tested one: 0. No proof: 0.\n    {first[:12]}  tested      constructicon: "
+            ) in exact, exact
+    assert f"\n    {newest[:12]}  tested      constructicon: verified merge of " in exact, exact
     page = land_page._page(there.repo, there.root / "no state", {})
     assert "<summary>All 2 landings" in page and "landed, in main" in page, page
 
     (there.repo / "note.txt").write_text("nobody tested this\n")
     there.git("commit", "-qa", "--amend", "-m", "again")
     other = there.listed()
-    assert f"\nmain is {there.git('rev-parse', 'main')[:12]}. No proof here names it, or a" in other
+    assert "Tested exactly: 1. Only the files of a tested one: 0. No proof: 1.\n" in other, other
+    assert f"\n    {there.git('rev-parse', 'main')[:12]}  no proof    again\n" in other, other
     assert "  landed, in main  " in other and "  landed, not in main  " in other, other
-    assert "exactly" not in other and "dropped" not in other, other
+    assert "dropped" not in other, other
 
     there.git("reset", "-q", "--hard", newest)
     there.git("reset", "-q", "--soft", f"{first}^")
     there.git("commit", "-qm", "squash")
     files = there.listed()
-    assert (f"\nmain is {there.git('rev-parse', 'main')[:12]}. No proof names it, but its files "
-            f"are exactly those of {newest[:12]}:\n") in files, files
+    assert "\nmain: 1 commit since the first one with a proof. Tested exactly: 0. Only" in files
+    assert f"\n    {there.git('rev-parse', 'main')[:12]}  same files  squash\n" in files, files
+    assert "  landed, not in main  " in files and "  landed, in main by its files  " in files, files
 
 
 @pytest.mark.parametrize("whose", ["new", "own"])
@@ -689,7 +693,7 @@ def test_a_proof_that_does_not_fit_its_landing_says_nothing(shop: Shop) -> None:
     assert shop.land("cents").returncode == 0
     commit, = shop.merges()
     good = land._proofs(shop.repo)
-    assert [*good] == [commit] and good[commit][0] == "main"
+    assert [*good] == [commit] and good[commit][0] == "refs/heads/main"
     base, tree = shop.git("rev-parse", "main"), shop.git("rev-parse", f"{commit}^{{tree}}")
     shop.env["GIT_COMMITTER_DATE"] = "2099-01-01T00:00:00Z"
 
@@ -708,6 +712,222 @@ def test_a_proof_that_does_not_fit_its_landing_says_nothing(shop: Shop) -> None:
     assert land._proofs(shop.repo) == good
     write(tree, commit)  # This one fits. Nothing shows who wrote it.
     assert land._proofs(shop.repo)[commit][2] == "all: passed: 9 passed"
+
+
+ORIGIN = "--onto", "origin/main", "--"
+# Passes at once, and notes each time that it runs.
+NOTES = sys.executable, "-c", "import os; open(os.environ['RUNS'], 'a').write('ran ')"
+
+
+def with_a_remote(shop: Shop) -> Shop:
+    """Give the shop a remote, and that another clone, for somebody who works there too."""
+    there = copy.copy(shop)
+    there.repo = shop.root / "their clone"
+    shop.git("init", "-q", "--bare", "-b", "main", str(shop.root / "origin.git"))
+    shop.git("remote", "add", "origin", (shop.root / "origin.git").as_uri())
+    shop.git("push", "-q", "origin", "main")
+    shop.git("clone", "-q", (shop.root / "origin.git").as_uri(), str(there.repo))
+    return there
+
+
+def to_type(said: str) -> list[list[str]]:
+    """The arguments of each Git command that an answer gives to type."""
+    return [shlex.split(line)[1:] for line in said.splitlines() if line.startswith("    git ")]
+
+
+def test_a_branch_lands_on_what_the_remote_has_now(shop: Shop) -> None:
+    there = with_a_remote(shop)
+    shop.git("branch", "-q", "-u", "origin/main", "cents")  # As when it was made from there.
+    shop.git("push", "-q", "origin", "cents")
+    there.commit({"test_theirs.py": "def test_it():\n    pass\n"})  # Nobody here has fetched it.
+    there.git("push", "-q", "origin", "main")
+    now, old = there.git("rev-parse", "main"), shop.git("rev-parse", "main")
+    done = shop.typed("cents", *ORIGIN, sys.executable, "-c", (
+        "import subprocess\n"
+        "git = lambda *argv: subprocess.check_output(['git', *argv], text=True).split()\n"
+        "assert git('diff', '--name-only', 'origin/main...HEAD') == ['price.py', 'test_price.py']\n"
+        "assert 'test_theirs.py' in git('ls-files')\n"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"into origin/main, which is {now[:12]} now. First" in done.stdout, done.stdout
+    commit = shop.git("rev-parse", "refs/constructicon/origin/main")
+    assert shop.git("rev-parse", f"{commit}^") == now and shop.git("rev-parse", "main") == old
+    listed = shop.listed()
+    assert "  landed, waits for origin/main  " in listed, listed
+    state, = shop.root.glob(".constructicon/land/*")
+    page = land_page._page(shop.repo, state, {})
+    assert "1 landing waits for you" in page and f"<pre>git push origin {commit}:" in page, page
+    look, push, request = to_type(done.stdout)
+    assert to_type(listed) == [look, push, request], listed
+    assert "theirs" not in shop.git(*look) and "'tea': 300" in shop.git(*look)
+    assert "force" not in done.stdout and request[-1] == f"{commit}:refs/heads/cents", request
+    shop.git(*request)
+    shop.git(*push)
+    for branch in ("main", "cents"):
+        assert shop.git("ls-remote", "origin", f"refs/heads/{branch}").split()[0] == commit
+    taken = shop.listed()
+    assert "  landed, in origin/main  " in taken and to_type(taken) == [], taken
+
+
+def test_a_remote_that_does_not_answer_decides_nothing(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with_a_remote(shop)
+    assert shop.typed("cents", *ORIGIN, *NOTES).returncode == 0
+    before = shop.git("for-each-ref"), shop.listed()
+    shop.git("remote", "set-url", "origin", (shop.root / "gone.git").as_uri())
+    for argv in (("basket", *ORIGIN, *NOTES), ("--drop", *ORIGIN[:2])):
+        done = shop.typed(*argv)
+        assert done.returncode == 2, done.stdout + done.stderr
+        assert "origin/main cannot be fetched now, so nothing was tested." in done.stderr
+        assert "gone.git" in done.stderr and "Checking" not in done.stdout, done.stderr
+    assert (shop.git("for-each-ref"), shop.listed()) == before
+    assert Path(shop.env["RUNS"]).read_text() == "ran "
+    assert shop.land("cents", *NOTES).returncode == 0  # A local branch needs no network.
+
+    shop.git("remote", "set-url", "origin", "ssh://nobody.invalid/shop")
+    monkeypatch.setenv("GIT_SSH_VARIANT", "simple")
+    monkeypatch.setenv("GIT_SSH_COMMAND", shlex.join(
+        (Path(sys.executable).as_posix(), "-c", "import time; time.sleep(100)")))
+    monkeypatch.setattr(land, "FETCH_TIMEOUT_S", 2)
+    began = time.monotonic()
+    with pytest.raises(Unready, match="Git gave no answer in 2 seconds"):
+        land._base(shop.repo, "origin/main")
+    assert time.monotonic() - began < 60
+
+
+def test_what_waits_for_a_remote_waits_only_while_it_did_not_move(shop: Shop) -> None:
+    """Else a push would not keep the remote's own commits, or bring back what it took out."""
+    there = with_a_remote(shop)
+    order = [f"work{number}" for number in range(9)]
+    for name in order:
+        shop.git("switch", "-qc", name, "main")
+        shop.commit({f"{name}.txt": name})
+        shop.git("commit", "-q", "--amend", "-m", f"is {name}")
+    shop.git("switch", "-q", "main")
+
+    def newest() -> str:
+        return shop.git("rev-parse", "refs/constructicon/origin/main")
+
+    def theirs(*argv: str) -> None:
+        there.git("fetch", "-q", "origin")
+        there.git("reset", "-q", "--hard", "origin/main")
+        there.git(*argv)
+        there.git("push", "-q", "--force", "origin", "main")
+
+    def squash() -> None:
+        there.git("fetch", "-q", "origin")
+        there.git("reset", "-q", "--hard", "origin/main")
+        there.commit({"work3.txt": "work3"})
+        there.git("push", "-q", "origin", "main")
+
+    def taken_out_again() -> None:
+        shop.git("push", "-q", "origin", f"{newest()}:refs/heads/main")
+        theirs("reset", "-q", "--hard", "HEAD^")
+
+    lands = iter(order)
+    first = next(lands)
+    assert shop.typed(first, *ORIGIN, *NOTES).returncode == 0
+    for number, (what, happens, waits, forgotten) in enumerate((
+        ("nothing", lambda: None, ["work0"], []),
+        ("one is pushed", lambda: shop.git(
+            "push", "-q", "origin", f"{newest()}^:refs/heads/main"), ["work1"], []),
+        ("all are pushed", lambda: shop.git(
+            "push", "-q", "origin", f"{newest()}:refs/heads/main"), [], []),
+        ("a squash", squash, [], ["work3"]),
+        ("another commit", lambda: theirs("commit", "-q", "--allow-empty", "-m", "theirs"),
+         [], ["work4"]),
+        ("an older commit", lambda: theirs("reset", "-q", "--hard", "HEAD^"), [], ["work5"]),
+        ("another history", lambda: theirs("commit", "-q", "--amend", "-m", "again"),
+         [], ["work6"]),
+        ("a push that is taken out again", taken_out_again, [], ["work7"]),
+    ), 2):
+        happens()
+        name = next(lands)
+        done = shop.typed(name, *ORIGIN, *NOTES)
+        assert done.returncode == 0, (what, done.stdout + done.stderr)
+        said = done.stdout.partition("has to land again:\n")[2].splitlines()
+        said = [line.split(" is ")[1] for line in said if re.match(r"    \w+ is work\d$", line)]
+        assert said == forgotten, (what, done.stdout)
+        assert ("origin/main has moved" in done.stdout) == bool(forgotten), (what, done.stdout)
+        assert "Checking the two together" not in done.stdout, (what, done.stdout)
+        now = there.git("ls-remote", "origin", "refs/heads/main").split()[0]
+        # The remote's own commits stay on the line of first parents.
+        assert shop.git("rev-parse", f"{newest()}~{len(waits) + 1}") == now, what
+        brings = shop.git("log", "--no-merges", "--format=%s", f"{now}..{newest()}").splitlines()
+        assert sorted(brings) == [f"is {each}" for each in (*waits, name)], what
+        assert Path(shop.env["RUNS"]).read_text() == "ran " * number, what
+
+
+def test_a_name_that_means_two_branches_is_refused(shop: Shop) -> None:
+    with_a_remote(shop)
+    shop.git("branch", "origin/main")
+    for argv in (("cents", *ORIGIN, *NOTES), ("--drop", *ORIGIN[:2])):
+        done = shop.typed(*argv)
+        assert done.returncode == 2 and (
+            "origin/main can mean the branch origin/main of this repository and the branch main "
+            "of the remote origin.") in done.stderr, done.stdout + done.stderr
+    shop.git("config", "remote.origin/main.url", "nowhere")
+    with pytest.raises(Unready, match="the branch main/1 of the remote origin and the branch 1 of "
+                                      "the remote origin/main"):
+        land._target(shop.repo, "origin/main/1")
+    shop.git("config", "--remove-section", "remote.origin/main")
+    shop.git("remote", "remove", "origin")
+    done = shop.typed("cents", *ORIGIN, *NOTES)
+    assert done.returncode == 0, done.stdout + done.stderr
+    shop.git(*to_type(done.stdout)[-1])
+    assert shop.git("rev-parse", "origin/main^2") == shop.git("rev-parse", "cents")
+
+
+def test_the_list_counts_what_was_tested_of_a_remote(shop: Shop) -> None:
+    there = with_a_remote(shop)
+    shop.branch("words", {"note.txt": "words\n"})
+    for name in ("cents", "words"):
+        done = shop.typed(name, *ORIGIN, *NOTES)
+        assert done.returncode == 0, done.stdout + done.stderr
+        if name == "cents":
+            shop.git(*to_type(done.stdout)[1])
+    there.git("pull", "-q")
+    there.commit({"note.txt": "words\n"})  # As GitHub squashes it.
+    there.git("commit", "-q", "--allow-empty", "-m", "nothing new")
+    there.commit({"more.txt": "x"})
+    there.git("push", "-q", "origin", "main")
+    shop.git("fetch", "-q", "origin")
+    shop.git("remote", "set-url", "origin", "nowhere")
+    at = [commit[:12] for commit in shop.git(
+        "rev-list", "--first-parent", "--reverse", "origin/main").split()[1:]]
+    said = shop.listed()
+    assert ("\norigin/main, as last fetched: 4 commits since the first one with a proof. Tested "
+            "exactly: 1. Only the files of a tested one: 2. No proof: 1.\n"
+            f"    {at[0]}  tested      constructicon: verified merge of ") in said, said
+    assert (f"\n    {at[1]}  same files  change\n    {at[2]}  same files  nothing new\n"
+            f"    {at[3]}  no proof    change\n") in said, said
+    assert "  landed, in origin/main  " in said, said
+    assert "\norigin/main got other commits. The next landing starts from what it has" in said, said
+    shop.git("remote", "set-url", "origin", (shop.root / "origin.git").as_uri())
+    assert shop.typed("--drop", *ORIGIN[:2]).stdout.startswith("Dropped.")
+    said = shop.listed()
+    assert "  landed, in origin/main by its files  " in said and "dropped" not in said, said
+    for _ in range(18):
+        there.git("commit", "-q", "--allow-empty", "-m", "nothing new")
+    shop.git("fetch", "-q", str(there.repo), "main:refs/remotes/origin/main")
+    many = shop.listed().partition("No proof: 19.\n")[2].splitlines()
+    assert many[0] == "    2 older, and then:" and many[1].startswith(f"    {at[2]}  "), many
+    assert len([line for line in many if "  no proof  " in line]) == 19, many
+
+
+def test_a_landing_says_that_the_local_branch_is_behind(shop: Shop) -> None:
+    there = with_a_remote(shop)
+    shop.git("branch", "-q", "-u", "origin/main", "main")
+    there.commit({"note.txt": "theirs\n"})
+    there.git("push", "-q", "origin", "main")
+    behind = "main is 1 commit behind origin/main, as last fetched."
+    quiet = shop.land("cents", *NOTES)
+    assert quiet.returncode == 0 and "behind" not in quiet.stdout, quiet.stdout + quiet.stderr
+    shop.git("fetch", "-q")
+    done = shop.land("cents", *NOTES)
+    assert done.returncode == 0 and done.stdout.count(behind) == 1, done.stdout + done.stderr
+    assert done.stdout.index(behind) < done.stdout.index("Checking the merge of"), done.stdout
+    assert "use --onto origin/main." in done.stdout, done.stdout
 
 
 def test_the_module_is_the_command(shop: Shop) -> None:

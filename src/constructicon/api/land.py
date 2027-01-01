@@ -15,6 +15,10 @@ passed now, on the named commit, also when the branch had landed before.
 A landed commit stays the base of the next check until the developer's branch
 contains it. When that branch gets other commits first, they are checked together
 with it like any candidate, and only a failure asks for a person.
+
+The branch can be one of a remote, such as ``origin/main``. Each command then fetches it first, and
+lands on exactly that commit. It pushes nothing: the developer gets the push to type. A target is
+the full name of a Git reference everywhere, and people read and type its short name.
 """
 
 from __future__ import annotations
@@ -34,8 +38,10 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -58,13 +64,23 @@ from constructicon.core.run import RunStatus
 from constructicon.runtime.context import NodeContext
 from constructicon.sdk import flow, port_type, task
 from constructicon.substrate.gates.environment import by_uv
-from constructicon.substrate.gates.runner import NEW, BoundGateRunner, CheckSpec, reason
+from constructicon.substrate.gates.runner import (
+    NEW,
+    BoundGateRunner,
+    CheckSpec,
+    _text,
+    reason,
+    with_suppress_kill,
+)
 from constructicon.substrate.git.authority import _remove_tree, lock_file
-from constructicon.substrate.git.checkout import TAGS
+from constructicon.substrate.git.checkout import TAGS, short_name
 from constructicon.substrate.journal.sqlite import SqliteJournal
 
 CHECK_TIMEOUT_S = 3600.0  # The README names it.
+FETCH_TIMEOUT_S = 120.0
+REMOTE = "refs/remotes/"  # How a target that is the branch of a remote begins.
 RUNS = 30  # The most that --why starts the command. The README names it.
+NEWEST = 20  # Of the commits that --list shows of a target. The README names it.
 # The folders of a path of this computer. One with a space is known only between quotes.
 _FOLDERS = re.compile(r"""(?<=["'])(?:[A-Za-z]:)?[\\/][^"'\n]*[\\/]|"""
                       r"""(?<![^\s"'=:(,])(?:[A-Za-z]:)?[\\/]\S*[\\/]""")
@@ -159,6 +175,54 @@ def _commit(repo: Path, branch: str) -> str:
     raise Unready(f"there is no branch {branch!r}")
 
 
+def _remotes(repo: Path, target: str) -> list[tuple[str, str]]:
+    """The remote that has this target, and its branch there. The name a/b/c can fit two."""
+    return [(remote, target.removeprefix(own)) for remote in _git(repo, "remote").split("\n")
+            if target.startswith(own := f"{REMOTE}{remote}/") and target != own]
+
+
+def _target(repo: Path, onto: str) -> str:
+    """The full name of what to land on."""
+    here, there = f"refs/heads/{onto}", f"{REMOTE}{onto}"
+    remotes = _remotes(repo, there)
+    # Exactly this name. Windows and macOS find main as Main too, where no landing waits.
+    fits = [*[f"the branch {onto} of this repository"] * (here in _refs(repo, here)),
+            *(f"the branch {branch} of the remote {remote}" for remote, branch in remotes)]
+    if not fits:
+        raise Unready(f"there is no branch {onto!r} to land on. Name it with --onto")
+    if len(fits) > 1:
+        raise Unready(f"{onto} can mean {' and '.join(fits)}. Give one of them another name")
+    return there if remotes else here
+
+
+def _base(repo: Path, onto: str) -> tuple[str, str]:
+    """What to land on, and its commit. That of a remote is fetched now, and what was fetched
+    before never counts in its place."""
+    target = _target(repo, onto)
+    for remote, branch in _remotes(repo, target):
+        with tempfile.TemporaryFile() as out:  # A helper that stays could keep a pipe open.
+            fetch = subprocess.Popen(
+                ["git", "fetch", "-q", "--no-tags", "--no-write-fetch-head", remote,
+                 f"+refs/heads/{branch}:{target}"], cwd=repo, stdin=subprocess.DEVNULL, stdout=out,
+                stderr=out, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, start_new_session=True)
+            try:
+                code = fetch.wait(FETCH_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                code = None
+            finally:
+                if fetch.returncode is None:
+                    with_suppress_kill(fetch.pid)
+            out.seek(0)
+            said = _text(out.read()).strip()[-500:]
+        if code != 0:
+            raise Unready(f"{onto} cannot be fetched now, so nothing was tested. " + (
+                f"Git gave no answer in {FETCH_TIMEOUT_S:g} seconds. " * (code is None))
+                + f"Its last words:\n{said or '(none)'}")
+    if base := _refs(repo, target).get(target):
+        return target, base
+    raise Unready(f"there is no branch {onto!r} to land on. Name it with --onto")
+
+
 def _contains(repo: Path, new: str, old: str) -> bool:
     return _git(repo, "merge-base", "--is-ancestor", old, new, no="no") != "no"
 
@@ -171,13 +235,13 @@ def _deliver(repo: Path, authority: Path, target: str, newest: str, why: bool = 
          newest, *([] if why else [f"{PROOFS}/*:{PROOFS}/*"]))
     if not why:
         _git(repo, "update-ref", "--no-deref",
-             f"refs/constructicon/{target.removeprefix('refs/heads/')}", newest)
+             f"refs/constructicon/{short_name(target)}", newest)
 
 
 def _doubt(authority: Path, target: str, command: str, commit: str, passed: bool) -> None:
     """Keep the newest landing that did not pass a later command, until something that contains
     it passes that command. The tag has the command as its text."""
-    name = f"refs/doubts/{target.removeprefix('refs/heads/')}/" + hashlib.sha256(
+    name = f"refs/doubts/{short_name(target)}/" + hashlib.sha256(
         command.encode()).hexdigest()[:16]
     if not passed:
         _git(authority, "update-ref", name, _git(
@@ -217,7 +281,7 @@ def _prove(authority: Path, landing: Landing) -> None:
 
 
 def _proofs(repo: Path) -> dict[str, tuple[str, str, str, str, str]]:
-    """What the newest proof here of each landing says, the newest last: the branch, when, and what
+    """What the newest proof here of each landing says, the newest last: the target, when, and what
     the check said. Then the tree of the landed commit, and the commit that landed with it."""
     # Anybody can have written one, so read with care: its own name, one parent, and its files.
     made = [proof for line in _git(
@@ -229,7 +293,8 @@ def _proofs(repo: Path) -> dict[str, tuple[str, str, str, str, str]]:
         repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
         "--format=%H %T %P %s", "--stdin", given="\n".join(proof[2] for proof in made),
     ).split("\n") if (landing := re.fullmatch(
-        r"(\w+) (\w+) \w+ (\w+) constructicon: verified merge of \3 into refs/heads/(\S+)", line))}
+        r"(\w+) (\w+) \w+ (\w+) constructicon: verified merge of \3 into "
+        r"(refs/(?:heads|remotes)/\S+)", line))}
     proofs: dict[str, tuple[str, str, str, str, str]] = {}
     for _, commit, tree, at, why in (proof.groups() for proof in made):
         if (landing := landings.get(commit)) and landing[2] == tree:
@@ -274,12 +339,22 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
     # They wait only when the newest is our target. Else it followed a branch that had them and
     # was changed since.
     landed = _landed(authority, target, ours, base) if ours else []
-    if ours in landed and not drop:
+    waits = ours in landed
+    if waits and target.startswith(REMOTE):
+        # A push has to keep the remote's own line of commits, so they wait only on exactly the
+        # commit that it has now. And what it had before, somebody took out there.
+        had = _git(common, "rev-list", "--stdin", f"^{base}", given=_git(
+            common, "rev-list", "-g", target)).split()
+        waits = not {*landed} & {*had} and base == _git(
+            authority, "rev-parse", "--verify", "--quiet", f"{ours}~{len(landed)}", no="")
+    if waits and not drop:
         _deliver(common, authority, target, ours, why)
         return ours
-    branch = target.removeprefix("refs/heads/")
+    branch = short_name(target)
     if ours in landed:
-        print(f"Dropped. These are no longer on their way to {branch}. To have one, land it again:")
+        print(f"Dropped. These are no longer on their way to {branch}. To have one, land it again:"
+              if drop else f"{branch} has moved, and not to one of these landings. What it does "
+              "not have yet has to land again:")
         print(_git(authority, "log", "--no-walk", "--format=    %h %s",
                    *(f"{commit}^2" for commit in landed)))
     elif drop:
@@ -453,7 +528,7 @@ def _report(repo: Path, authority: Path, target: str, landing: Landing, merge: s
         # An agent does what this line says.
         print(f"To go on, {merge}{repair}, and type the same command again.")
         return 1
-    branch, commit = target.removeprefix("refs/heads/"), landing.commit
+    branch, commit = short_name(target), landing.commit
     _deliver(repo, authority, target, commit)
     print(f"\n{landing.outcome.capitalize()} on refs/constructicon/{branch}: {commit}")
     if landing.outcome == "landed":
@@ -595,33 +670,63 @@ def _take(repo: Path, authority: Path, target: str, commit: str) -> tuple[str, s
     """If a landing waits, the commands that show it and bring it to the branch.
     Both name the commit, because the reference can move while a person looks.
     Before them "take" if it can be taken, or "doubt" if it must not be."""
-    branch = target.removeprefix("refs/heads/")
-    if _contains(repo, target, commit):
+    branch, at = short_name(target), _refs(repo, target).get(target, target)
+    if _contains(repo, at, commit):
         return "", ""
-    if not _contains(repo, commit, target):  # Git would refuse the command.
-        return "", (f"\n{branch} got other commits. The next landing checks them together "
-                    f"with {commit[:12]}.\n")
+    if not _contains(repo, commit, at):  # Git would refuse the command.
+        return "", f"\n{branch} got other commits. The next landing " + (
+            "starts from what it has then.\n" if target.startswith(REMOTE) else
+            f"checks them together with {commit[:12]}.\n")
+    still = (f"{branch} was at {at[:12]} when it was last fetched, and does not have this landing "
+             "yet." if target.startswith(REMOTE) else f"{branch} has not moved.")
     if doubt := _git(  # Not about what the owner took nevertheless.
             authority, "for-each-ref", "--count=1", "--format=%(*objectname) %(contents)",
             f"--merged={commit}",
-            f"--no-merged={_commit(repo, branch)}", f"refs/doubts/{branch}/*"):
+            f"--no-merged={at}", f"refs/doubts/{branch}/*"):
         failed, _, command = doubt.partition(" ")
         has = "It" if failed == commit else f"It has {failed[:12]}, which"
         return "doubt", (
-            f"\n{branch} has not moved. Do not take {commit[:12]} yet. {has} later did not pass "
+            f"\n{still} Do not take {commit[:12]} yet. {has} later did not pass "
             f"this one:\n\n    {command}\n\nRepair it in a branch, and "
             "land that with this command. If it is repaired already, land any branch that landed "
             "again with this command. If the command is the mistake, start with --drop, and land "
             "what it names again.\n")
+    if target.startswith(REMOTE):
+        return next((("take", f"\n{still} {_push(repo, branch, *remote, commit)}")
+                     for remote in _remotes(repo, target)), ("", ""))
     # Git moves a branch only from the folder that has it, if there is one.
     folder = _git(repo, "for-each-ref", "--format=%(worktreepath)", target)
     why = "" if folder else " No folder has it checked out, so git merge cannot move it."
     there = f'-C "{folder}" ' if folder and Path(folder) != repo else ""
     return "take", (
-            f"\n{branch} has not moved.{why} Its owner looks at what is new, and takes exactly "
+            f"\n{still}{why} Its owner looks at what is new, and takes exactly "
             f"that tested commit:\n\n    git diff {branch}..{commit}\n    "
             + (f"git {there}merge --ff-only {commit}\n" if folder else
                f"git fetch . {commit}:{branch}\n"))
+
+
+def _push(repo: Path, onto: str, remote: str, there: str, commit: str) -> str:
+    """The commands that show a landing and bring it to a remote. Without any force, Git refuses
+    when the remote has something that the landing does not."""
+    own = f"{REMOTE}{remote}/"
+    # The branch that landed is the second parent. A branch that was made from origin/main follows
+    # that, so only where it is pushed to says what its name is there.
+    names = [name.removeprefix(own) for name in _git(
+        repo, "for-each-ref", f"--points-at={commit}^2",
+        f"--format=%(push)%0a{own}%(refname:lstrip=2)", "refs/heads").split("\n")
+        if name.startswith(own)]
+    mine = next((name for name in names if name != there), "BRANCH")
+    fetched, pushed = (_git(repo, "remote", "get-url", *way, remote) for way in ((), ("--push",)))
+    return (
+        "Who may push there looks at what is new, and pushes exactly that tested commit:\n\n    "
+        + _typed("git", "diff", f"{onto}..{commit}") + "\n    "
+        + _typed("git", "push", remote, f"{commit}:refs/heads/{there}")
+        + "\n\nIf Git refuses the push, somebody was faster. Then type the same landing again.\n"
+        f"If {onto} takes only pull requests, make one from a branch that has the landing. It "
+        "brings all that git diff shows:\n\n    "
+        + _typed("git", "push", remote, f"{commit}:refs/heads/{mine}") + "\n"
+        + f"\nNote: {remote} has one address to fetch from and another one to push to.\n"
+        * (fetched != pushed))
 
 
 def _program(authority: Path, merged: tuple[str, ...], name: str, *rest: str) -> str:
@@ -889,20 +994,22 @@ def _entries(repo: Path, state: Path, known: dict[str, Any],
     current = runs[-1] if runs and runs[-1].created_at.timestamp() >= (
         looked if held is None else held) else None
     waits = _waits(state)
-    refs = _refs(repo, "refs/heads", "refs/constructicon")
-    tested = _refs(state / "authority.git", "refs/heads") if runs else {}
+    refs = _refs(repo, "refs/heads", "refs/remotes", "refs/constructicon")
+    tested = _refs(state / "authority.git", "refs/heads", "refs/remotes") if runs else {}
+    proofs = _proofs(repo)
 
     def where(target: str, commit: str, gone: str = "landed, dropped") -> str:
-        branch = target.removeprefix("refs/heads/")
+        branch = short_name(target)
         for folder, at, said in (
                 (repo, refs.get(target), f"landed, in {branch}"),
                 (repo, refs.get(f"refs/constructicon/{branch}"), f"landed, waits for {branch}"),
                 (state / "authority.git", tested.get(target), "interrupted")):  # Not delivered.
             if at and commit in _fixed(folder, "rev-list", "--merges", at):
                 return said
-        return gone
+        # As after a squash.
+        return f"landed, in {branch} by its files" if commit in proofs and target in refs and (
+            proofs[commit][3] in (tree for tree, *_ in _line(repo, refs[target]))) else gone
 
-    proofs = _proofs(repo)
     subjects = dict(line.partition(" ")[::2] for line in _fixed(
         repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
         "--format=%H %s", "--stdin", given="\n".join((
@@ -915,7 +1022,7 @@ def _entries(repo: Path, state: Path, known: dict[str, Any],
             ref.removeprefix("refs/heads/") for ref, at in refs.items()
             if at == commit and ref.startswith("refs/heads/")), **more)
 
-    entries, landed = [], set()
+    entries, landed = [], dict[str, str]()  # What landed, and on which target.
     for run, made in zip(runs, found, strict=True):
         verdict, why, command, target = "nothing decided", made.get("failure", ""), "", ""
         spent: dict[str, float] = {}
@@ -930,7 +1037,7 @@ def _entries(repo: Path, state: Path, known: dict[str, Any],
             command = "".join(name for name, *_ in landing.checks[:1] if name not in (
                 "already-integrated", "merge-conflict", "packages", "install"))
             if landing.commit:
-                landed.add(landing.commit)
+                landed[landing.commit] = target
                 verdict = where(target, landing.commit)
             elif bad and not landing.undecided:
                 verdict = "refused"
@@ -943,22 +1050,22 @@ def _entries(repo: Path, state: Path, known: dict[str, Any],
             target=target, spent=spent, took=None if run in begun else (
                 made["ended"] - run.created_at).total_seconds()))
     # In a new clone only the proofs know what landed. Nobody dropped what is not there yet.
-    for commit, (branch, at, why, _, candidate) in proofs.items():
+    for commit, (target, at, why, _, candidate) in proofs.items():
         if commit not in landed:
-            target = f"refs/heads/{branch}"
             entries.append(entry(
-                where(target, commit, f"landed, not in {branch}"), candidate,
+                where(target, commit, f"landed, not in {short_name(target)}"), candidate,
                 datetime.fromtimestamp(int(at)), why=why, target=target))
-    landed |= proofs.keys() if tested else set()  # Only here are the doubts known.
+            if tested:  # Only here are the doubts known.
+                landed[commit] = target
     entries.sort(key=lambda each: each.began)
     entries += [entry("waiting", commit, datetime.fromtimestamp(since))
                 for since, commit in waits]
     authority = state / "authority.git"
     return entries, {
-        branch: _take(repo, authority, f"refs/heads/{branch}", commit)
+        branch: _take(repo, authority, landed[commit], commit)
         for ref, commit in refs.items()
-        if commit in landed and (branch := ref.removeprefix("refs/constructicon/")) != ref
-        and f"refs/heads/{branch}" in refs}, held, refs
+        if (branch := ref.removeprefix("refs/constructicon/")) != ref
+        and landed.get(commit) in refs and short_name(landed[commit]) == branch}, held, refs
 
 
 def _lines(entries: list[Entry]) -> Iterator[str]:
@@ -971,6 +1078,34 @@ def _lines(entries: list[Entry]) -> Iterator[str]:
             yield f"{'':14}{entry.why}"
 
 
+@functools.lru_cache(maxsize=16)
+def _line(repo: Path, tip: str) -> list[list[str]]:
+    """Each commit that a branch itself got, the oldest first: its tree, its name, its subject."""
+    return [line.split(" ", 2) for line in _git(
+        repo, "rev-list", "--first-parent", "--reverse", "--no-commit-header", "--format=%T %H %s",
+        tip).split("\n")]
+
+
+def _tested(repo: Path, target: str, tip: str, proofs: Mapping[str, tuple[str, ...]]) -> None:
+    """Say of each commit that a branch got since its first one with a proof what was tested."""
+    trees = {proof[3] for proof in proofs.values()}
+    rows = [("tested" if commit in proofs else "same files" if tree in trees else "no proof",
+             commit, subject) for tree, commit, subject in _line(repo, tip)]
+    rows = [*itertools.dropwhile(lambda row: row[0] == "no proof", rows)]
+    name = short_name(target) + ", as last fetched" * target.startswith(REMOTE)
+    if not rows:
+        print(f"\n{name} is {tip[:12]}. No proof here names it, or a commit with the same files.")
+        return
+    count = Counter(said for said, *_ in rows)
+    print(f"\n{name}: {len(rows)} commit{'s' * (len(rows) != 1)} since the first one with a proof. "
+          f"Tested exactly: {count['tested']}. Only the files of a tested one: "
+          f"{count['same files']}. No proof: {count['no proof']}.")
+    if len(rows) > NEWEST:
+        print(f"    {len(rows) - NEWEST} older, and then:")
+    for said, commit, subject in rows[-NEWEST:]:
+        _row(f"    {commit[:12]}  {said:<10}  {subject}")
+
+
 def _list() -> int:
     """Show every landing of this repository, the newest last. This changes nothing."""
     repo, _, state = _places()
@@ -979,19 +1114,9 @@ def _list() -> int:
         print("Nothing has landed here.")
     for line in _lines(entries):
         _row(line)
-    for branch in sorted({"main", *(proof[0] for proof in proofs.values())} if proofs else ()):
-        at = refs.get(f"refs/heads/{branch}")
-        if not at or takes.get(branch, ("", ""))[0]:  # As it says below, it has not moved yet.
-            continue
-        tree = _git(repo, "rev-parse", f"{at}^{{tree}}")  # A squash has the files of the landing.
-        like = at if at in proofs else next(
-            (commit for commit, proof in reversed(proofs.items()) if proof[3] == tree), "")
-        print(f"\n{branch} is {at[:12]}" + (
-            ", exactly the commit that this proof names:" if like == at else
-            f". No proof names it, but its files are exactly those of {like[:12]}:" if like else
-            ". No proof here names it, or a commit with the same files."))
-        if like:
-            _row(f"{'':14}{proofs[like][2]}")
+    for target in sorted({"refs/heads/main", *(proof[0] for proof in proofs.values())} & refs.keys()
+                         if proofs else ()):
+        _tested(repo, target, refs[target], proofs)
     print("".join(text for _, text in takes.values()), end="")
     crews, lost = _crews(state)
     if (takes or proofs) and (crews or lost):
@@ -1027,11 +1152,7 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
         claim.close()
     with lane:
         os.utime(state / "lane.lock")  # So that --list knows which run is not dead.
-        target = f"refs/heads/{onto}"
-        # Exactly this name. Windows and macOS find main as Main too, where no landing waits.
-        base = _refs(repo, target).get(target)
-        if base is None:
-            raise Unready(f"there is no branch {onto!r} to land on. Name it with --onto")
+        target, base = _base(repo, onto)
         if branch is None:
             _prepare(state, common, target, base, base, drop=True)
             return 0
@@ -1062,7 +1183,14 @@ def _run(branch: str | None, onto: str, check: tuple[str, ...], why: bool = Fals
         # Without the option, a look at the state may rewrite the developer's index.
         if _git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"):
             print("Your uncommitted changes are not part of this check.")
-        print(f"Checking the merge of {branch} ({candidate[:12]}) into {onto}. First this "
+        upstream, _, apart = _git(repo, "for-each-ref", "--format=%(upstream) %(upstream:track)",
+                                  target).partition(" ")
+        if upstream.startswith(REMOTE) and (behind := re.search(r"behind (\d+)", apart)):
+            print(f"{onto} is {behind[1]} commit{'s' * (behind[1] != '1')} behind "
+                  f"{short_name(upstream)}, as last fetched. To land on what that has now, use "
+                  f"--onto {short_name(upstream)}.")
+        now = f", which is {base[:12]} now" * target.startswith(REMOTE)
+        print(f"Checking the merge of {branch} ({candidate[:12]}) into {onto}{now}. First this "
               "checks out the merge, which can take a minute. Then your command runs there, as "
               "you, with no sandbox. Its output comes at the end.", flush=True)
         authority = state / "authority.git"
@@ -1167,7 +1295,8 @@ def main() -> None:
                "2 nothing decided. With --why: 0 the merge passes now, 1 a change is named, or "
                "the branch fails alone, 2 nothing is proven.")
     parser.add_argument("branch", nargs="?")
-    parser.add_argument("--onto", help="the branch to land on (default: main)")
+    parser.add_argument("--onto", help="the branch to land on (default: main), here or of a "
+                        "remote, such as origin/main")
     parser.add_argument("--why", action="store_true",
                         help="land nothing, and look for the change that the branch fails with")
     parser.add_argument("--repair", metavar="CREW",

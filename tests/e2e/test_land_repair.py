@@ -26,7 +26,17 @@ from constructicon.api.repair import BLOCK, CREW_TIMEOUT_S, Shift, Work, _judges
 from constructicon.api.system import Constructicon
 from constructicon.substrate.git.authority import lock_file
 from constructicon.substrate.journal.sqlite import SqliteJournal
-from tests.e2e.test_land import CHECK, PRICE, REPO_ROOT, START, Shop, uv_project
+from tests.e2e.test_land import (
+    CHECK,
+    ORIGIN,
+    PRICE,
+    REPO_ROOT,
+    START,
+    Shop,
+    to_type,
+    uv_project,
+    with_a_remote,
+)
 
 SOON = ("from constructicon.api import land, repair\nrepair.CREW_TIMEOUT_S = 3\n"
         "if __name__ == '__main__':\n    land.main()")
@@ -506,6 +516,21 @@ def test_a_crew_can_object_to_the_generated_test_after_a_diagnostic(shop: Shop) 
     assert done.returncode == 1, done.stdout + done.stderr
     assert "Diagnostic failed on" in done.stdout and "the crew changed nothing" in done.stdout
     assert crews(shop) == "tester coffee coffee " and not shop.merges()
+
+
+def test_a_test_and_its_repair_land_on_what_a_remote_has(shop: Shop) -> None:
+    there = with_a_remote(shop)
+    there.commit({"theirs.py": ""})
+    there.git("push", "-q", "origin", "main")
+    now = there.git("rev-parse", "main")
+    args = two(shop, "coffee", f"assert os.path.exists('theirs.py')\n{SHOWS}", (
+        "assert git('diff', '--name-only', 'origin/main...HEAD') == 'test_coffee.py\\n'\n" + PAYS))
+    done = shop.typed(*args, *ORIGIN, *CHECK)
+    assert done.returncode == 0, done.stdout + done.stderr
+    commit = shop.git("rev-parse", "refs/constructicon/origin/main")
+    assert shop.git("rev-parse", f"{commit}^") == now
+    assert shop.git("rev-parse", f"{commit}^2") == shop.git("rev-parse", "coffee-repair")
+    assert to_type(done.stdout)[-1][-1] == f"{commit}:refs/heads/coffee-repair", done.stdout
 
 
 def test_a_report_leads_to_a_test_and_a_repair_that_land(shop: Shop) -> None:

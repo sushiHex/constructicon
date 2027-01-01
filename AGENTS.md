@@ -33,22 +33,18 @@ can open consoles or spawn process trees on isolated runners, including delegate
 
 Agents that work side by side in worktrees of one clone land their branches with this
 project's own command. One pull request then brings all of them to GitHub. Whoever opens it
-prepares the clone once: the command comes from GitHub and not from a branch that it checks,
-and the clone's own `main` must be the current one, because the branches land on that.
+prepares the computer once, so that the command comes from GitHub and not from a branch that it
+checks:
 
 ```bash
 uv tool install --force git+https://github.com/sushiHex/constructicon
-git fetch origin main:main
 ```
-
-Git refuses the second line while a worktree has `main` checked out. Type `git pull --ff-only`
-there instead.
 
 Each agent gets these lines:
 
 ```text
 When your branch is committed and ready, run:
-  constructicon-land <your branch> -- uv run --locked python -m constructicon._verify --at-once 8
+  constructicon-land <your branch> --onto origin/main -- uv run --locked python -m constructicon._verify --at-once 8
 Exit code 0: it landed, and you are done. Do not merge into main or move it.
 Exit code 1, and the last line starts with "To go on": it did not land. Do what that line says.
 Any other end says nothing about your branch. If your command was right, stop and report the output.
@@ -60,11 +56,12 @@ busy computer. So what fails beside others runs again alone, and that answer cou
 bad branch before the suite. The newest landing then becomes the branch of the pull request:
 
 ```bash
-git push origin refs/constructicon/main:refs/heads/<name>
+git push origin refs/constructicon/origin/main:refs/heads/<name>
 ```
 
 Merge it with a merge commit, so that `main` gets exactly the commits that were tested. The
-required checks still decide.
+required checks still decide. When something else reaches `main` on GitHub first, the next
+landing starts from that, and names the branches that have to land again.
 
 ## Engineering rules
 
