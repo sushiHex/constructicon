@@ -561,7 +561,8 @@ def test_a_new_clone_tells_what_was_tested_from_what_was_not(shop: Shop) -> None
                 for line in said.splitlines()]
 
     exact = there.listed()
-    assert without_time(exact) == without_time(shop.listed()), exact
+    # Two landings of the same second have no order there.
+    assert sorted(without_time(exact)) == sorted(without_time(shop.listed())), exact
     assert exact.count("  landed, in main  ") == 2, exact
     assert ("\nmain: 2 commits since the first one with tested files. Tested exactly: 2. Only the "
             f"files of a tested one: 0. No proof: 0.\n    {first[:12]}  tested      constructicon: "
@@ -593,6 +594,8 @@ def test_a_new_clone_tells_what_was_tested_from_what_was_not(shop: Shop) -> None
     undone = there.land("back", *NOTES)  # It makes the files that main had once.
     assert undone.returncode == 0, undone.stdout + undone.stderr
     assert "  landed, waits for main  " in there.listed(), there.listed()
+    there.git("reset", "-q", "--hard", first)  # The same files, and the landing was never there.
+    assert "by its files" not in there.listed(), there.listed()
 
 
 @pytest.mark.parametrize("whose", ["new", "own"])

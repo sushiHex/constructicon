@@ -1007,9 +1007,15 @@ def _entries(repo: Path, state: Path, known: dict[str, Any],
         """The landings that a branch got by their files. Those below such a one came with it."""
         line = _fixed(repo, "rev-list", "--first-parent", "--no-commit-header", "--format=%H %T",
                       refs[target]) if target in refs else ""
-        # What the branch had before a landing says nothing about it.
+
+        def since(base: str) -> str:
+            """What the branch got after the base of a landing, or of those that it waited with."""
+            while base not in line and base in proofs:
+                base = proofs[base][4]
+            return line.partition(base)[0] if base in line else ""
+
         like = [commit for commit, (onto, _, _, tree, base, _) in proofs.items()
-                if onto == target and tree in line.partition(base)[0]]
+                if onto == target and tree in since(base)]
         return like and _fixed(repo, "rev-list", "--merges", "--stdin", given="\n".join(like))
 
     def where(target: str, commit: str, gone: str = "landed, dropped") -> str:
