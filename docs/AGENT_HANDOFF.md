@@ -24,7 +24,9 @@ raised `pp>=1` to `pp>=4` landed after a run with pp 3, and every new clone fail
 resolves what is lent together with what the merge declares, and refuses what does not fit.
 The price: when `main` itself pins the release that it fails with, nothing is lent any more,
 and merges there are refused. Not solved: in a uv workspace, what a project declares does not
-count for this when the one at the top does not need that project.
+count for this when the one at the top does not need that project. Nor does an extra whose packages
+are all there for another reason, and such a wrong merge still lands. Also, when uv stopped halfway,
+the second try failed because of the folder that the first one left. Now it replaces that folder.
 
 ## Second unattended run (#693)
 

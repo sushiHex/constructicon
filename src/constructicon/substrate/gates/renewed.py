@@ -389,7 +389,8 @@ def _must(argv: list[str], merge: Path, env: Mapping[str, str]) -> None:
     done = _run(argv, merge, env)
     if done.returncode == 2:  # On Windows, a virus scanner can hold a new program for a moment.
         time.sleep(1)
-        done = _run(argv, merge, env)
+        # The first "uv venv" can have left a part of the folder.
+        done = _run(argv, merge, {**env, "UV_VENV_CLEAR": "1"})
     if done.returncode:
         said = (done.stderr or done.stdout).strip()[-3000:]
         if done.returncode == 1 and "network was disabled" not in said:

@@ -664,6 +664,27 @@ def test_a_package_from_a_folder_of_a_repository_is_installed_from_there() -> No
         "one @ git+https://a.test/b.git@c0ffee#subdirectory=packages/one")
 
 
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to make an environment")
+def test_the_second_try_replaces_what_the_first_one_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A good merge was refused. The first "uv venv" stopped halfway, and the second only said
+    that there was something in the folder."""
+    run, folder = renewed._run, tmp_path / "env"
+
+    def stops_halfway(argv: list[str], *_: object) -> subprocess.CompletedProcess[str]:
+        monkeypatch.setattr(renewed, "_run", run)
+        (folder / SCRIPTS).mkdir(parents=True)
+        (folder / SCRIPTS / "half").touch()
+        return subprocess.CompletedProcess(argv, 2, "", "another process uses the file")
+
+    monkeypatch.setattr(renewed, "_run", stops_halfway)
+    monkeypatch.setattr(renewed.time, "sleep", lambda _: None)
+    renewed._must(["uv", "venv", "-q", "--python", sys.executable, str(folder)], tmp_path,
+                  {name: text for name, text in os.environ.items() if name != "UV_VENV_CLEAR"})
+    assert (folder / "pyvenv.cfg").is_file() and not (folder / SCRIPTS / "half").exists()
+
+
 def test_the_import_rule_is_part_of_the_check_set(
     world: World, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
