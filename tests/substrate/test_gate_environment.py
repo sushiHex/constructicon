@@ -658,6 +658,51 @@ def test_a_merge_gets_no_package_that_the_commit_before_does_not_need(
     assert "it is not clear which of them it needs" in note.detail
 
 
+@pytest.mark.parametrize("own_passes", [False, True])
+@pytest.mark.parametrize(("has", "loaded", "named", "says"), [
+    ("numpy==2.5, rich==15.1, six==2, tea==2, cup==1",
+     "scipy==1, pytest-xdist==3, numpy==2.4, rich==14.3, six==1, tea==1, cup==1",
+     "numpy, rich, scipy, cup",
+     "no pytest-xdist, scipy. It has numpy 2.5 (yours: 2.4), rich 15.1 (yours: 14.3), "
+     "and 2 more not the same as yours."),
+    ("", "scipy==1", "scipy", "no scipy."),
+    ("rich==15.1", "rich==14.3", "rich", "rich 15.1 (yours: 14.3)."),
+    ("six==2", "six==1", "", "1 not the same as yours."),
+    (", ".join(f"p{at}==2" for at in range(50)), ", ".join(f"p{at}==1" for at in range(50)),
+     ", ".join(f"p{at}" for at in range(50)), ", ".join(
+         f"{name} 2 (yours: 1)" for name in sorted(f"p{at}" for at in range(50))[:20])
+     + ", and 30 more not the same as yours."),
+    # An address can have a password in it.
+    ("one==1, two @ https://a.test/two==1", "one @ file:///a/one, two==1, cup @ https://a.test/cup",
+     "one, two, cup", "no cup. It has one (not the same as yours), two (not the same as yours)."),
+    ("one==1", "one==C:/a", "one", "one (not the same as yours)."),  # So can a broken version.
+    (None, "scipy==1", "scipy", ""),  # It could not be made.
+    ("scipy==1", "", "", ""),
+    ("scipy==1, six==1", "scipy==1", "scipy", ""),
+])
+def test_a_refusal_says_what_the_new_environment_lacks(
+    has: str | None, loaded: str, named: str, says: str, own_passes: bool,
+) -> None:
+    """Regression for issue #693. Nobody could learn from two notes which package was missing."""
+    def needs(lines: str) -> dict[str, str]:
+        return {line.split(" @ ")[0].split("==")[0]: line for line in lines.split(", ") if line}
+
+    def said(ok: bool, *more: Any) -> _Said:
+        return _Said((CheckResult(name="check", status="passed" if ok else "failed", elapsed_s=0,
+                                  detail="why: it"),), True, (), *more)
+
+    mine = needs(loaded)
+    used = {name: need for name, need in mine.items() if name in named.split(", ")}, mine
+    says = says and f" Of your packages that it loaded, the new environment of the merge has {says}"
+    _, about = GateRunner._with_yours(
+        cast(Any, None), said(False, None if has is None else needs(has)), cast(Any, None),
+        lambda which: said(False, {}) if which else said(own_passes, {}, used), "abc", True)
+    note = (f"which of them it needs.{says} Declare what it needs. Or, to use your own packages, "
+            f"{runner._OWN}.") if own_passes else f"also not with your own packages: why: it.{says}"
+    assert about.endswith(note), about
+    assert runner.NEW not in about and runner.YOURS not in about  # --repair looks for these.
+
+
 def test_a_package_from_a_folder_of_a_repository_is_installed_from_there() -> None:
     origin = {"url": "https://a.test/b.git", "subdirectory": "packages/one", **COMMIT}
     assert renewed._need("one", {"version": "1", "origin": origin}) == (
