@@ -20,16 +20,23 @@ contains the original freeze cited in the revision-unit decision.
 
 When `main` needs an old package of the developer that no file declares, the merge gets it too.
 It replaced what the merge itself declares: a branch that only raised `pp>=1` to `pp>=4` landed
-after a run with pp 3, and every new clone failed. Now the gate asks uv if it would replace what
-is lent to install once more what the merge declares. It asks the same for the commit before. What
-does not fit the merge, but fits that one, is not lent, nor what it brought.
+after a run with pp 3, and every new clone failed. Now the gate first asks uv, with a dry run, if
+it can install what is lent together with what is declared. It asks that for the commit before and
+for the merge. When only the merge says no, it gets only those that fit.
 
-Three other rules were built, attacked with real landings and dropped: to resolve both together,
-to repeat the installation for every merge, and to do that only when certain files change. Each
-refused good merges because of what `main` itself declares. Do not decide by the name of a file:
-`setup.py` can read any. Still wrong: a branch asks for a newer release in a requirements file, an
-extra or a group of which the developer lacks another package. It lands, and a clone that installs
-that fails (`old-gap-half-installed-file`).
+Other rules were built, attacked with real landings and dropped: to install both together, to
+repeat the installation after lending, to do that only when certain files change, and to read in a
+dry run what uv would replace. Each refused good merges, because of what `main` itself declares or
+because of the order of two lines. Only uv's yes or no does not depend on them.
+
+Still wrong, and older than this. They land, and a clone fails:
+
+- The branch raises a release in a requirements file, an extra or a group that is not installed,
+  because the developer lacks another package of it, or it names nothing that `requirements.txt`
+  does not name (`old-gap-half-installed-file`).
+- What is lent does not fit `main` either, and the branch raises that release further.
+- The branch declares a package with the same module as the one that is lent.
+- The branch uses a new function of a package whose release with it does not fit what is lent.
 
 ## A refusal says what the new environment lacks (#693)
 

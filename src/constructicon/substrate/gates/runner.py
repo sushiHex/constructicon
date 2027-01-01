@@ -102,7 +102,7 @@ class _Said:
     # What they used of the caller's packages: what the project's files name, and all of it.
     used: tuple[Mapping[str, str], Mapping[str, str]] = ({}, {})
     ran: left_out.Ran = frozenset()
-    unfit: frozenset[str] = frozenset()  # What lending changed against what it declares.
+    fits: bool = False  # Whether what it should be lent fits what it declares.
 
     @property
     def ok(self) -> bool:
@@ -505,7 +505,7 @@ class GateRunner:
         if said.ok and said.more:
             assert self._which is not None
             more, parts = dataclasses.replace(
-                self._which, more=said.more, unfit=None), _words(said.more)
+                self._which, more=said.more, fits=False), _words(said.more)
             if (wide := this(both := _fair(more, base))).ok:
                 notes.append(f"It passes with {parts} too.")
             elif wide.uninstallable and base(more).uninstallable:
@@ -568,7 +568,7 @@ class GateRunner:
             self._which = which = _fair(lent(needs), base)
             words = ", ".join(need for *_, need in which.yours)
             # To declare what does not fit would contradict what is declared.
-            if (more := this(which)).ok and not more.unfit:
+            if (more := this(which)).ok and more.fits:
                 return more, (f"{before} needs {words} too, and has it {YOURS}. Declare that, and "
                               "a new clone has it as well.")
             return more, (f"{before} passes in such an environment with {words}, which it does "
@@ -639,7 +639,7 @@ class GateRunner:
         return _Said(
             tuple(checks), bool(more), tuple(dict.fromkeys(itertools.chain(*more))),
             next((made.needs for made in environments.values() if made.made_by), None), used, ran,
-            frozenset[str]().union(*(made.unfit for made in environments.values())))
+            bool(environments) and all(made.fits for made in environments.values()))
 
 
 class BoundGateRunner:
@@ -716,8 +716,8 @@ def _about(made: environment.GateEnvironment) -> str:
 
 
 def _fair(which: renewed.Which, base: Callable[[Which], _Said]) -> renewed.Which:
-    """The merge is not to blame for what does not fit the commit before it either."""
-    return dataclasses.replace(which, unfit=base(which).unfit) if which.yours else which
+    """The merge is not to blame when these do not fit what the commit before declares either."""
+    return dataclasses.replace(which, fits=base(which).fits) if which.yours else which
 
 
 def _differs(has: Mapping[str, str] | None, named: Mapping[str, str],

@@ -215,7 +215,7 @@ class GateEnvironment:
     left_out: tuple[str, ...] = ()
     # The extras, groups and requirements files that it lacks, and the caller can have installed.
     more: tuple[tuple[str, str], ...] = ()
-    unfit: frozenset[str] = frozenset()  # What lending changed against what the merge declares.
+    fits: bool = True  # Whether what it should be lent fits what the merge declares.
 
     def loaded(self) -> set[tuple[str, str]]:
         """The files that a Python of this environment ran, of the merge or of a package."""

@@ -545,7 +545,7 @@ NOT_MISSING = f"{NOT_NAMED}, base loaded+named failed, base loaded+named+old"
     (f"{HAD}, base named passed, merge named failed", "merge named",
      "base passes in such an environment with named==1, which it does not declare"),
     (f"{HAD}, base named passed, merge named install", "merge named", "with named==1, which"),
-    # The merge has the blame only for what does not fit the base too. To declare that is no advice.
+    # To declare what does not fit what is declared is no advice.
     (f"{HAD}, base named passed, merge named unfit passed", "merge named",
      "base passes in such an environment with named==1, which it does not declare"),
     (f"{HAD}, base named unfit passed, merge named unfit passed", "merge named",
@@ -595,7 +595,7 @@ def test_a_comparison_tells_what_the_merge_may_have(
     gates = GateRunner(journal=cast(Any, None), authority=cast(Any, None),
                        target_ref="refs/heads/main", checks=(), checkout=True)
     left = [run.split() for run in runs.split(", ")]
-    named, unfit = {"named": "named==1"}, dict[str, set[str]]()
+    named, fits = {"named": "named==1"}, dict[str, bool]()
 
     def once(commit: str, _subject: object, _tags: str, older: object, which: Which) -> _Said:
         assert older == ("base", "mine")  # Each looks for the same extras.
@@ -603,9 +603,9 @@ def test_a_comparison_tells_what_the_merge_may_have(
                  ] if which else ["own"]
         assert which is None or {need[0]: need[1] for need in which.yours}.get("old", had) == had
         who, asked, *more, status = left.pop(0)
-        if which and which.yours:  # The base has no such set, and the merge has that of the base.
-            assert which.unfit == (None if who == "base" else unfit[asked])
-            unfit.setdefault(asked, {"named"} if "unfit" in more else set())
+        if which and which.yours:  # The merge is told if these fit the base.
+            assert which.fits == (who == "merge" and fits[asked])
+            fits.setdefault(asked, "unfit" not in more)
         assert (commit, "+".join(kinds) or "new") == (who, asked)
         made = asked != "own" and more not in (["none"], ["alone"])
         return _Said((CheckResult.model_validate({
@@ -615,7 +615,7 @@ def test_a_comparison_tells_what_the_merge_may_have(
             {"old": "old==2"} if made and status in ("passed", "failed", "timeout") else None,
             ({}, {}) if made or more == ["alone"] else (
                 named, {"old": "old==1", **named, "loaded": "loaded==1"}),
-            unfit=frozenset({"named"} if "unfit" in more else ()))
+            fits="unfit" not in more)
 
     had = "" if "base new none" in runs else "old==2"  # What a new environment of main has.
     monkeypatch.setattr(gates, "_once", once)
@@ -723,13 +723,11 @@ def test_a_package_from_a_folder_of_a_repository_is_installed_from_there() -> No
 def test_a_lent_package_does_not_replace_what_the_lock_file_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Regression for issue #693. A branch that raised pp to 4 landed after a run with pp 3. What
-    only pp 3 needs has to go with it, or a merge that uses it without declaring it lands. But the
-    merge is not to blame when pp 3 does not fit what main declares either."""
+    """Regression for issue #693. A branch that raised pp to 4 landed after a run with pp 3, or
+    with one that needs pp 3. But it is not to blame when pp 3 does not fit what main declares."""
     packages, merge = tmp_path / "packages", tmp_path / "merge"
     packages.mkdir()
-    for name, version, needs in (("pp", 3, "bridge"), ("pp", 4, ""), ("qq", 1, ""),
-                                 ("old", 1, "pp<4"), ("pp", 2, ""), ("bridge", 1, "")):
+    for name, version, needs in (("pp", 3, ""), ("pp", 4, ""), ("qq", 1, ""), ("old", 1, "pp<4")):
         with zipfile.ZipFile(packages / f"{name}-{version}-py3-none-any.whl", "w") as wheel:
             info = f"{name}-{version}.dist-info"
             wheel.writestr(f"{info}/METADATA",
@@ -747,21 +745,20 @@ def test_a_lent_package_does_not_replace_what_the_lock_file_names(
     venv.create(tmp_path / "venv", with_pip=False)
     python = tmp_path / "venv" / SCRIPTS / ("python.exe" if os.name == "nt" else "python")
     uv = shutil.which("uv") or ""
-    subprocess.run([uv, "lock", "-q", "--python", str(python)], cwd=merge, check=True)
-    pp, qq, old = ("pp", "pp==4", "pp==2"), ("qq", "", "qq==1"), ("old", "", "old==1")
-    three = "pp", "pp==4", "pp==3"
-    for number, (unfit, yours, packages) in enumerate((
-            (None, (three, qq), ("bridge 1", "pp 3", "qq 1")),
-            (set(), (three, qq), ("pp 4", "qq 1")),
-            ({"pp"}, (three, qq), ("bridge 1", "pp 3", "qq 1")),
-            # It brings a pp of its own, so it goes as well.
-            (set(), (old,), ("pp 4",)), (set(), (old, pp), ("pp 4",)))):
+    pp, qq, old = ("pp", "pp==4", "pp==3"), ("qq", "", "qq==1"), ("old", "", "old==1")
+    for number, (locked, fits, yours, packages) in enumerate((
+            (False, False, (pp, qq), ("pp 3", "qq 1")), (False, True, (pp, qq), ("pp 4", "qq 1")),
+            (False, True, (old, qq), ("pp 4", "qq 1")), (False, True, (qq,), ("pp 4", "qq 1")),
+            (True, False, (pp, qq), ("pp 3", "qq 1")), (True, True, (pp, qq), ("pp 4", "qq 1")),
+            (True, True, (old, qq), ("pp 4", "qq 1")), (True, True, (qq,), ("pp 4", "qq 1")))):
+        if locked:
+            subprocess.run([uv, "lock", "-q", "--python", str(python)], cwd=merge, check=True)
         made = renewed.make(
             uv, ("python", "check.py"), python, merge, tmp_path / f"env{number}",
-            shares_history=lambda _: False, older=(), which=renewed.Which(
-                yours=yours, unfit=None if unfit is None else frozenset(unfit)))
-        assert (made.packages, made.unfit) == (packages, {"pp"}), made.made_by
-        assert ("without" in made.made_by) == (unfit == set()), made.made_by
+            shares_history=lambda _: False, older=(),
+            which=renewed.Which(yours=yours, fits=fits, more=(("--group", "dev"),)))
+        assert (made.packages, made.fits) == (packages, yours == (qq,)), made.made_by
+        assert ("without" in made.made_by) == (fits and not made.fits), made.made_by
 
 
 def test_the_import_rule_is_part_of_the_check_set(
