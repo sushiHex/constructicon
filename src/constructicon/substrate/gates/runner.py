@@ -536,7 +536,7 @@ class GateRunner:
         own = base(None) if new.new else new
         if not own.ok:
             return said, (f"{before} does not pass either, also not with your own packages: "
-                          f"{own.reason}")
+                          f"{own.reason}.{_differs(said.has, *own.used)}")
         has, (named, loaded) = new.has or {}, own.used
         maybe: list[tuple[str, str, str]] = []
 
@@ -572,8 +572,9 @@ class GateRunner:
                           f"not declare, and has {YOURS}.")
         return said, (f"{before} does not pass in such an environment either"
                       + ("" if new.ok else f": {new.reason}") + ". It "
-                      "passes with your own packages, and it is not clear which of them it needs. "
-                      f"Declare them. Or, to use your own packages, {_OWN}.")
+                      "passes with your own packages, and it is not clear which of them it needs."
+                      f"{_differs(said.has, named, loaded)} Declare what it needs. Or, to use "
+                      f"your own packages, {_OWN}.")
 
     def _once(self, commit: GitSha, subject: MergeSubject | None, tags: str,
               older: tuple[GitSha, ...], which: Which, since: GitSha | None = None) -> _Said:
@@ -708,6 +709,27 @@ def _about(made: environment.GateEnvironment) -> str:
         f". It is not clear if you installed {_words(made.more)}, so that is left out"
         if made.more else "") + (
         f". Only your own has: {', '.join(made.left_out)}" if made.left_out else "")
+
+
+def _differs(has: Mapping[str, str] | None, named: Mapping[str, str],
+             loaded: Mapping[str, str]) -> str:
+    """What a run ``loaded`` that the merge's environment does not have, or not in the same
+    version. An address is not shown, because it can be private."""
+    if has is None:
+        return ""
+    gone = ", ".join(sorted(loaded.keys() - has.keys()))
+    others = {name for name in loaded.keys() & has.keys() if has[name] != loaded[name]}
+    words = []
+    for name in sorted(others & named.keys())[:20]:  # The note says more after them.
+        (new, _, version), (own, _, yours) = (each[name].partition("==") for each in (has, loaded))
+        words.append(f"{name} {version} (yours: {yours})" if new == own == name
+                     and re.fullmatch(r"[\w.!+-]+", version + yours) else
+                     f"{name} (not the same as yours)")
+    if rest := len(others) - len(words):
+        words.append(f"{'and ' * bool(words)}{rest}{' more' * bool(words)} not the same as yours")
+    parts = [*filter(None, (gone and f"no {gone}", ", ".join(words)))]
+    return (" Of your packages that it loaded, the new environment of the merge has "
+            f"{'. It has '.join(parts)}.") if parts else ""
 
 
 def _words(places: Iterable[renewed.Place]) -> str:

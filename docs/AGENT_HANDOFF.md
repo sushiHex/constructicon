@@ -27,6 +27,18 @@ and merges there are refused. Not solved: in a uv workspace, what a project decl
 count for this when the one at the top does not need that project. Nor does an extra whose packages
 are all there for another reason, and such a wrong merge still lands. Also, when uv stopped halfway,
 the second try failed because of the folder that the first one left. Now it replaces that folder.
+## A refusal says what the new environment lacks (#693)
+
+Two notes of a refusal gave up without a cause, so an agent in a private project
+of ours could not learn what to declare. Both now name what the run with the
+developer's packages loaded and the new environment lacks. They give both versions
+of up to 20 packages that the project's files import, and count the rest.
+No address is shown, and no verdict changes. The lines for agents now ask for
+"To go on" too, because `uvx` also exits with 1 when it cannot start the command.
+
+The search of other versions gives up when the developer's packages contradict
+each other. To force their whole set of versions (`uv --overrides`) was considered
+and not built: it would let merges land that are refused today.
 
 ## Second unattended run (#693)
 
