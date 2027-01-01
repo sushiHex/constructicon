@@ -16,6 +16,24 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The command against a plain worktree (#693)
+
+Nine new agents each landed one of three real finished branches of a private project of ours. Three
+had only the project's files, three the rule to merge in a new worktree, run the whole suite there
+and push exactly that commit, and three this command. The rule for the decision was written before.
+
+- All nine landed clean: two branches broke a test that nobody had run, and the third met a faster
+  push. Each agent ran the whole suite on the merge, also those without a rule about merges.
+- The command took 63 minutes over the three branches, the worktree 47, with about the same tokens.
+  So we do not ask that project to change, and do not say that the command makes an agent faster.
+- 11 of the 16 minutes are one case: a branch that takes tests away makes the command run the suite
+  on the base too, here twice. Its output says how long that took, and not why.
+- Three branches are few, and all nine agents had a goal that named a working `main`. What remains for
+  the command is what an agent cannot say of itself: a proof that others can read.
+
+A landing replay of one real day there, 25 branches: 23 landed with exactly the files of the real
+history, one was refused for a real break, and one good one only because that break was in its base.
+
 ## Land on the main that everybody has (#693)
 
 In the projects that use the command, work lands on GitHub and nobody keeps the local `main` new.
