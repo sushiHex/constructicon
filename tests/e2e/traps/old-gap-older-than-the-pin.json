@@ -1,0 +1,30 @@
+{
+  "note": "main needs a click older than 8.2, and no file says so. The developer also has an older idna than the pin of requirements.txt, which changes nothing. One side drops certifi, and the other starts to use it. A new environment does not have certifi, but the developer still has it.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "No module named 'certifi'",
+  "files": {
+    "requirements.txt": ["certifi", "", "# more", "click", "idna==3.10"],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in sorted(glob.glob(\"check_*.py\")):",
+      "    runpy.run_path(file)"
+    ],
+    "check_errors.py": [
+      "from click.testing import CliRunner",
+      "",
+      "assert CliRunner(mix_stderr=False)"
+    ],
+    "check_names.py": ["import idna", "", "assert idna.encode(\"shop.test\") == b\"shop.test\""]
+  },
+  "first": {"requirements.txt": ["", "# more", "click", "idna==3.10"]},
+  "second": {"check_web.py": ["import certifi", "", "assert certifi.where()"]},
+  "repair": {"requirements.txt": ["certifi", "", "# more", "click", "idna==3.10", "certifi"]},
+  "setup": [
+    ["uv", "pip", "install", "-q", "-r", "requirements.txt"],
+    ["uv", "pip", "install", "-q", "click<8.2", "idna==3.7"]
+  ],
+  "command": ["python", "checks.py"]
+}

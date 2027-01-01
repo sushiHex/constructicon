@@ -255,6 +255,16 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     pin = () if old or (merge / ".python-version").is_file() else (
         "--python", theirs["python"]) if chosen_python or (
             python and re.search(r"\d\.\d", _name(argv[0]))) else ()
+
+    def install_own() -> None:
+        """What the merge itself declares. uv changes only what does not fit that."""
+        if (merge / "uv.lock").is_file():  # "--inexact" keeps what that does not name.
+            _sync(merge, lambda: run("sync", "-q", *["--inexact"] * bool(ran), *pin, *(
+                word for place in places if place[0] != "-r" for word in place),
+                *["--all-packages"] * every, UV_PROJECT_ENVIRONMENT=str(folder)))
+        if words:
+            install(*words)
+
     if (merge / "uv.lock").is_file():
         # One that nothing needed when it was installed is there because all of them are.
         alone = {_normal(dist["name"]) for dist in mine
@@ -263,18 +273,12 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
         members = _members((merge / "uv.lock").read_text("utf-8", "replace"))
         every = bool(alone) and any(all_of and all_of.keys() <= own for all_of in (
             members, *(_members(read("uv.lock")) for read in older)))
-        of_root = {*now}  # "uv pip install" reads only the project at the top.
         for at in map(merge.joinpath, members.values() if every else ()):
             now.update((place, names | now.get(place, set())) for place, names in _places(
                 [], at).items() if place[0] == "--extra")
         places = chosen(now)
-        _sync(merge, lambda: run("sync", "-q", *pin, *(
-            word for place in places if place[0] != "-r" for word in place),
-            *["--all-packages"] * every, UV_PROJECT_ENVIRONMENT=str(folder)))
-        if words := [word for place in places if place[0] == "-r" for word in place]:
-            install(*words)
-        words = [word for place in dict.fromkeys((_OWN, *places)) if place in of_root
-                 for word in place]
+        words = [word for place in places if place[0] == "-r" for word in place]
+        install_own()
     else:
         # As "python -m venv" makes it, unless the developer's was made without pip.
         run("venv", "-q", *["--seed"] * (not chosen_python or "pip" in has), *pin, str(folder))
@@ -283,8 +287,7 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
                  for word in place]
         for project, editable in projects.items():
             words += ["-e", str(project)] if editable else [str(project)]
-        if words:
-            install(*words)
+        install_own()
         if projects:  # Only a build can tell the extras of a setup.py.
             now.update((place, _names(needs)) for place, needs in _extras(
                 dist for dist in _describe(made, merge)["found"]
@@ -296,10 +299,10 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
                          for word in words]
             elif extras and _OWN[1] not in words:
                 words += _OWN
+            ran.clear()
             words += [word for place in places if not projects or place[0] != "--extra"
                       for word in place]
-            ran.clear()
-            install(*words)
+            install_own()
     after = _describe(made, merge)
     ever = set[str]().union(*asked.values(), *now.values())
     for program, version in programs.items():
@@ -311,7 +314,8 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     now_has = {name: _need(name, dist) for dist in after["found"]
                for name in [_normal(dist["name"])]}
     if yours := [need for name, was, need in which.yours if now_has.get(name, "") == was]:
-        install(*words, *yours)  # The merge can declare that it does not go with one of them.
+        install(*yours)
+        install_own()  # A lent package does not replace what the merge asks for.
         after = _describe(made, merge)
     _take_notes(made, after["packages"], merge, read_only=False)
     has = {*declared, "pip", "setuptools", "wheel", *(

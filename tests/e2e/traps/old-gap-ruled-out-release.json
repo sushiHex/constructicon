@@ -1,6 +1,6 @@
 {
   "note": "main needs a click older than 8.2, and no file says so. One side makes requirements.txt obey constraints.txt, and the other asks for click>=8.2 there. A new environment gets a click that main does not work with, but the developer still has the old one.",
-  "broken": {"linux": "refused for another reason", "windows": "refused for another reason"},
+  "broken": {"linux": "refused", "windows": "refused"},
   "good": {"linux": "lands", "windows": "lands"},
   "fails": "unexpected keyword argument 'mix_stderr'",
   "files": {

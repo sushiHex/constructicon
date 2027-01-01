@@ -16,17 +16,19 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
-## A lent package has to fit what the merge declares (#693)
+## The merge's own packages come after the lent ones (#693)
 
-When `main` fails in a new environment and passes with a caller's old package, the merge gets
-that package too. Before, it replaced what the merge's own files declare. So a branch that only
-raised `pp>=1` to `pp>=4` landed after a run with pp 3, and every new clone failed. Now uv
-resolves what is lent together with what the merge declares, and refuses what does not fit.
-The price: when `main` itself pins the release that it fails with, nothing is lent any more,
-and merges there are refused. Not solved: in a uv workspace, what a project declares does not
-count for this when the one at the top does not need that project. Nor does an extra whose packages
-are all there for another reason, and such a wrong merge still lands. Also, when uv stopped halfway,
-the second try failed because of the folder that the first one left. Now it replaces that folder.
+When `main` needs an old package of the developer that no file declares, the merge gets it too.
+It replaced what the merge itself declares: a branch that only raised `pp>=1` to `pp>=4` landed
+after a run with pp 3, and every new clone failed. Now uv installs what is lent, and then once
+more what the merge declares, so only what that rules out is put back. To resolve both together
+was tried, and refused good merges. Two prices: when `main` itself pins the release that it fails
+with, it is as if nothing was lent. So it is when `main` takes the package from a repository
+without naming a commit, because uv then gets the newest one. Still wrong: a branch asks for a
+newer release in a requirements file, an extra or a group of which the developer lacks another
+package. It lands, and a clone that installs that fails (`old-gap-half-installed-file`).
+Without a `uv.lock`, the second try of uv now replaces a folder that the first one left half made.
+
 ## A refusal says what the new environment lacks (#693)
 
 Two notes of a refusal gave up without a cause, so an agent in a private project
