@@ -34,7 +34,9 @@ Still wrong, and older than this. They land, and a clone fails:
 - The branch raises a release in a requirements file, an extra or a group that is not installed,
   because the developer lacks another package of it, or it names nothing that `requirements.txt`
   does not name (`old-gap-half-installed-file`).
-- What is lent does not fit `main` either, and the branch raises that release further.
+- One of the lent packages does not fit `main` either, and the branch raises that release or
+  another one.
+- Only the `uv.lock` of the merge rules out what is lent, and no file declares that.
 - The branch declares a package with the same module as the one that is lent.
 - The branch uses a new function of a package whose release with it does not fit what is lent.
 

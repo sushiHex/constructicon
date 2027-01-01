@@ -270,11 +270,12 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
             now.update((place, names | now.get(place, set())) for place, names in _places(
                 [], at).items() if place[0] == "--extra")
         places = chosen(now)
-        synced = [*(word for place in places if place[0] != "-r" for word in place),
-                  *["--all-packages"] * every]
-        _sync(merge, lambda: run("sync", "-q", *pin, *synced, UV_PROJECT_ENVIRONMENT=str(folder)))
+        _sync(merge, lambda: run("sync", "-q", *pin, *(
+            word for place in places if place[0] != "-r" for word in place),
+            *["--all-packages"] * every, UV_PROJECT_ENVIRONMENT=str(folder)))
         if words := [word for place in places if place[0] == "-r" for word in place]:
             install(*words)
+        words = [word for place in now if place == _OWN or place in places for word in place]
     else:
         # As "python -m venv" makes it, unless the developer's was made without pip.
         run("venv", "-q", *["--seed"] * (not chosen_python or "pip" in has), *pin, str(folder))
@@ -311,11 +312,6 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     now_has = {name: _need(name, dist) for dist in after["found"]
                for name in [_normal(dist["name"])]}
     yours = [need for name, was, need in which.yours if now_has.get(name, "") == was]
-    if yours and (merge / "uv.lock").is_file():
-        pins = folder.with_name(f"{folder.name}.txt")
-        _must([uv, "export", "-q", "--frozen", "--no-hashes", "--no-emit-workspace", "--python",
-               str(made), *synced, "-o", str(pins)], merge, env)
-        words += ["-r", str(pins)]
 
     def fit(needs: list[str]) -> bool:
         """Whether uv could install these together with what the merge declares."""
@@ -327,7 +323,7 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
         return True
 
     fits, lent = not yours or fit(yours), yours
-    if which.fits and not fits:
+    if which.fits and not fits and fit([]):
         lent = []
         for need in yours:
             lent += [need] * fit([*lent, need])
