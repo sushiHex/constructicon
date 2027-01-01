@@ -545,12 +545,11 @@ NOT_MISSING = f"{NOT_NAMED}, base loaded+named failed, base loaded+named+old"
     (f"{HAD}, base named passed, merge named failed", "merge named",
      "base passes in such an environment with named==1, which it does not declare"),
     (f"{HAD}, base named passed, merge named install", "merge named", "with named==1, which"),
-    # One that does not fit what the merge declares is left out, unless it is so without the merge.
-    (f"{HAD}, base named passed, merge named unfit failed", "merge named",
-     "The merge ran without named==1, because that does not fit what it declares now."),
-    (f"{HAD}, base named passed, merge named unfit passed", "merge named", "ran without named==1"),
+    # The merge has the blame only for what does not fit the base too. To declare that is no advice.
+    (f"{HAD}, base named passed, merge named unfit passed", "merge named",
+     "base passes in such an environment with named==1, which it does not declare"),
     (f"{HAD}, base named unfit passed, merge named unfit passed", "merge named",
-     "base needs named==1 too"),
+     "base passes in such an environment with named==1, which it does not declare"),
     (f"{NOT_NAMED}, base loaded+named passed, base loaded passed, merge loaded passed",
      "merge loaded", "base needs loaded==1 too"),
     (f"{NOT_NAMED}, base loaded+named passed, base loaded failed, merge loaded+named failed",
@@ -730,7 +729,7 @@ def test_a_lent_package_does_not_replace_what_the_lock_file_names(
     packages, merge = tmp_path / "packages", tmp_path / "merge"
     packages.mkdir()
     for name, version, needs in (("pp", 3, "bridge"), ("pp", 4, ""), ("qq", 1, ""),
-                                 ("bridge", 1, "")):
+                                 ("old", 1, "pp<4"), ("pp", 2, ""), ("bridge", 1, "")):
         with zipfile.ZipFile(packages / f"{name}-{version}-py3-none-any.whl", "w") as wheel:
             info = f"{name}-{version}.dist-info"
             wheel.writestr(f"{info}/METADATA",
@@ -749,15 +748,20 @@ def test_a_lent_package_does_not_replace_what_the_lock_file_names(
     python = tmp_path / "venv" / SCRIPTS / ("python.exe" if os.name == "nt" else "python")
     uv = shutil.which("uv") or ""
     subprocess.run([uv, "lock", "-q", "--python", str(python)], cwd=merge, check=True)
-    for number, (unfit, packages) in enumerate((
-            (None, ("bridge 1", "pp 3", "qq 1")), (set(), ("pp 4", "qq 1")),
-            ({"pp"}, ("bridge 1", "pp 3", "qq 1")))):
+    pp, qq, old = ("pp", "pp==4", "pp==2"), ("qq", "", "qq==1"), ("old", "", "old==1")
+    three = "pp", "pp==4", "pp==3"
+    for number, (unfit, yours, packages) in enumerate((
+            (None, (three, qq), ("bridge 1", "pp 3", "qq 1")),
+            (set(), (three, qq), ("pp 4", "qq 1")),
+            ({"pp"}, (three, qq), ("bridge 1", "pp 3", "qq 1")),
+            # It brings a pp of its own, so it goes as well.
+            (set(), (old,), ("pp 4",)), (set(), (old, pp), ("pp 4",)))):
         made = renewed.make(
             uv, ("python", "check.py"), python, merge, tmp_path / f"env{number}",
             shares_history=lambda _: False, older=(), which=renewed.Which(
-                yours=(("pp", "pp==4", "pp==3"), ("qq", "", "qq==1")),
-                unfit=None if unfit is None else frozenset(unfit)))
+                yours=yours, unfit=None if unfit is None else frozenset(unfit)))
         assert (made.packages, made.unfit) == (packages, {"pp"}), made.made_by
+        assert ("without" in made.made_by) == (unfit == set()), made.made_by
 
 
 def test_the_import_rule_is_part_of_the_check_set(

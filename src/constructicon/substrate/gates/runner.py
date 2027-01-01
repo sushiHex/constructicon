@@ -102,7 +102,7 @@ class _Said:
     # What they used of the caller's packages: what the project's files name, and all of it.
     used: tuple[Mapping[str, str], Mapping[str, str]] = ({}, {})
     ran: left_out.Ran = frozenset()
-    unfit: frozenset[str] = frozenset()  # What was lent to it against what it declares.
+    unfit: frozenset[str] = frozenset()  # What lending changed against what it declares.
 
     @property
     def ok(self) -> bool:
@@ -567,17 +567,12 @@ class GateRunner:
                 break
             self._which = which = _fair(lent(needs), base)
             words = ", ".join(need for *_, need in which.yours)
-            more = this(which)
-            # An advice to declare one of these would contradict what the merge declares.
-            wrong = ", ".join(need for name, _, need in which.yours
-                              if name in more.unfit - (which.unfit or set()))
-            if more.ok and not wrong:
+            # To declare what does not fit would contradict what is declared.
+            if (more := this(which)).ok and not more.unfit:
                 return more, (f"{before} needs {words} too, and has it {YOURS}. Declare that, and "
                               "a new clone has it as well.")
             return more, (f"{before} passes in such an environment with {words}, which it does "
-                          f"not declare, and has {YOURS}." + (
-                              f" The merge ran without {wrong}, because that does not fit what it "
-                              "declares now.") * bool(wrong))
+                          f"not declare, and has {YOURS}.")
         return said, (f"{before} does not pass in such an environment either"
                       + ("" if new.ok else f": {new.reason}") + ". It "
                       "passes with your own packages, and it is not clear which of them it needs."

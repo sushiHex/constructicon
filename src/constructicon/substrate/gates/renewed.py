@@ -123,8 +123,8 @@ class Which:
     # Packages in the developer's version. Before each is what a new environment of the commit
     # before the merge has instead. When that of the merge has another one, the merge says which.
     yours: tuple[tuple[str, str, str], ...] = ()
-    # Those of them that do not fit what the commit before declares either. Any other that does not
-    # fit what the merge declares is left out. None is for that commit itself: it gets them all.
+    # What they change in the commit before against what that declares. When they change more in
+    # the merge, it does not get them. None is for that commit itself: it gets them all.
     unfit: frozenset[str] | None = None
 
 
@@ -314,19 +314,25 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
     if yours := [need for name, was, need in which.yours if now_has.get(name, "") == was]:
         install(*yours)
         after = _describe(made, merge)
-        # They do not fit when uv would replace them to install once more what the merge declares.
+        # Would uv undo some of that to install once more what the merge declares?
+        lent = {name for dist in after["found"] for name in [_normal(dist["name"])]
+                if now_has.get(name) != _need(name, dist)}
         for again in (synced and [*synced, "--inexact"], words and ["pip", "install", *words]):
             changes = _changes([uv, *again, "--python", str(made)], merge, {
                 **env, "UV_PROJECT_ENVIRONMENT": str(folder)}) if again else set[str]()
             if changes is None:
                 raise Unprovable("uv does not tell if your packages fit what the merge declares")
-            unfit |= changes & {name for name, *_ in which.yours}
+            unfit |= changes & lent
         if which.unfit is not None and (wrong := unfit - which.unfit):
+            # It can also be something that they need. Then none of them stays.
+            out = [each for each in which.yours if each[0] in wrong] or [*which.yours]
             # What these brought has to go too, so a new environment never gets them.
             new = make(uv, argv, python, merge, folder.with_name(f"{folder.name}n"), older=older,
                        shares_history=shares_history, which=replace(which, yours=tuple(
-                           each for each in which.yours if each[0] not in wrong)))
-            return replace(new, unfit=new.unfit | wrong)
+                           each for each in which.yours if each not in out)))
+            return replace(new, unfit=new.unfit | wrong, made_by=(
+                f"{new.made_by}, without {', '.join(need for *_, need in out)}, which does not "
+                "fit what the merge declares"))
     _take_notes(made, after["packages"], merge, read_only=False)
     has = {*declared, "pip", "setuptools", "wheel", *(
         _normal(dist["name"]) for dist in after["found"])}
@@ -402,8 +408,9 @@ def _run(argv: list[str], at: Path, env: Mapping[str, str]) -> subprocess.Comple
 def _changes(argv: list[str], at: Path, env: Mapping[str, str]) -> set[str] | None:
     """What uv would install, replace or remove, or None when it does not tell."""
     done = _run([*argv, "--dry-run", "--color", "never"], at, env)
-    return None if done.returncode else {
-        _normal(name) for name in re.findall(r"(?m)^ [-+~] ([\w.-]+)", done.stderr)}
+    names = {_normal(name) for name in re.findall(r"(?m)^ [-+~] ([\w.-]+)", done.stderr)}
+    return None if done.returncode or not (
+        names or "Would make no changes" in done.stderr) else names
 
 
 def _must(argv: list[str], merge: Path, env: Mapping[str, str]) -> None:
