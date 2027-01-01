@@ -121,7 +121,7 @@ def _page(repo: Path, state: Path, known: dict[str, Any], ended: bool = False) -
         done, lost = [], LOST
     busy = {name for crew in crews for name in crew.names}
     targets = [entry.target for entry in entries if entry.target]
-    target = "refs/heads/main" if "refs/heads/main" in refs or not targets else targets[-1]
+    target = targets[-1] if targets else "refs/heads/main"
     main = short_name(target)
 
     def those(*which: str) -> dict[str, list[str]]:

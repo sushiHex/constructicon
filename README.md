@@ -288,8 +288,8 @@ git fetch --no-prune origin 'refs/proofs/v2/*:refs/proofs/v2/*'
 ```
 
 Then `constructicon-land --list` works there without a network. It shows the landings, and then what
-`main` really has, and each other branch that a proof names, such as `origin/main` as you last
-fetched it. One line counts the commits since the first one with a proof: how many were tested
+each branch that a proof names really has, such as `main`, or `origin/main` as you last fetched it.
+One line counts the commits since the first one with tested files: how many were tested
 exactly, how many have only the files of a tested one, as after a squash, and how many have no proof.
 Below it are the newest 20. A merge counts as one commit. "Tested" means by the command that the
 proof names, which can be less than your whole suite. No proof does not mean that a commit is bad:
@@ -313,8 +313,8 @@ push to your repository can write one.
   then. When it cannot fetch, it decides nothing. It pushes nothing, and prints the push to type, and
   one for a pull request. What waits for `origin/main` waits only until somebody else moves that, also
   by a squash. Then the next run names what has to land again. Git refuses the push when the remote
-  got something else since the test. One thing it cannot know: if somebody set the remote's branch
-  back to an older commit since then, the push brings the removed commits back.
+  got something else since the test. But if somebody takes a landing out there again, by setting the
+  branch back, it waits again, and the next push brings it back. `git diff` shows it.
 - Your command runs as you, **with no sandbox**. Do not use it on code you do not trust.
 - It names the new or changed Python files that it did not see running. A file that ran is
   not proof that its new behaviour is tested. With tox it cannot see which files ran.

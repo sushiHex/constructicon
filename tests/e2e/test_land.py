@@ -446,7 +446,7 @@ def test_the_list_says_what_became_of_every_landing(shop: Shop) -> None:
     assert rows[6].startswith(f"nothing decided         {at['basket']} (basket)")
     assert "...: infrastructure_error: refused: these checks would not" in rows[7], said
     git, *take = shlex.split(said.splitlines()[-1])
-    assert "\nmain is " in said and git == "git" and len(rows) == 15, said
+    assert git == "git" and len(rows) == 13, said
     shop.git(*take)
     shop.git("branch", "-qD", "euros")
     taken = shop.listed()
@@ -514,7 +514,7 @@ def test_the_list_does_not_wait_for_the_landing_that_it_shows(shop: Shop) -> Non
     assert "  landed, waits for develop  " in waits and "  interrupted  " in waits, waits
     assert waits.splitlines()[-1] == done.stdout.splitlines()[-1], waits
     # The proof is of another branch, so it says nothing about main.
-    assert f"\nmain is {shop.git('rev-parse', 'main')[:12]}. No proof here names it" in waits, waits
+    assert "\nmain" not in waits, waits
 
 
 def another_computer(shop: Shop) -> Shop:
@@ -563,8 +563,8 @@ def test_a_new_clone_tells_what_was_tested_from_what_was_not(shop: Shop) -> None
     exact = there.listed()
     assert without_time(exact) == without_time(shop.listed()), exact
     assert exact.count("  landed, in main  ") == 2, exact
-    assert ("\nmain: 2 commits since the first one with a proof. Tested exactly: 2. Only the files "
-            f"of a tested one: 0. No proof: 0.\n    {first[:12]}  tested      constructicon: "
+    assert ("\nmain: 2 commits since the first one with tested files. Tested exactly: 2. Only the "
+            f"files of a tested one: 0. No proof: 0.\n    {first[:12]}  tested      constructicon: "
             ) in exact, exact
     assert f"\n    {newest[:12]}  tested      constructicon: verified merge of " in exact, exact
     page = land_page._page(there.repo, there.root / "no state", {})
@@ -582,9 +582,17 @@ def test_a_new_clone_tells_what_was_tested_from_what_was_not(shop: Shop) -> None
     there.git("reset", "-q", "--soft", f"{first}^")
     there.git("commit", "-qm", "squash")
     files = there.listed()
-    assert "\nmain: 1 commit since the first one with a proof. Tested exactly: 0. Only" in files
+    assert "\nmain: 1 commit since the first one with tested files. Tested exactly: 0." in files
     assert f"\n    {there.git('rev-parse', 'main')[:12]}  same files  squash\n" in files, files
-    assert "  landed, not in main  " in files and "  landed, in main by its files  " in files, files
+    assert files.count("  landed, in main by its files  ") == 2, files  # It has both of them.
+
+    there.git("switch", "-qc", "back", newest)
+    there.git("revert", "--no-edit", "-m", "1", newest)
+    there.git("switch", "-q", "main")
+    there.git("reset", "-q", "--hard", newest)
+    undone = there.land("back", *NOTES)  # It makes the files that main had once.
+    assert undone.returncode == 0, undone.stdout + undone.stderr
+    assert "  landed, waits for main  " in there.listed(), there.listed()
 
 
 @pytest.mark.parametrize("whose", ["new", "own"])
@@ -839,7 +847,7 @@ def test_what_waits_for_a_remote_waits_only_while_it_did_not_move(shop: Shop) ->
         ("an older commit", lambda: theirs("reset", "-q", "--hard", "HEAD^"), [], ["work5"]),
         ("another history", lambda: theirs("commit", "-q", "--amend", "-m", "again"),
          [], ["work6"]),
-        ("a push that is taken out again", taken_out_again, [], ["work7"]),
+        ("a push that is taken out again", taken_out_again, ["work7"], []),
     ), 2):
         happens()
         name = next(lands)
@@ -856,6 +864,32 @@ def test_what_waits_for_a_remote_waits_only_while_it_did_not_move(shop: Shop) ->
         brings = shop.git("log", "--no-merges", "--format=%s", f"{now}..{newest()}").splitlines()
         assert sorted(brings) == [f"is {each}" for each in (*waits, name)], what
         assert Path(shop.env["RUNS"]).read_text() == "ran " * number, what
+
+
+def test_a_branch_with_an_older_landing_lands_again_and_waits(shop: Shop) -> None:
+    """As when its pull request got the landing, and something else reached main first."""
+    there = with_a_remote(shop)
+    shop.branch("words", {"note.txt": "words\n"})
+    request = to_type(shop.typed("cents", *ORIGIN, *NOTES).stdout)[-1]
+    shop.git(*request)
+    there.commit({"more.txt": "x"})
+    there.git("push", "-q", "origin", "main")
+    now = there.git("rev-parse", "main")
+    why = shop.typed("words", "--why", *ORIGIN, *NOTES)
+    assert why.returncode == 0 and "origin/main has moved" in why.stdout, why.stdout + why.stderr
+    assert "waits for" not in shop.listed(), shop.listed()
+
+    again = shop.typed("cents", *ORIGIN, *NOTES)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert to_type(again.stdout)[-1][-1].endswith(":refs/heads/BRANCH"), again.stdout
+    assert request[-1].endswith(":refs/heads/cents") and "a new name for BRANCH" in again.stdout
+    shop.git("branch", "-qf", "cents", "origin/cents")  # Its author pulls.
+    for name in ("cents", "words"):
+        done = shop.typed(name, *ORIGIN, *NOTES)
+        assert done.returncode == 0 and "has moved" not in done.stdout, done.stdout + done.stderr
+    newest = shop.git("rev-parse", "refs/constructicon/origin/main")
+    assert shop.git("rev-parse", f"{newest}~3") == now
+    assert len(shop.git("log", "--no-merges", "--format=%h", f"{now}..{newest}").split()) == 2
 
 
 def test_a_name_that_means_two_branches_is_refused(shop: Shop) -> None:
@@ -896,13 +930,14 @@ def test_the_list_counts_what_was_tested_of_a_remote(shop: Shop) -> None:
     at = [commit[:12] for commit in shop.git(
         "rev-list", "--first-parent", "--reverse", "origin/main").split()[1:]]
     said = shop.listed()
-    assert ("\norigin/main, as last fetched: 4 commits since the first one with a proof. Tested "
-            "exactly: 1. Only the files of a tested one: 2. No proof: 1.\n"
+    assert ("\norigin/main, as last fetched: 4 commits since the first one with tested files. "
+            "Tested exactly: 1. Only the files of a tested one: 2. No proof: 1.\n"
             f"    {at[0]}  tested      constructicon: verified merge of ") in said, said
     assert (f"\n    {at[1]}  same files  change\n    {at[2]}  same files  nothing new\n"
             f"    {at[3]}  no proof    change\n") in said, said
-    assert "  landed, in origin/main  " in said, said
-    assert "\norigin/main got other commits. The next landing starts from what it has" in said, said
+    assert "  landed, in origin/main  " in said and "waits for" not in said, said
+    assert "  landed, in origin/main by its files  " in said, said
+    assert "\norigin/main got other commits, so Git would refuse to push " in said, said
     shop.git("remote", "set-url", "origin", (shop.root / "origin.git").as_uri())
     assert shop.typed("--drop", *ORIGIN[:2]).stdout.startswith("Dropped.")
     said = shop.listed()

@@ -26,14 +26,16 @@ branch says when that is behind, as last fetched.
 - A target is the full name of a reference everywhere: `refs/heads/main` or
   `refs/remotes/origin/main`. A name that fits two things is refused.
 - What waits for a remote's branch is forgotten, by name, when that moved to anything but one of
-  these landings. So a squash costs the landings that waited one more run each. It is also
-  forgotten when the reflog shows that the remote had it and has it no more. A removal that this
-  clone never fetched cannot be seen.
+  these landings. So a squash costs the landings that waited one more run each.
+- The push for a pull request names a branch only when exactly one fits and Git can bring the landing
+  to it. After `main` moved, the branch of an open request has an older landing, and needs a new name.
 - `--list` counts what was tested exactly, only by its files, or not at all, for each commit
-  since the first one with a proof. It asks no network.
+  since the first one with tested files. It asks no network.
 
 Considered and not built: a push with a lease, which Git refuses falsely for a second landing, and
-keeping what waits when the files are equal, which says nothing about what somebody wanted.
+keeping what waits when the files are equal, which says nothing about what somebody wanted. Built and
+taken out again: to forget what the reflog says that the remote had once. It forgot a landing that
+somebody had landed again on purpose, again and again.
 
 ## A lent package has to fit what the merge declares (#693)
 

@@ -59,7 +59,8 @@ bad branch before the suite. The newest landing then becomes the branch of the p
 git push origin refs/constructicon/origin/main:refs/heads/<name>
 ```
 
-Merge it with a merge commit, so that `main` gets exactly the commits that were tested. The
+Take a new name each time: Git refuses one that has an older landing. Merge it with a merge
+commit, so that `main` gets exactly the commits that were tested. The
 required checks still decide. When something else reaches `main` on GitHub first, the next
 landing starts from that, and names the branches that have to land again.
 

@@ -42,7 +42,7 @@ import tempfile
 import time
 import traceback
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -280,9 +280,9 @@ def _prove(authority: Path, landing: Landing) -> None:
     _git(authority, "update-ref", f"{PROOFS}/{proof}", proof)
 
 
-def _proofs(repo: Path) -> dict[str, tuple[str, str, str, str, str]]:
+def _proofs(repo: Path) -> dict[str, tuple[str, ...]]:
     """What the newest proof here of each landing says, the newest last: the target, when, and what
-    the check said. Then the tree of the landed commit, and the commit that landed with it."""
+    the check said. Then the tree of the landed commit, its base, and what landed with it."""
     # Anybody can have written one, so read with care: its own name, one parent, and its files.
     made = [proof for line in _git(
         repo, "for-each-ref", "--sort=refname", "--sort=committerdate", "--format="
@@ -293,13 +293,13 @@ def _proofs(repo: Path) -> dict[str, tuple[str, str, str, str, str]]:
         repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
         "--format=%H %T %P %s", "--stdin", given="\n".join(proof[2] for proof in made),
     ).split("\n") if (landing := re.fullmatch(
-        r"(\w+) (\w+) \w+ (\w+) constructicon: verified merge of \3 into "
+        r"(\w+) (\w+) (\w+) (\w+) constructicon: verified merge of \4 into "
         r"(refs/(?:heads|remotes)/\S+)", line))}
-    proofs: dict[str, tuple[str, str, str, str, str]] = {}
+    proofs: dict[str, tuple[str, ...]] = {}
     for _, commit, tree, at, why in (proof.groups() for proof in made):
         if (landing := landings.get(commit)) and landing[2] == tree:
             proofs.pop(commit, None)  # The newer one goes to the end.
-            proofs[commit] = landing[4], at, why, tree, landing[3]
+            proofs[commit] = landing[5], at, why, tree, landing[3], landing[4]
     return proofs
 
 
@@ -342,11 +342,10 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
     waits = ours in landed
     if waits and target.startswith(REMOTE):
         # A push has to keep the remote's own line of commits, so they wait only on exactly the
-        # commit that it has now. And what it had before, somebody took out there.
-        had = _git(common, "rev-list", "--stdin", f"^{base}", given=_git(
-            common, "rev-list", "-g", target)).split()
-        waits = not {*landed} & {*had} and base == _git(
-            authority, "rev-parse", "--verify", "--quiet", f"{ours}~{len(landed)}", no="")
+        # commit that it has now. A branch can bring an older landing too, which is not on the line.
+        line = _git(authority, "rev-list", "--first-parent", ours, f"^{base}").split()
+        waits = {*line} <= {*landed} and base == _git(
+            authority, "rev-parse", "--verify", "--quiet", f"{ours}~{len(line)}", no="")
     if waits and not drop:
         _deliver(common, authority, target, ours, why)
         return ours
@@ -360,7 +359,7 @@ def _prepare(state: Path, common: Path, target: str, base: str, candidate: str,
     elif drop:
         print(f"Nothing waits for {branch}.")
     # In this order: after a kill between two of them, the next run delivers it again.
-    if not why:
+    if not why or ours in landed:
         _git(common, "update-ref", "--no-deref", "-d", f"refs/constructicon/{branch}")
     _git(authority, "update-ref", target, base, ours or "0" * len(base))
     if drop:
@@ -674,9 +673,10 @@ def _take(repo: Path, authority: Path, target: str, commit: str) -> tuple[str, s
     if _contains(repo, at, commit):
         return "", ""
     if not _contains(repo, commit, at):  # Git would refuse the command.
-        return "", f"\n{branch} got other commits. The next landing " + (
-            "starts from what it has then.\n" if target.startswith(REMOTE) else
-            f"checks them together with {commit[:12]}.\n")
+        return "", f"\n{branch} got other commits" + (
+            f", so Git would refuse to push {commit[:12]}. What {branch} does not have of it yet "
+            "has to land again.\n" if target.startswith(REMOTE) else
+            f". The next landing checks them together with {commit[:12]}.\n")
     still = (f"{branch} was at {at[:12]} when it was last fetched, and does not have this landing "
              "yet." if target.startswith(REMOTE) else f"{branch} has not moved.")
     if doubt := _git(  # Not about what the owner took nevertheless.
@@ -709,14 +709,17 @@ def _push(repo: Path, onto: str, remote: str, there: str, commit: str) -> str:
     """The commands that show a landing and bring it to a remote. Without any force, Git refuses
     when the remote has something that the landing does not."""
     own = f"{REMOTE}{remote}/"
-    # The branch that landed is the second parent. A branch that was made from origin/main follows
-    # that, so only where it is pushed to says what its name is there.
-    names = [name.removeprefix(own) for name in _git(
-        repo, "for-each-ref", f"--points-at={commit}^2",
-        f"--format=%(push)%0a{own}%(refname:lstrip=2)", "refs/heads").split("\n")
-        if name.startswith(own)]
-    mine = next((name for name in names if name != there), "BRANCH")
-    fetched, pushed = (_git(repo, "remote", "get-url", *way, remote) for way in ((), ("--push",)))
+    # The branch that landed is the second parent. Where it is pushed to says what its name is
+    # there. It is named only when nothing else fits, and when Git can bring the landing to it.
+    first, *others = _git(repo, "for-each-ref", f"--points-at={commit}^2", "--format=%(if)%(push)"
+                          f"%(then)%(push)%(else){own}%(refname:lstrip=2)%(end)",
+                          "refs/heads").split("\n")
+    mine = first.removeprefix(own)
+    if others or first != own + mine or mine == there or shlex.quote(mine) != mine or not all(
+            _contains(repo, commit, old) for old in _refs(repo, first).values()):
+        mine = "BRANCH"
+    fetched, pushed = (_git(repo, "remote", "get-url", *way, remote)
+                       for way in ((), ("--push", "--all")))
     return (
         "Who may push there looks at what is new, and pushes exactly that tested commit:\n\n    "
         + _typed("git", "diff", f"{onto}..{commit}") + "\n    "
@@ -725,7 +728,8 @@ def _push(repo: Path, onto: str, remote: str, there: str, commit: str) -> str:
         f"If {onto} takes only pull requests, make one from a branch that has the landing. It "
         "brings all that git diff shows:\n\n    "
         + _typed("git", "push", remote, f"{commit}:refs/heads/{mine}") + "\n"
-        + f"\nNote: {remote} has one address to fetch from and another one to push to.\n"
+        + "\nTake a new name for BRANCH.\n" * (mine == "BRANCH")
+        + f"\nNote: {remote} pushes to another address than it fetches from, or to more than one.\n"
         * (fetched != pushed))
 
 
@@ -998,17 +1002,28 @@ def _entries(repo: Path, state: Path, known: dict[str, Any],
     tested = _refs(state / "authority.git", "refs/heads", "refs/remotes") if runs else {}
     proofs = _proofs(repo)
 
+    @functools.cache
+    def squashed(target: str) -> Sequence[str]:
+        """The landings that a branch got by their files. Those below such a one came with it."""
+        line = _fixed(repo, "rev-list", "--first-parent", "--no-commit-header", "--format=%H %T",
+                      refs[target]) if target in refs else ""
+        # What the branch had before a landing says nothing about it.
+        like = [commit for commit, (onto, _, _, tree, base, _) in proofs.items()
+                if onto == target and tree in line.partition(base)[0]]
+        return like and _fixed(repo, "rev-list", "--merges", "--stdin", given="\n".join(like))
+
     def where(target: str, commit: str, gone: str = "landed, dropped") -> str:
-        branch = short_name(target)
+        branch, tip = short_name(target), refs.get(target)
+        if tip and commit in _fixed(repo, "rev-list", "--merges", tip):
+            return f"landed, in {branch}"
+        if commit in squashed(target):
+            return f"landed, in {branch} by its files"
         for folder, at, said in (
-                (repo, refs.get(target), f"landed, in {branch}"),
                 (repo, refs.get(f"refs/constructicon/{branch}"), f"landed, waits for {branch}"),
                 (state / "authority.git", tested.get(target), "interrupted")):  # Not delivered.
             if at and commit in _fixed(folder, "rev-list", "--merges", at):
                 return said
-        # As after a squash.
-        return f"landed, in {branch} by its files" if commit in proofs and target in refs and (
-            proofs[commit][3] in (tree for tree, *_ in _line(repo, refs[target]))) else gone
+        return gone
 
     subjects = dict(line.partition(" ")[::2] for line in _fixed(
         repo, "rev-list", "--no-walk", "--ignore-missing", "--no-commit-header",
@@ -1050,7 +1065,7 @@ def _entries(repo: Path, state: Path, known: dict[str, Any],
             target=target, spent=spent, took=None if run in begun else (
                 made["ended"] - run.created_at).total_seconds()))
     # In a new clone only the proofs know what landed. Nobody dropped what is not there yet.
-    for commit, (target, at, why, _, candidate) in proofs.items():
+    for commit, (target, at, why, *_, candidate) in proofs.items():
         if commit not in landed:
             entries.append(entry(
                 where(target, commit, f"landed, not in {short_name(target)}"), candidate,
@@ -1078,27 +1093,25 @@ def _lines(entries: list[Entry]) -> Iterator[str]:
             yield f"{'':14}{entry.why}"
 
 
-@functools.lru_cache(maxsize=16)
-def _line(repo: Path, tip: str) -> list[list[str]]:
-    """Each commit that a branch itself got, the oldest first: its tree, its name, its subject."""
-    return [line.split(" ", 2) for line in _git(
-        repo, "rev-list", "--first-parent", "--reverse", "--no-commit-header", "--format=%T %H %s",
-        tip).split("\n")]
-
-
-def _tested(repo: Path, target: str, tip: str, proofs: Mapping[str, tuple[str, ...]]) -> None:
-    """Say of each commit that a branch got since its first one with a proof what was tested."""
+def _tested(repo: Path, target: str, tip: str, proofs: Mapping[str, tuple[str, ...]],
+            waits: bool) -> None:
+    """Say what was tested of each commit that a branch got since the first one with files that
+    were."""
     trees = {proof[3] for proof in proofs.values()}
     rows = [("tested" if commit in proofs else "same files" if tree in trees else "no proof",
-             commit, subject) for tree, commit, subject in _line(repo, tip)]
+             commit, subject) for tree, commit, subject in (line.split(" ", 2) for line in _git(
+                 repo, "rev-list", "--first-parent", "--reverse", "--no-commit-header",
+                 "--format=%T %H %s", tip).split("\n"))]
     rows = [*itertools.dropwhile(lambda row: row[0] == "no proof", rows)]
-    name = short_name(target) + ", as last fetched" * target.startswith(REMOTE)
+    name, fetched = short_name(target), ", as last fetched" * target.startswith(REMOTE)
     if not rows:
-        print(f"\n{name} is {tip[:12]}. No proof here names it, or a commit with the same files.")
+        if not waits:
+            print(f"\n{name} is {tip[:12]}{fetched}. No proof here names it, or a commit with the "
+                  "same files.")
         return
     count = Counter(said for said, *_ in rows)
-    print(f"\n{name}: {len(rows)} commit{'s' * (len(rows) != 1)} since the first one with a proof. "
-          f"Tested exactly: {count['tested']}. Only the files of a tested one: "
+    print(f"\n{name}{fetched}: {len(rows)} commit{'s' * (len(rows) != 1)} since the first one with "
+          f"tested files. Tested exactly: {count['tested']}. Only the files of a tested one: "
           f"{count['same files']}. No proof: {count['no proof']}.")
     if len(rows) > NEWEST:
         print(f"    {len(rows) - NEWEST} older, and then:")
@@ -1114,9 +1127,8 @@ def _list() -> int:
         print("Nothing has landed here.")
     for line in _lines(entries):
         _row(line)
-    for target in sorted({"refs/heads/main", *(proof[0] for proof in proofs.values())} & refs.keys()
-                         if proofs else ()):
-        _tested(repo, target, refs[target], proofs)
+    for target in sorted({proof[0] for proof in proofs.values()} & refs.keys()):
+        _tested(repo, target, refs[target], proofs, bool(takes.get(short_name(target), ("",))[0]))
     print("".join(text for _, text in takes.values()), end="")
     crews, lost = _crews(state)
     if (takes or proofs) and (crews or lost):
