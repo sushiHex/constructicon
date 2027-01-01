@@ -20,15 +20,18 @@ from constructicon.substrate.git.authority import lock_file
 from tests.e2e.test_land import CHECK, START, Shop, shop  # noqa: F401
 from tests.e2e.test_land_repair import FITS, SHOWS, crew, two
 
-# Presses Ctrl+C when a file appears. Windows sends a real one to the whole console.
+# Presses Ctrl+C in the next pause after a file appears. Windows sends a real one to the whole
+# console. This one only Python gets, and at work it can then wait forever for a Git that waits for
+# its input: the git.exe in PATH is a starter, and only that is killed.
 PRESSED = """
-import os, signal, threading, time
+import os, signal, time
 from constructicon.api import land
-def press():
-    while not os.path.exists(os.environ['PRESS']):
-        time.sleep(0.05)
-    signal.raise_signal(signal.SIGINT)
-threading.Thread(target=press, daemon=True).start()
+sleep = time.sleep
+def pressed(seconds):
+    if os.path.exists(os.environ['PRESS']):
+        signal.raise_signal(signal.SIGINT)
+    sleep(seconds)
+time.sleep = pressed
 land.main()
 """
 # A reader looks at the file of a process that waits in the moment before this has its lock.
