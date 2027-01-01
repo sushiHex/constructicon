@@ -711,32 +711,12 @@ def test_a_package_from_a_folder_of_a_repository_is_installed_from_there() -> No
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to make an environment")
-def test_the_second_try_replaces_what_the_first_one_left(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A good merge was refused. The first "uv venv" stopped halfway, and the second only said
-    that there was something in the folder."""
-    run, folder = renewed._run, tmp_path / "env"
-
-    def stops_halfway(argv: list[str], *_: object) -> subprocess.CompletedProcess[str]:
-        monkeypatch.setattr(renewed, "_run", run)
-        (folder / SCRIPTS).mkdir(parents=True)
-        (folder / SCRIPTS / "half").touch()
-        return subprocess.CompletedProcess(argv, 2, "", "another process uses the file")
-
-    monkeypatch.setattr(renewed, "_run", stops_halfway)
-    monkeypatch.setattr(renewed.time, "sleep", lambda _: None)
-    renewed._must(["uv", "venv", "-q", "--python", sys.executable, str(folder)], tmp_path,
-                  {name: text for name, text in os.environ.items() if name != "UV_VENV_CLEAR"})
-    assert (folder / "pyvenv.cfg").is_file() and not (folder / SCRIPTS / "half").exists()
-
-
-@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to make an environment")
 def test_a_lent_package_does_not_replace_what_the_lock_file_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Regression for issue #693. A branch that raised pp to 4 landed after a run with pp 3. What
-    only pp 3 needs has to go with it, or a merge that uses it without declaring it lands."""
+    only pp 3 needs has to go with it, or a merge that uses it without declaring it lands. But a
+    merge that changes no declaration rules nothing out: main has the same one."""
     packages, merge = tmp_path / "packages", tmp_path / "merge"
     packages.mkdir()
     for name, version, needs in (("pp", 3, "bridge"), ("pp", 4, ""), ("qq", 1, ""),
@@ -759,10 +739,12 @@ def test_a_lent_package_does_not_replace_what_the_lock_file_names(
     python = tmp_path / "venv" / SCRIPTS / ("python.exe" if os.name == "nt" else "python")
     uv = shutil.which("uv") or ""
     subprocess.run([uv, "lock", "-q", "--python", str(python)], cwd=merge, check=True)
-    made = renewed.make(uv, ("python", "check.py"), python, merge, tmp_path / "env",
-                        shares_history=lambda _: False, older=(), which=renewed.Which(yours=(
-                            ("pp", "pp==4", "pp==3"), ("qq", "", "qq==1"))))
-    assert made.packages == ("pp 4", "qq 1"), made.made_by
+    for declares, packages in ((True, ("pp 4", "qq 1")), (False, ("bridge 1", "pp 3", "qq 1"))):
+        made = renewed.make(
+            uv, ("python", "check.py"), python, merge, tmp_path / f"env-{declares}",
+            shares_history=lambda _: False, older=(), which=renewed.Which(
+                yours=(("pp", "pp==4", "pp==3"), ("qq", "", "qq==1")), declares=declares))
+        assert made.packages == packages, made.made_by
 
 
 def test_the_import_rule_is_part_of_the_check_set(

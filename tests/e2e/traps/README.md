@@ -56,6 +56,7 @@ already has the other side.
 | [old-gap-newer-package](old-gap-newer-package.json) | A new environment gets a packaging that has no LegacyVersion. | refused | refused | lands | lands |
 | [old-gap-newest-release](old-gap-newest-release.json) | The developer still has the old release, but a new environment gets the newest one, which has no LegacyVersion. | refused | refused | lands | lands |
 | [old-gap-older-than-the-pin](old-gap-older-than-the-pin.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
+| [old-gap-own-pin](old-gap-own-pin.json) | The developer still has the old click. | refused | refused | lands | lands |
 | [old-gap-package-for-older-python](old-gap-package-for-older-python.json) | A new environment does not have tomli, but the developer still has it. | refused | refused | lands | lands |
 | [old-gap-removed-package](old-gap-removed-package.json) | A new environment does not have certifi, but the developer still has it. | refused | refused | lands | lands |
 | [old-gap-ruled-out-release](old-gap-ruled-out-release.json) | A new environment gets a click that main does not work with, but the developer still has the old one. | refused | refused | lands | lands |

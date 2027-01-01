@@ -103,6 +103,8 @@ except ImportError:
 # Documentation requirements can also enable tests. Leave out examples and benchmarks.
 _FILE = re.compile(r"(?i)(?!(.*/)?(examples?|samples?|benchmarks?)/)"
                    r"(.*/)?([^/]*requirements[^/]*|requirements/[^/]+)\.txt")
+# Where a project can say what it needs.
+DECLARES = re.compile(r"(?i)(\.(toml|txt|in|cfg|lock)|(^|/)setup\.py)$")
 # Not an address, an option or a comment.
 _NEED = re.compile(r"\s*([A-Za-z0-9][\w.-]*)\s*(\[[^]]*\])?(?![\w.+-]*:)")
 _EXTRA = re.compile(r"\bextra\s*==\s*['\"]([\w.-]+)['\"]")
@@ -123,6 +125,7 @@ class Which:
     # Packages in the developer's version. Before each is what a new environment of the commit
     # before the merge has instead. When that of the merge has another one, the merge says which.
     yours: tuple[tuple[str, str, str], ...] = ()
+    declares: bool = False  # Whether the merge changes what it declares. Then that comes first.
 
 
 class NoInstall(Unprovable):
@@ -316,14 +319,15 @@ def make(uv: str, argv: tuple[str, ...], python: Path | None, merge: Path, folde
                for name in [_normal(dist["name"])]}
     if yours := [need for name, was, need in which.yours if now_has.get(name, "") == was]:
         install(*yours)
-        install_own("--inexact")  # It keeps what the lock file does not name.
         after = _describe(made, merge)
-        if out := {*yours}.difference(
-                _need(_normal(dist["name"]), dist) for dist in after["found"]):
-            # The merge rules these out. What they brought has to go too, so they are never lent.
-            return make(uv, argv, python, merge, folder.with_name(f"{folder.name}n"),
-                        shares_history=shares_history, older=older, which=replace(
-                            which, yours=tuple(each for each in which.yours if each[2] not in out)))
+    if yours and which.declares:
+        install_own("--inexact")  # It keeps what the lock file does not name.
+        lent, after = after["found"], _describe(made, merge)
+        out = {_normal(dist["name"]) for dist in lent if dist not in after["found"]}
+        fit = tuple(each for each in which.yours if each[0] not in out)
+        if fit != which.yours:  # What those brought has to go too. A new one never gets them.
+            return make(uv, argv, python, merge, folder.with_name(f"{folder.name}n"), older=older,
+                        shares_history=shares_history, which=replace(which, yours=fit))
     _take_notes(made, after["packages"], merge, read_only=False)
     has = {*declared, "pip", "setuptools", "wheel", *(
         _normal(dist["name"]) for dist in after["found"])}
@@ -400,8 +404,7 @@ def _must(argv: list[str], merge: Path, env: Mapping[str, str]) -> None:
     done = _run(argv, merge, env)
     if done.returncode == 2:  # On Windows, a virus scanner can hold a new program for a moment.
         time.sleep(1)
-        # The first "uv venv" can have left a part of the folder.
-        done = _run(argv, merge, {**env, "UV_VENV_CLEAR": "1"})
+        done = _run(argv, merge, env)
     if done.returncode:
         said = (done.stderr or done.stdout).strip()[-3000:]
         if done.returncode == 1 and "network was disabled" not in said:

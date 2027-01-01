@@ -1,0 +1,30 @@
+{
+  "note": "main needs a click older than 8.2, but it pins 8.2.1, and no side changes that. One side gives a function a new name, and the other starts to use it by the old one. The developer still has the old click.",
+  "broken": {"linux": "refused", "windows": "refused"},
+  "good": {"linux": "lands", "windows": "lands"},
+  "fails": "cannot import name 'price'",
+  "files": {
+    "requirements.txt": ["click==8.2.1"],
+    "shop.py": ["def price():", "    return 3"],
+    "checks.py": [
+      "import glob",
+      "import runpy",
+      "",
+      "for file in sorted(glob.glob(\"check_*.py\")):",
+      "    runpy.run_path(file)"
+    ],
+    "check_errors.py": [
+      "from click.testing import CliRunner",
+      "",
+      "assert CliRunner(mix_stderr=False)"
+    ]
+  },
+  "first": {"shop.py": ["def cost():", "    return 3"]},
+  "second": {"check_shop.py": ["from shop import price", "", "assert price() == 3"]},
+  "repair": {"check_shop.py": ["from shop import cost", "", "assert cost() == 3"]},
+  "setup": [
+    ["uv", "pip", "install", "-q", "-r", "requirements.txt"],
+    ["uv", "pip", "install", "-q", "click<8.2"]
+  ],
+  "command": ["python", "checks.py"]
+}

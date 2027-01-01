@@ -128,8 +128,8 @@ When you do not want that, start the command with the path of your own Python, a
 If that commit fails too, and passes with your own packages, your project can need something that
 its files do not declare. Then the command runs on it a few more times, for up to an hour, to find
 which of your packages it needs. The merge gets these, with what they need themselves, and no
-others. None of them replaces what the merge itself installs. The answer names them. When the merge
-still fails, it is refused. Declare them, and a new clone has them too.
+others. When the merge changes what it declares, that comes first. The answer names them. When the
+merge still fails, it is refused. Declare them, and a new clone has them too.
 
 A test can skip itself where a package is not there. So when a merge passes, but you can have
 installed an extra, a group or a requirements file that the new environment does not have, the
@@ -341,7 +341,7 @@ repository can write one.
   history or signed commits, this is not for you yet.
 - The worktrees of one repository share the order of landings. Separate clones do not.
 - It has made mistakes, and [our scoreboard](tests/e2e/traps/README.md) has a row for each that we
-  know: it lands 3 of 76 broken merges on Linux and 3 of 76 on Windows, and refuses 6 of the 76
+  know: it lands 3 of 77 broken merges on Linux and 3 of 77 on Windows, and refuses 6 of the 77
   good ones on Linux and 6 on Windows. A test keeps these numbers true. Other causes can still
   fool it. If you find one, please tell us.
 - Submodules and shallow clones are not supported. Git LFS files stay pointers.

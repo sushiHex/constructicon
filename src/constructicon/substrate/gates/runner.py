@@ -582,6 +582,10 @@ class GateRunner:
         commit that this one is compared with."""
         self.runs += 1
         began, spent, self._spent = time.monotonic(), self._spent, defaultdict(float)
+        if subject and which:
+            which = dataclasses.replace(which, declares=any(map(
+                renewed.DECLARES.search,
+                self._authority.changed_files(subject.expected_base, commit))))
         more: list[tuple[renewed.Place, ...]] = []  # One for each new environment.
         snapshot = check_out(
             self._authority, commit, self.target_ref.removeprefix("refs/heads/"),
