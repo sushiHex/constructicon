@@ -565,9 +565,10 @@ def test_a_new_clone_tells_what_was_tested_from_what_was_not(shop: Shop) -> None
     assert sorted(without_time(exact)) == sorted(without_time(shop.listed())), exact
     assert exact.count("  landed, in main  ") == 2, exact
     assert ("\nmain: 2 commits since the first one with tested files. Tested exactly: 2. Only the "
-            f"files of a tested one: 0. No proof: 0.\n    {first[:12]}  tested      constructicon: "
+            f"files of a tested one: 0. No proof: 0.\n    {first[:12]}  tested      python"
             ) in exact, exact
-    assert f"\n    {newest[:12]}  tested      constructicon: verified merge of " in exact, exact
+    # With which command, as a proof can be of a lint alone.
+    assert re.search(rf"\n    {newest[:12]}  tested      python.* -m pytest .*: passed: ", exact)
     page = land_page._page(there.repo, there.root / "no state", {})
     assert "<summary>All 2 landings" in page and "landed, in main" in page, page
 
@@ -935,7 +936,7 @@ def test_the_list_counts_what_was_tested_of_a_remote(shop: Shop) -> None:
     said = shop.listed()
     assert ("\norigin/main, as last fetched: 4 commits since the first one with tested files. "
             "Tested exactly: 1. Only the files of a tested one: 2. No proof: 1.\n"
-            f"    {at[0]}  tested      constructicon: verified merge of ") in said, said
+            f"    {at[0]}  tested      python") in said, said
     assert (f"\n    {at[1]}  same files  change\n    {at[2]}  same files  nothing new\n"
             f"    {at[3]}  no proof    change\n") in said, said
     assert "  landed, in origin/main  " in said and "waits for" not in said, said

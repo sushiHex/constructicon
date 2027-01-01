@@ -47,8 +47,9 @@ branch says when that is behind, as last fetched.
   these landings. So a squash costs the landings that waited one more run each.
 - The push for a pull request names a branch only when exactly one fits and Git can bring the landing
   to it. After `main` moved, the branch of an open request has an older landing, and needs a new name.
-- `--list` counts what was tested exactly, only by its files, or not at all, for each commit
-  since the first one with tested files. It asks no network.
+- `--list` counts what was tested exactly, only by its files, or not at all, for each commit since
+  the first one with tested files. It asks no network. Of a tested one it says with which command: our
+  own first two landings on this `main` had only the lint.
 
 Considered and not built: a push with a lease, which Git refuses falsely for a second landing, and
 keeping what waits when the files are equal, which says nothing about what somebody wanted. Built and
