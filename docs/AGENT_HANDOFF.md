@@ -16,6 +16,19 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## A refusal says what the new environment lacks (#693)
+
+Two notes of a refusal gave up without a cause, so an agent in a private project
+of ours could not learn what to declare. Both now name what the run with the
+developer's packages loaded and the new environment lacks. They name another
+version only of a package that the project's files import, and count the rest.
+No address is shown, and no verdict changes. The lines for agents now ask for
+"To go on" too, because `uvx` also exits with 1 when it cannot start the command.
+
+The search of other versions gives up when the developer's packages contradict
+each other. To force their whole set of versions (`uv --overrides`) was considered
+and not built: it would let merges land that are refused today.
+
 ## Second unattended run (#693)
 
 Eight new repairs ran on `833a11ae` with the whole suite as the check. Seven
