@@ -720,14 +720,12 @@ def _differs(has: Mapping[str, str] | None, named: Mapping[str, str],
     gone = ", ".join(sorted(loaded.keys() - has.keys()))
     others = {name for name in loaded.keys() & has.keys() if has[name] != loaded[name]}
     words = []
-    for name in sorted(others & named.keys()):
+    for name in sorted(others & named.keys())[:20]:  # The note says more after them.
         (new, _, version), (own, _, yours) = (each[name].partition("==") for each in (has, loaded))
         words.append(f"{name} {version} (yours: {yours})" if new == own == name else
-                     f"{name} (from another place)")
-    if rest := len(others) - len(words):  # They can be many, and help less.
-        words.append("and " * bool(words) + (
-            f"other versions of {rest}" if rest > 1 else "another version of one")
-            + " that no file of the project imports")
+                     f"{name} (not the same as yours)")
+    if rest := len(others) - len(words):
+        words.append(f"{'and ' * bool(words)}{rest}{' more' * bool(words)} not the same as yours")
     parts = [*filter(None, (gone and f"no {gone}", ", ".join(words)))]
     return (" Of the packages that this run loaded, the new environment has "
             f"{'. It has '.join(parts)}.") if parts else ""

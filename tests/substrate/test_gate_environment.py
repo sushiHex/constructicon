@@ -664,13 +664,17 @@ def test_a_merge_gets_no_package_that_the_commit_before_does_not_need(
      "scipy==1, pytest-xdist==3, numpy==2.4, rich==14.3, six==1, tea==1, cup==1",
      "numpy, rich, scipy, cup",
      "no pytest-xdist, scipy. It has numpy 2.5 (yours: 2.4), rich 15.1 (yours: 14.3), "
-     "and other versions of 2 that no file of the project imports."),
+     "and 2 more not the same as yours."),
     ("", "scipy==1", "scipy", "no scipy."),
     ("rich==15.1", "rich==14.3", "rich", "rich 15.1 (yours: 14.3)."),
-    ("six==2", "six==1", "", "another version of one that no file of the project imports."),
+    ("six==2", "six==1", "", "1 not the same as yours."),
+    (", ".join(f"p{at}==2" for at in range(50)), ", ".join(f"p{at}==1" for at in range(50)),
+     ", ".join(f"p{at}" for at in range(50)), ", ".join(
+         f"{name} 2 (yours: 1)" for name in sorted(f"p{at}" for at in range(50))[:20])
+     + ", and 30 more not the same as yours."),
     # An address can have a password in it.
     ("one==1, two @ https://a.test/two==1", "one @ file:///a/one, two==1, cup @ https://a.test/cup",
-     "one, two, cup", "no cup. It has one (from another place), two (from another place)."),
+     "one, two, cup", "no cup. It has one (not the same as yours), two (not the same as yours)."),
     (None, "scipy==1", "scipy", ""),  # It could not be made.
     ("scipy==1", "", "", ""),
     ("scipy==1, six==1", "scipy==1", "scipy", ""),

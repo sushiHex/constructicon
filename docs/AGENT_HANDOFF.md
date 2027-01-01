@@ -20,8 +20,8 @@ contains the original freeze cited in the revision-unit decision.
 
 Two notes of a refusal gave up without a cause, so an agent in a private project
 of ours could not learn what to declare. Both now name what the run with the
-developer's packages loaded and the new environment lacks. They name another
-version only of a package that the project's files import, and count the rest.
+developer's packages loaded and the new environment lacks. They give both versions
+of up to 20 packages that the project's files import, and count the rest.
 No address is shown, and no verdict changes. The lines for agents now ask for
 "To go on" too, because `uvx` also exits with 1 when it cannot start the command.
 
