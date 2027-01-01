@@ -174,16 +174,6 @@ def run(branch: str, onto: str, check: tuple[str, ...], crew: str, report: str, 
 def _begin(work: Work) -> Work:
     """Find the commit that needs the test: the landing that waits, or else the branch."""
     repo, common, state = land._places()
-    target = f"refs/heads/{work.onto}"
-    if not (own := land._refs(repo, target).get(target)):
-        raise land.Unready(f"there is no branch {work.onto!r} to land on. Name it with --onto")
-    try:  # Git would make both, and then does not.
-        land._git(repo, "update-ref", "--stdin", given="start\n" + "".join(
-            f"create refs/heads/{name} {own}\n" for name in (work.branch, work.name))
-            + "prepare\nabort\n")
-    except land.Unready as exc:
-        raise land.Unready(f"--fix makes the new branches {work.branch} and {work.name}. Type "
-                           f"another name, or delete what nobody needs. {exc}") from exc
     state.mkdir(parents=True, exist_ok=True)
     if not (lane := git.lock_file(state / "lane.lock")):
         print(land.WAITS, flush=True)
@@ -191,6 +181,14 @@ def _begin(work: Work) -> Work:
         time.sleep(0.5)
         lane = git.lock_file(state / "lane.lock")
     with lane:
+        target, own = land._base(repo, work.onto)
+        try:  # Git would make both, and then does not.
+            land._git(repo, "update-ref", "--stdin", given="start\n" + "".join(
+                f"create refs/heads/{name} {own}\n" for name in (work.branch, work.name))
+                + "prepare\nabort\n")
+        except land.Unready as exc:
+            raise land.Unready(f"--fix makes the new branches {work.branch} and {work.name}. Type "
+                               f"another name, or delete what nobody needs. {exc}") from exc
         base = land._prepare(state, common, target, own, own, land._tags(common), why=True)
     if not land._contains(repo, base, own):
         raise land.Unready(f"{work.onto} has new commits, and {base[:12]}, which landed earlier, "

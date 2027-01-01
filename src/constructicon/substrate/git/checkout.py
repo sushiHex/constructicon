@@ -37,6 +37,11 @@ _BY_PYTHON = re.compile(r"(.*/)?__pycache__/")  # Also a committed one is old in
 _LEFT = "__pycache__/\n*.pyc\n*.egg-info/\n.coverage\n.hypothesis/\nuv.lock\n"
 
 
+def short_name(ref: str) -> str:
+    """A branch as people type it: main, or origin/main for one of a remote."""
+    return re.sub("^refs/(heads|remotes)/", "", ref)
+
+
 @dataclass(frozen=True)
 class Checkout(ReadSnapshot):
     """The folder with one commit, and what its files were before any check."""
@@ -107,9 +112,9 @@ class Checkout(ReadSnapshot):
                 if os.fsdecode(source) in self.files and not pattern.startswith(b"!")}
 
 
-def check_out(authority: GitAuthority, commit: GitSha, branch: str, base: GitSha,
+def check_out(authority: GitAuthority, commit: GitSha, target: str, base: GitSha,
               tags: str) -> Checkout:
-    """Check out ``commit``, detached, with ``branch`` at ``base`` and exactly these tags.
+    """Check out ``commit``, detached, with the ref ``target`` at ``base`` and exactly these tags.
 
     So ``git diff main...HEAD`` shows what a merge brings to main. The tags come as
     ``git for-each-ref --format=TAGS`` lists them. ``discard_snapshot`` of the authority
@@ -135,7 +140,7 @@ def check_out(authority: GitAuthority, commit: GitSha, branch: str, base: GitSha
         (place / ".git/packed-refs").write_bytes(tags.encode())
         if _git(authority, place, "for-each-ref", f"--format={TAGS}") != tags.encode():
             raise ContractViolation("Git does not find the tags in the checkout as they were given")
-        _git(authority, place, "update-ref", f"refs/heads/{branch}", base)
+        _git(authority, place, "update-ref", target, base)
         _git(authority, place, "checkout", "-q", "--detach", commit)
         # Git's own word for what is in the files. But a file system can lose one of two names.
         kinds, listed = _names(place), {}
