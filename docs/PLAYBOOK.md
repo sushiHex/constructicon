@@ -44,9 +44,10 @@ When the owner writes "do 1–4 by the playbook", the tasks are chosen: look at 
    - It talks to another program or service: type the documented line there once. If you may not, ask in
      step 3. Our stand-in accepted every proof of a landing, and
      [GitHub refused each one](https://github.com/sushiHex/constructicon/pull/690).
-6. **Close.** Wait for the full run on `main`. In CI, only
-   [that run](../.github/workflows/verify.yml) has all tests in one process. Until then write "merged, `main`
-   still running". If it turns red, repair it now. Rate last. Post this note on the wave's issue:
+6. **Merge and close.** Before a merge, [one command](WORK_TRACKING.md#trace-a-merged-change) says if this
+   very version was reviewed and which findings are open. Then wait for the
+   [full run](../.github/workflows/verify.yml) on `main`. Until it ends write "merged, `main` still running".
+   If it turns red, repair it now. Rate last. Post this note on the wave's issue:
 
 ```text
 Delivered:  what a user can do now, with the proof; or missed, and why
@@ -82,12 +83,11 @@ merged. The next was measured first and
 [merged](https://github.com/sushiHex/constructicon/pull/697) and
 [taken back](https://github.com/sushiHex/constructicon/pull/700) seven hours later.*
 
-**A problem "is common", or our way "is better".** Look for the real merge where it happened. If there is none,
-write it down as a known limit and build nothing. If there is one, first do it the plain way, in a new worktree
-with the full tests, and say how much better ours has to be. *In one project
-[all 27 pairs](https://github.com/sushiHex/constructicon/issues/662#issuecomment-8026347482) that merged without
-a conflict passed. In
-[a contest](https://github.com/sushiHex/constructicon/issues/693#issuecomment-8292030345) the plain worktree was
+**A problem "is common", or our way "is better".** Look for the real merge where it happened, and count the last
+days on their own. If there is none, write it down as a known limit and build nothing. If there is one, first do
+it the plain way, in a new worktree with the full tests, and say how much better ours has to be. *The average of a month
+hid that [a bad habit had ended](https://github.com/sushiHex/constructicon/issues/693#issuecomment-8304446778).
+In [a contest](https://github.com/sushiHex/constructicon/issues/693#issuecomment-8292030345) the plain worktree was
 as clean as our command, and faster.*
 
 **The same kind of mistake again.** Stop adding cases. Remove what they share, forbid the whole thing, or ask the
@@ -109,8 +109,7 @@ each result. Check that the old way can fail at all. Then run everything once wi
 wrong one and the real time limit. Afterwards obey the result. *These
 [rules](https://github.com/sushiHex/constructicon/issues/693#issuecomment-8233446495) were posted first, and the
 [missed target](https://github.com/sushiHex/constructicon/issues/693#issuecomment-8238527776) settled the
-question. In another trial both sides
-[ran out of time](https://github.com/sushiHex/constructicon/issues/693#issuecomment-8278284275).*
+question.*
 
 **A test failed once, then passed.** The second run explains nothing. Read the first log, and let the test wait
 for the event and not for the clock. *[#110](https://github.com/sushiHex/constructicon/issues/110) collected one
@@ -123,7 +122,7 @@ It holds only what no test or tool holds yet. A test remembers better than we do
 [twice in a day](https://github.com/sushiHex/constructicon/pull/645#issuecomment-7938699927).
 
 - **Turn a line into a check.** When something goes wrong a second time, build the test, the tool's default or
-  the required check that will hold it. Do a small one at once. Then the line goes.
+  the required check that will hold it. Then the line goes.
 - **Change the page when a wave closes,** with a public link to what happened. A new line takes the place of the
   weakest one. The agent that leads the wave decides.
 - **Leave out** status, deadlines and what another rule file says. [A test](../tests/test_playbook.py) keeps the

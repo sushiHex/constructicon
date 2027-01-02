@@ -95,12 +95,22 @@ def revision(world, commit: str) -> dict:
     return {"commit": commit, "tree": world.read("rev-parse", f"{commit}^{{tree}}")}
 
 
-def review(commit: str | None, kind: str = "bot", state: str = "COMMENTED", minute: int = 0,
-           reviewer: int = 1) -> dict:
+def at(minute: int) -> str:
     """The merge is at minute 60."""
 
+    return f"2026-01-01T{minute // 60:02}:{minute % 60:02}:00Z"
+
+
+def review(commit: str | None, kind: str = "bot", state: str = "COMMENTED", minute: int = 0,
+           reviewer: int = 1) -> dict:
     return {"commit": commit, "state": state, "author_kind": kind, "reviewer": reviewer,
-            "submitted_at": f"2026-01-01T{minute // 60:02}:{minute % 60:02}:00Z"}
+            "submitted_at": at(minute)}
+
+
+def finding(commit: str, minute: int = 0, answered: int | None = None, changed: bool = False,
+            kind: str = "bot", reviewer: int = 1) -> dict:
+    return {"commit": commit, "author_kind": kind, "reviewer": reviewer, "lines_changed": changed,
+            "submitted_at": at(minute), "answered_at": answered and at(answered)}
 
 
 def check(commit: str, conclusion: str | None = "success", name: str = "unit", runs: int = 1):
@@ -118,7 +128,7 @@ def record(world):
         "commits": [revision(world, world.early), head], "head": head,
         "merge": revision(world, world.merge), "merged_at": "2026-01-01T01:00:00Z",
         "reviews": [review(world.head), review(world.head, "human", "APPROVED", reviewer=2)],
-        "connector_comments_unused": 0,
+        "connector_comments_unused": 0, "findings": [],
         "required_checks_at_capture": ["unit"], "required_approvals_at_capture": 1,
         "checks": [check(world.head), check(world.merge)],
     }
@@ -154,8 +164,9 @@ def trace(world, tmp_path, monkeypatch, capsys):
             return SimpleNamespace(code=code, text=output.out)
         result = json.loads(output.out)
         stages = {stage["stage"]: SimpleNamespace(**stage) for stage in result["stages"]}
-        assert list(stages) == [
-            "request", "review", "checks", "approval", "merge", "installation"]
+        read = json.loads(path.read_bytes()).get("findings") is not None
+        assert list(stages) == ["request", "review", *["findings"] * read, "checks", "approval",
+                                "merge", "installation"]
         # The exit status is success only when no stage has a gap.
         gaps = [s.stage for s in stages.values() if s.answer not in ("exact", "matching_tree")]
         assert (code, result["first_gap"]) == ((2, gaps[0]) if gaps else (0, None))
@@ -175,6 +186,8 @@ def test_complete_evidence_is_exact_after_main_moved_on(world, record, trace):
     assert f"Merged?     yes: {world.merge[:12]} is on origin/main with" in text
     assert "Controller? yes: " in text and "Installed?" not in text
     assert "First gap:  none" in text
+    assert f"Reviewed?   yes: {world.head[:12]} has the final content\n" in text
+    assert "Findings?   no inline finding\n" in text
     assert "a digest was checked elsewhere; this script did not verify it" in text
 
 
@@ -210,6 +223,62 @@ def test_an_older_record_still_traces_and_says_what_it_could_not_read(world, rec
     assert found.answer == "missing" and note in found.detail
     record["connector_comments_unused"] = 0
     assert trace(record).review.detail == "no review was recorded"
+    del record["findings"]
+    record["reviews"] = [review(world.head, "human", "APPROVED")]
+    found, note = trace(record, world.merge), "captured before inline findings were read"
+    assert (found.code, found.result["findings"]) == (0, note)
+    assert found.review.detail.endswith(f"; {note}")
+
+
+@pytest.mark.parametrize(("reviews", "said"), [
+    ([], "no review was recorded"),
+    ([("early", 1), ("head", 60), ("head", 61)], "yes: {head} has the final content"),
+    ([("early", 2), ("twin", 1)], "yes: {twin} has the final content"),
+    ([("early", 1), ("head", 61)], "only after the merge: {head} has the final content"),
+    ([("early", 61)], "only after the merge: {early}; the last 2 of 3 commits had no review"),
+    # No commit of the change is named, as after a force push. Then the newest review is given.
+    ([("docs", 1), ("base", 2)],
+     "an older revision: {base}; the last 3 of 3 commits had no review"),
+    ([("early", 1), ("base", 2)],
+     "an older revision: {early}; the last 2 of 3 commits had no review"),
+    ([("early", 61), ("base", 1)],
+     "an older revision: {base}; the last 3 of 3 commits had no review"),
+])
+def test_only_a_review_of_the_final_content_before_the_merge_is_a_yes(
+    world, record, reviews, said,
+):
+    def answer() -> str:
+        return change_trace.reviewed(change_trace.parse(json.dumps(record).encode()))
+
+    record["commits"].insert(1, revision(world, world.twin))
+    record["reviews"] = [review(getattr(world, where), minute=minute) for where, minute in reviews]
+    assert answer() == said.format(
+        **{name: getattr(world, name)[:12] for name in ("base", "early", "twin", "head")})
+    record.update(merge=None, merged_at=None, checks=[])
+    assert "after the merge" not in answer()
+
+
+@pytest.mark.parametrize(("known", "answer", "said"), [
+    ([{"answered": 5}], "exact", "0 of 1 open (not answered, lines unchanged); 1 answered"),
+    ([{"answered": 5, "changed": True}, {"changed": True}], "stale",
+     "0 of 2 open (not answered, lines unchanged); 1 not answered, but the lines changed since"
+     "; 1 answered"),
+    ([{}, {"changed": True}, {"minute": 61}], "missing",
+     "2 of 3 open (not answered, lines unchanged); 1 not answered, but the lines changed since"
+     "; 1 came after the merge"),
+    ([{"answered": 60}, {"answered": 61}], "exact",
+     "0 of 2 open (not answered, lines unchanged); 2 answered; 1 answered after the merge"),
+])
+def test_the_worst_inline_finding_decides(world, record, trace, known, answer, said):
+    record["findings"] = [finding(world.early, **item) for item in known]
+    found = trace(record, world.merge)
+    assert (found.findings.answer, found.findings.detail) == (answer, said)
+    assert found.result["findings"] == said
+    for item, line in zip(known, found.findings.evidence, strict=True):
+        assert line.startswith(f"bot finding at {world.early}")
+        assert ("submitted after the merge" in line) == (item.get("minute") == 61)
+        assert ("answered after the merge" in line) == (item.get("answered") == 61)
+    assert f"Findings?   {said}\n" in trace(record, world.merge, text=True).text
 
 
 def test_the_authors_reply_on_the_head_is_not_a_review(world, record, trace):
@@ -221,6 +290,7 @@ def test_the_authors_reply_on_the_head_is_not_a_review(world, record, trace):
     record["reviews"] = [review(world.head, "author", "APPROVED")]
     found = trace(record)
     assert (found.review.answer, found.approval.answer) == ("missing", "missing")
+    assert found.result["reviewed"] == "no review was recorded"
 
 
 def test_a_dismissed_review_counts_for_nothing(world, record, trace):
@@ -228,6 +298,7 @@ def test_a_dismissed_review_counts_for_nothing(world, record, trace):
     found = trace(record)
     assert (found.review.answer, found.approval.answer) == ("missing", "missing")
     assert f"human DISMISSED at {world.head}: ignored" in found.review.evidence
+    assert found.result["reviewed"] == "no review was recorded"
 
 
 @pytest.mark.parametrize(("decisions", "answer"), [
@@ -381,6 +452,7 @@ def test_installation_is_answered_apart_from_the_merge(
     found = trace(record, getattr(world, where, where) if where else None, basis="statement")
     assert found.merge.answer == "exact" and found.result["merged"] == "yes"
     assert found.installation.answer == answer and detail in found.installation.detail
+    assert found.result["controller"] == change_trace.VERDICT[answer]
     if where:
         assert any("an operator said so; this script did not verify it" in line
                    for line in found.installation.evidence)
@@ -451,6 +523,9 @@ def damaged(record: dict) -> dict[str, bytes]:
     def reviewed(**fields: object) -> bytes:
         return changed(reviews=[{**record["reviews"][0], **fields}])
 
+    def found(**fields: object) -> bytes:
+        return changed(findings=[{**finding(ABSENT), **fields}])
+
     return {
         "empty": b"", "truncated": whole[:-20], "not utf-8": b"\xff" + whole, "list": b"[]",
         "trailing": whole + b"{}",
@@ -467,6 +542,9 @@ def damaged(record: dict) -> dict[str, bytes]:
         "connector state without a count": changed(connector_comments_unused=None, reviews=[
             {**record["reviews"][0], "state": "NO_FINDINGS"}]),
         "negative count": changed(connector_comments_unused=-1),
+        "text of a finding": found(body="someone"),
+        "finding by the author": found(author_kind="author"),
+        "finding without a commit": found(commit=None),
         "reviewer is not an ordinal": reviewed(reviewer="someone"),
         "impossible time": reviewed(submitted_at="2026-99-99T25:00:00Z"),
         "time without a zone": changed(merged_at="2026-01-01T01:00:00"),
@@ -556,6 +634,7 @@ API = "repos/owner/name"
 SITE = "https://github.example/owner/name"
 RULES = f"{API}/rules/branches/main"
 COMMENTS = f"{API}/issues/7/comments"
+INLINE = f"{API}/pulls/7/comments"
 
 
 def issue(number: int, site: str = SITE, kind: str = "issues") -> str:
@@ -574,9 +653,16 @@ def run(identity: int, commit: str, conclusion: str | None = "success", minute: 
 
 def comment(body: str | None, user: dict | None = CODEX, minute: int = 50) -> dict:
     """The connector posts the comment when a review starts and edits it when the review ends."""
-    return {"id": minute, "user": user, "body": body, "created_at": "2026-01-01T00:00:00Z",
-            "updated_at": f"2026-01-01T{minute // 60:02}:{minute % 60:02}:00Z",
+    return {"id": minute, "user": user, "body": body, "created_at": at(0), "updated_at": at(minute),
             "performed_via_github_app": {"id": 1144995, "owner": PERSON}}
+
+
+def inline(minute: int, user: dict, commit: str, **fields: object) -> dict:
+    """A comment on a line. GitHub names the opening comment in every reply, and in no opener."""
+    return {"id": minute, "user": user, "original_commit_id": commit, "commit_id": OTHER,
+            "subject_type": "line", "line": 3, "created_at": at(minute), "updated_at": at(99),
+            "pull_request_review_id": minute,
+            "body": PRIVATE, "path": PRIVATE, "html_url": PERSON["html_url"], **fields}
 
 
 def requires(ruleset: int, app: int | None) -> dict:
@@ -609,6 +695,7 @@ def api(world, record) -> dict:
             posted(3, AUTHOR, world.head, "COMMENTED"), posted(4, HUMAN, world.head, "COMMENTED"),
             posted(5, AUTHOR, world.head, "PENDING")],
         COMMENTS: [comment(PRIVATE, HUMAN)],
+        INLINE: [inline(1, BOT, world.early), inline(3, AUTHOR, world.early, in_reply_to_id=1)],
         RULES: [
             {"type": "deletion"}, requires(1, 9), requires(2, 9),
             {"type": "pull_request", "parameters": {"required_approving_review_count": 0}}],
@@ -627,11 +714,12 @@ def capture(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(change_trace, "GH", (sys.executable, "-I", "-B", str(script)))
     out = tmp_path / "captured.json"
 
-    def captured(answers: dict) -> SimpleNamespace:
+    def captured(answers: dict, save: bool = True) -> SimpleNamespace:
         script.with_suffix(".json").write_text(json.dumps(answers), encoding="utf-8")
-        code = change_trace.main(
-            ["capture", "--repo", "owner/name", "--pr", "7", "--out", str(out)])
-        return SimpleNamespace(code=code, out=out, error=capsys.readouterr().err)
+        code = change_trace.main(["capture", "--repo", "owner/name", "--pr", "7",
+                                  *(["--out", str(out)] if save else [])])
+        text, error = capsys.readouterr()
+        return SimpleNamespace(code=code, out=out, text=text, error=error)
 
     return captured
 
@@ -649,7 +737,7 @@ def test_capture_saves_public_facts_that_trace_accepts(world, record, capture, t
                     review(world.head, "human", "APPROVED", 2, 2),
                     review(world.head, "author", "COMMENTED", 3, 3),
                     review(world.head, "human", "COMMENTED", 4, 2)],
-        "connector_comments_unused": 0,
+        "connector_comments_unused": 0, "findings": [finding(world.early, 1, answered=3)],
         "required_checks_at_capture": ["unit / a"], "required_approvals_at_capture": 0,
         "checks": [{**check(world.head, "success", "unit / a", 2),
                     "completed_at": "2026-01-01T00:03:00Z"}],
@@ -661,6 +749,63 @@ def test_capture_saves_public_facts_that_trace_accepts(world, record, capture, t
     again = capture(api(world, record))
     assert again.code == 1 and again.error.startswith("refused: record_exists: ")
     assert found.out.read_bytes() == raw
+
+
+def test_capture_answers_before_the_merge_without_a_file(world, record, capture):
+    answers = api(world, record)
+    lines = (f"Pull request #7 at {world.head[:12]}, %s\n"
+             f"Reviewed?   yes: {world.head[:12]} has the final content\n"
+             "Findings?   0 of 1 open (not answered, lines unchanged); 1 answered\n")
+    for merged, save in (("merged", True), ("not merged", False)):
+        found = capture(answers, save)
+        assert (found.code, found.text, found.error) == (0, lines % merged, "")
+        assert found.out.exists() == save
+        found.out.unlink(missing_ok=True)
+        answers[f"{API}/pulls/7"] |= {"merged": False, "merged_at": None}
+
+
+def test_a_finding_opens_a_thread_and_the_author_or_a_person_answers(world, record, capture):
+    def reply(minute: int, user: dict) -> dict:
+        return inline(minute, user, world.head, in_reply_to_id=1)
+
+    def known(*comments: dict) -> list[dict]:
+        return json.loads(saved(capture(api(world, record) | {INLINE: list(comments)})))["findings"]
+
+    opener = inline(1, BOT, world.early)
+    # No answer: the reviewer's own reply, another bot's and one in another thread.
+    assert known(opener, reply(2, BOT), reply(3, CODEX), reply(4, AUTHOR) | {
+        "in_reply_to_id": 9}) == [finding(world.early, 1)]
+    assert known(opener, reply(3, CODEX), reply(5, HUMAN), reply(4, AUTHOR)) == [
+        finding(world.early, 1, answered=4)]
+    person = inline(1, HUMAN, world.early)
+    assert known(person, reply(2, HUMAN)) == [finding(world.early, 1, kind="human", reviewer=2)]
+    # A bot that opened the pull request answers as its author, and its own threads do not count.
+    answers = api(world, record)
+    answers[f"{API}/pulls/7"]["user"] = CODEX
+    answers[INLINE] = [opener, reply(2, CODEX), inline(3, CODEX, world.head)]
+    assert json.loads(saved(capture(answers)))["findings"] == [finding(world.early, 1, answered=2)]
+    # Only a comment on a line loses it when outdated. An account without a review is new here.
+    assert known(inline(1, CODEX, world.early, line=None),
+                 inline(2, CODEX, world.head, line=None, subject_type="file")) == [
+        finding(world.early, 1, changed=True, reviewer=4), finding(world.head, 2, reviewer=4)]
+
+
+@pytest.mark.parametrize(("state", "body", "opens", "counts"), [
+    ("COMMENTED", "", False, False), ("COMMENTED", "", True, True),
+    ("COMMENTED", PRIVATE, False, True), ("APPROVED", "", False, True)])
+def test_a_reply_alone_is_no_review_of_the_newest_commit(
+        world, record, capture, state, body, opens, counts):
+    """GitHub wraps every reply in a review object that names the newest commit."""
+    answers = api(world, record)
+    first, wrapper = answers[f"{API}/pulls/7/reviews"][0], {
+        "id": 4, "user": HUMAN, "commit_id": world.head, "state": state, "body": body,
+        "submitted_at": at(4)}
+    answers[f"{API}/pulls/7/reviews"] = [first, wrapper]
+    answers[INLINE] = [inline(1, BOT, world.early), inline(4, HUMAN, world.head, in_reply_to_id=1)]
+    if opens:
+        answers[INLINE].append(inline(5, HUMAN, world.head, pull_request_review_id=4))
+    found = capture(answers, save=False)
+    assert ("Reviewed?   yes" in found.text, found.error) == (counts, ""), found.text
 
 
 def saved(result: SimpleNamespace) -> bytes:
