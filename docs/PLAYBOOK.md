@@ -125,6 +125,6 @@ It holds only what no test or tool holds yet. A test remembers better than we do
 - **Turn a line into a check.** When something goes wrong a second time, build the test, the tool's default or
   the required check that will hold it. Do a small one at once. Then the line goes.
 - **Change the page when a wave closes,** with a public link to what happened. A new line takes the place of the
-  weakest one. Only the owner changes the idea and the six steps.
+  weakest one. The agent that leads the wave decides.
 - **Leave out** status, deadlines and what another rule file says. [A test](../tests/test_playbook.py) keeps the
   page within 1,250 words.
