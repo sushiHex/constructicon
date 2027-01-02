@@ -16,6 +16,30 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## One page for how we work (#693)
+
+The [playbook](PLAYBOOK.md) says how a wave is chosen, tried, closed and rated, and what to do at seven
+signs of trouble. It replaces the rules for a wave in [work tracking](WORK_TRACKING.md). A test keeps it
+short and asks each sign for a public source.
+
+Agents answered written exams with the same files, without and with the page. Two graders did not know
+which was which. Mean points over Opus, Sonnet and Sol:
+
+| Exam | Without | With |
+| --- | --- | --- |
+| 18 situations, of 36 | 27.0 | 34.3 |
+| One wave, of 27 | 20.2 | 24.8 |
+| A second wave, written by an agent that had not seen the page, of 28 | 17.8 | 22.5 |
+
+- The target for each exam was written before its first answer. Two were met. In the situations one reader
+  lost a point where none was allowed: it merged a ready change and did not say that it looks at `main`.
+  No model was worse with the page in any exam.
+- It is one answer for each model and exam. The answers say what an agent would do, not what it does: the
+  next real wave is the first trial of that.
+- The first two exams used an earlier draft. After all three, the claims were checked against their sources
+  and made weaker where a source says less. That last wording was not examined again.
+- Still missed by every reader: an old pass can be wrong today, although the files are the same.
+
 ## The command against a plain worktree (#693)
 
 Nine new agents each landed one of three real finished branches of a private project of ours. Three

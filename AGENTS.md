@@ -5,7 +5,8 @@
 1. Read the [invariants](docs/INVARIANTS.md) first. Use the
    [architecture](docs/ARCHITECTURE.md) for current behavior and the
    [decision index](docs/adr/README.md) for accepted constraints.
-2. Match work to the [product direction](docs/WORK_TRACKING.md#product-direction).
+2. Follow the [playbook](docs/PLAYBOOK.md): its steps for a work wave, its second half for
+   any task. Match work to the [product direction](docs/WORK_TRACKING.md#product-direction).
    Check the [issue](https://github.com/sushiHex/constructicon/issues) and
    [linked PRs](https://github.com/sushiHex/constructicon/pulls) for scope,
    ownership and dependencies. When joining midstream, read the
