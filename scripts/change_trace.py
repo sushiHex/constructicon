@@ -1,9 +1,10 @@
-"""Trace one merged change from its request to the installed revision.
+"""Trace one change from its request to the installed revision.
 
-``capture`` reads one pull request through ``gh`` GETs and saves its public facts. It is the
-only networked step and stores no login, address, body or URL. Reviewers become ordinals, and
-required check names are kept as configured. ``trace`` reads that record and local Git objects
-only. Neither approves, merges, installs or verifies a host.
+``capture`` reads one pull request through ``gh`` GETs, before or after its merge. It says whether
+the final revision was reviewed and which inline findings are open, and with ``--out`` it saves
+the public facts. It is the only networked step and stores no login, address, body, path or URL.
+Reviewers become ordinals, and required check names are kept as configured. ``trace`` reads that
+record and local Git objects only. Neither approves, merges, installs or verifies a host.
 
 Exit status: 0 every stage is exact or matching_tree, 2 a traced gap, 1 a refusal.
 """
@@ -15,6 +16,7 @@ import json
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from threading import Timer
 from typing import Annotated, Any, Literal
@@ -68,6 +70,22 @@ class Review(Facts):
     submitted_at: AwareDatetime
 
 
+class Finding(Facts):
+    """An inline comment that opened a thread. The pull request author's own are left out."""
+
+    commit: Oid
+    author_kind: Literal["bot", "human"]
+    reviewer: Count
+    submitted_at: AwareDatetime
+    lines_changed: bool
+    answered_at: AwareDatetime | None
+
+    @property
+    def answer(self) -> str:
+        """Nobody reads the answer here, and changed lines do not prove a repair."""
+        return "exact" if self.answered_at else "stale" if self.lines_changed else "missing"
+
+
 class Reported(Facts):
     commit_sha: Oid | None
     has_any_findings: bool | None
@@ -103,6 +121,8 @@ class Record(Facts):
     # Connector comments that gave no review. Beside a usable summary, receipts are left out.
     # Null in a record made before the comments were read.
     connector_comments_unused: Annotated[int, Field(ge=0)] | None = None
+    # Null in a record made before they were read.
+    findings: list[Finding] | None = None
     # The active ruleset is current state, not necessarily what applied at the merge.
     required_checks_at_capture: list[Context]
     required_approvals_at_capture: Annotated[int, Field(ge=0)]
@@ -129,6 +149,12 @@ class Record(Facts):
             if not holds:
                 raise ValueError(fault)
         return self
+
+    def late(self, moment: AwareDatetime | None) -> bool:
+        return bool(moment and self.merged_at and moment > self.merged_at)
+
+    def counted(self) -> list[Review]:
+        return [r for r in self.reviews if r.author_kind != "author" and r.state != "DISMISSED"]
 
 
 def parse(raw: bytes) -> Record:
@@ -222,8 +248,14 @@ def capture(repo: str, number: int) -> bytes:
     if pull["merged"]:  # Before a merge, merge_commit_sha names GitHub's test merge.
         sha = pull["merge_commit_sha"]
         merge = {"commit": sha, "tree": github(f"{root}/git/commits/{sha}")["tree"]["sha"]}
+    inline = pages(f"{root}/pulls/{number}/comments")
+    openers = [item for item in inline if not item.get("in_reply_to_id")]
+    # GitHub wraps a reply in a review of the newest commit, which the replier may not have read.
+    replies = {item["pull_request_review_id"] for item in inline} - {
+        item["pull_request_review_id"] for item in openers}
     posted = [(item["user"], item["commit_id"], item["state"], item["submitted_at"])
-              for item in pages(f"{root}/pulls/{number}/reviews") if item["state"] != "PENDING"]
+              for item in pages(f"{root}/pulls/{number}/reviews") if item["state"] != "PENDING"
+              and (item["state"] != "COMMENTED" or item["body"] or item["id"] not in replies)]
     said = [(item.get("body") or "", item) for item in pages(f"{root}/issues/{number}/comments")
             if (item["user"] or {}).get("id") == CONNECTOR]  # GitHub allows a null user here.
     summaries = [(body, item) for body, item in said if body.startswith(SUMMARY)]
@@ -240,12 +272,27 @@ def capture(repo: str, number: int) -> bytes:
     # A receipt only says that one review ended without findings, which a usable summary replaces.
     unused = sum(not (usable and body.startswith((SUMMARY, RECEIPT))) for body, _ in said)
     seen: dict[int, int] = {}
+
+    def kind(user: dict[str, Any]) -> str:
+        return "author" if user["id"] == pull["user"]["id"] else {
+            "Bot": "bot", "User": "human"}[user["type"]]
+
     reviews = [{
         "commit": commit, "state": state, "submitted_at": submitted_at,
-        "reviewer": seen.setdefault(user["id"], len(seen) + 1),
-        "author_kind": "author" if user["id"] == pull["user"]["id"]
-        else {"Bot": "bot", "User": "human"}[user["type"]],
+        "reviewer": seen.setdefault(user["id"], len(seen) + 1), "author_kind": kind(user),
     } for user, commit, state, submitted_at in posted]
+    findings = [{
+        "commit": item["original_commit_id"], "submitted_at": item["created_at"],
+        "reviewer": seen.setdefault(item["user"]["id"], len(seen) + 1),
+        "author_kind": kind(item["user"]),
+        # GitHub drops the line once it is outdated. A comment on a whole file never had one.
+        "lines_changed": item["subject_type"] == "line" and item["line"] is None,
+        # Only the author or another person answers: a bot may reply to every thread.
+        "answered_at": min((reply["created_at"] for reply in inline
+                            if reply.get("in_reply_to_id") == item["id"]
+                            and reply["user"]["id"] != item["user"]["id"]
+                            and kind(reply["user"]) != "bot"), default=None),
+    } for item in openers if kind(item["user"]) != "author"]
     required: dict[str, int | None] = {}
     approvals = 0
     for rule in pages(f"{root}/rules/branches/{quote(pull['base']['ref'], safe='')}"):
@@ -270,16 +317,45 @@ def capture(repo: str, number: int) -> bytes:
                 latest = max(runs, key=lambda run: run["id"])
                 checks.append({"name": name, "commit": commit, "runs": len(runs),
                                **{key: latest[key] for key in ("conclusion", "completed_at")}})
-    raw = json.dumps({
+    return json.dumps({
         "schema_version": 1, "pull_request": number,
         "issues": links(pull["body_html"] or "", pull["base"]["repo"]["html_url"] + "/issues"),
         "commits": commits, "head": head, "merge": merge, "merged_at": pull["merged_at"],
-        "reviews": reviews, "connector_comments_unused": unused,
+        "reviews": reviews, "connector_comments_unused": unused, "findings": findings,
         "required_checks_at_capture": list(required),
         "required_approvals_at_capture": approvals, "checks": checks,
     }, indent=2).encode("ascii") + b"\n"
-    parse(raw)
-    return raw
+
+
+def reviewed(record: Record) -> str:
+    """Whether a review from before the merge read the final content, or the nearest miss."""
+    after = {c.commit: 0 if c.tree == record.head.tree else count
+             for count, c in enumerate(reversed(record.commits))}
+    # A commit that a force push removed has every present commit after it.
+    judged = [(after.get(str(r.commit), len(after)), record.late(r.submitted_at), r.commit)
+              for r in sorted(record.counted(), key=lambda r: r.submitted_at, reverse=True)]
+    if not judged:
+        return "no review was recorded"
+    unread, late, commit = min(judged, key=lambda item: (item[0] > 0, item[1], item[0]))
+    answer = "only after the merge" if late else VERDICT["stale" if unread else "exact"]
+    return f"{answer}: {str(commit)[:12]}" + (
+        f"; the last {unread} of {len(after)} commits had no review" if unread
+        else " has the final content")
+
+
+def findings(record: Record) -> str:
+    """How many inline findings a merge takes along, whether or not they are right."""
+    known = record.findings
+    if not known:
+        return "no inline finding" if known == [] else "captured before inline findings were read"
+    answers = Counter(f.answer for f in known)
+    return f"{answers['missing']} of {len(known)} open (not answered, lines unchanged)" + "".join(
+        f"; {count} {what}" for count, what in (
+            (answers["stale"], "not answered, but the lines changed since"),
+            (answers["exact"], "answered"),
+            (sum(record.late(f.submitted_at) for f in known), "came after the merge"),
+            (sum(record.late(f.answered_at) for f in known), "answered after the merge"),
+        ) if count)
 
 
 def staged(stage: str, answer: str, detail: str, *evidence: str) -> dict[str, Any]:
@@ -358,9 +434,8 @@ class Trace:
             return "missing", "it cannot be compared because an object is absent locally"
         return "mismatch", "not a commit of this change, and its tree differs from the head"
 
-    def late(self, review: Review) -> str:
-        merged = self.record.merged_at
-        return ", submitted after the merge" if merged and review.submitted_at > merged else ""
+    def late(self, item: Review | Finding) -> str:
+        return ", submitted after the merge" if self.record.late(item.submitted_at) else ""
 
     def best(self, stage: str, reviews: list[Review], empty: str) -> dict[str, Any]:
         judged = [(r, self.late(r), *self.cover(r.commit)) for r in
@@ -378,11 +453,9 @@ class Trace:
                       f"the pull request text links {found or 'no issue'}")
 
     def review(self) -> dict[str, Any]:
-        ignored = [r for r in self.record.reviews
-                   if r.author_kind == "author" or r.state == "DISMISSED"]
-        stage = self.best("review", [r for r in self.record.reviews if r not in ignored],
-                          "no review was recorded")
-        if ignored:
+        counted = self.record.counted()
+        stage = self.best("review", counted, "no review was recorded")
+        if ignored := [r for r in self.record.reviews if r not in counted]:
             stage["detail"] += f"; ignored {len(ignored)}, dismissed or by the pull request author"
             stage["evidence"] += [f"{r.author_kind} {r.state} at {r.commit}: ignored"
                                   for r in ignored]
@@ -391,7 +464,19 @@ class Trace:
             stage["detail"] += "; captured before clean connector reviews were read"
         elif unused:
             stage["detail"] += f"; connector comments without a usable result: {unused}"
+        if self.record.findings is None:
+            stage["detail"] += f"; {findings(self.record)}"
         return stage
+
+    def findings(self) -> list[dict[str, Any]]:
+        """The worst finding decides. There is no stage when the record does not hold them."""
+        known = self.record.findings
+        return [] if known is None else [staged(
+            "findings", max((f.answer for f in known), key=RANK.__getitem__, default="exact"),
+            findings(self.record), *(
+                f"{f.author_kind} finding at {f.commit}{self.late(f)}: {f.answer}"
+                + (", answered after the merge" if self.record.late(f.answered_at) else "")
+                for f in known))]
 
     def checks(self) -> dict[str, Any]:
         """Judge each required context for the revision that merged."""
@@ -485,12 +570,14 @@ class Trace:
 
 
 def report(trace: Trace, installed: str | None, basis: str | None) -> dict[str, Any]:
-    stages = [trace.request(), trace.review(), trace.checks(), trace.approval(), trace.merge(),
-              trace.installation(installed, basis)]
+    stages = [trace.request(), trace.review(), *trace.findings(), trace.checks(),
+              trace.approval(), trace.merge(), trace.installation(installed, basis)]
+    verdict = {stage["stage"]: VERDICT[stage["answer"]] for stage in stages}
     return {
         "schema_version": 1, "pull_request": trace.record.pull_request,
-        "merged": VERDICT[stages[4]["answer"]] if trace.record.merge else "no",
-        "controller": VERDICT[stages[5]["answer"]], "installed_basis": basis,
+        "reviewed": reviewed(trace.record), "findings": findings(trace.record),
+        "merged": verdict["merge"] if trace.record.merge else "no",
+        "controller": verdict["installation"], "installed_basis": basis,
         "first_gap": next((s["stage"] for s in stages if RANK[s["answer"]] > 1), None),
         "stages": stages,
     }
@@ -507,6 +594,8 @@ def render(result: dict[str, Any]) -> str:
     gap, basis = stages.get(result["first_gap"]), result["installed_basis"]
     lines = [
         f"Pull request #{result['pull_request']}",
+        f"Reviewed?   {result['reviewed']}",
+        f"Findings?   {result['findings']}",
         f"Merged?     {result['merged']}: {stages['merge']['detail']}",
         f"Controller? {result['controller']}: {stages['installation']['detail']}",
         *([f"            basis {basis}: {BASIS[basis]}"] if basis else []),
@@ -527,9 +616,13 @@ def run(options: argparse.Namespace) -> int:
             raw = capture(options.repo, options.pr)
         except (KeyError, IndexError, TypeError, AttributeError, json.JSONDecodeError):
             raise ValueError("github_response_unrecognized: a needed fact is absent") from None
-        with options.out.open("xb") as stream:
-            stream.write(raw)
-        print(f"captured pull request #{options.pr}: {len(raw)} bytes")
+        record = parse(raw)
+        if options.out:
+            with options.out.open("xb") as stream:
+                stream.write(raw)
+        print(f"Pull request #{record.pull_request} at {record.head.commit[:12]}, "
+              f"{'merged' if record.merge else 'not merged'}\n"
+              f"Reviewed?   {reviewed(record)}\nFindings?   {findings(record)}")
         return 0
     if (options.installed is None) != (options.basis is None) or (
             options.installed and re.fullmatch("[0-9a-f]{40}", options.installed) is None):
@@ -545,10 +638,10 @@ def run(options: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
-    action = actions.add_parser("capture", help="save one pull request's facts; uses gh")
+    action = actions.add_parser("capture", help="read one pull request's facts; uses gh")
     action.add_argument("--repo", required=True, metavar="OWNER/NAME")
     action.add_argument("--pr", required=True, type=int)
-    action.add_argument("--out", required=True, type=Path)
+    action.add_argument("--out", type=Path, metavar="NEW-FILE", help="save them for trace")
     action = actions.add_parser("trace", help="read a record and local Git; no network")
     action.add_argument("--record", required=True, type=Path)
     action.add_argument("--repository", required=True, type=Path)

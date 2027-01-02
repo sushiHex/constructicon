@@ -16,6 +16,24 @@ Use those observations with their recorded dates and revisions.
 The [S3-4 baseline handoff](https://github.com/sushiHex/constructicon/blob/558dc44d04174f7241ed8a255a63bf602ba8fa4a/docs/AGENT_HANDOFF.md#L3471-L3474)
 contains the original freeze cited in the revision-unit decision.
 
+## The trace answers before the merge (#693)
+
+`change_trace capture --repo OWNER/NAME --pr <number>` needs no file and no local objects now. It says if a
+review from before the merge read this very version, and how many inline findings nobody answered while
+their lines stayed the same. [Work tracking](WORK_TRACKING.md#trace-a-merged-change) has the one line, and the
+[playbook](PLAYBOOK.md) asks for it before a merge. `trace` shows both and has a stage for findings.
+
+Why: [since December](https://github.com/sushiHex/constructicon/issues/693#issuecomment-8304446778),
+398 of 904 final versions were not read before their merge. For one of them, which cost a week, the trace
+said only that the review was "exact".
+
+- It approves nothing and is no gate. It does not know if a finding, an answer or a repair is right.
+- On 104 judged findings "open" marks 47 of 49 faults that reached `main`, 12 repaired ones and 4 that
+  were no faults.
+- An objection that stands only in the body of a review is not counted.
+- A reply in a thread no longer counts as a review. GitHub wraps it in one that names the newest commit.
+- Records made before this keep their exit status and say what they lack.
+
 ## One page for how we work (#693)
 
 The [playbook](PLAYBOOK.md) says how a wave is chosen, tried, closed and rated, and what to do at seven

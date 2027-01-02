@@ -135,8 +135,20 @@ enforcement. They also do not replace maintainer review for API-created issues.
 
 ### Trace a merged change
 
-Run [change_trace](../scripts/change_trace.py) from the repository root to see
-which evidence covers a merged commit and whether the controller has its files.
+Run [change_trace](../scripts/change_trace.py) from the repository root. Before a
+merge, or after it, in any repository that `gh` can read:
+
+```bash
+uv run python -m scripts.change_trace capture --repo OWNER/NAME --pr <number>
+```
+
+`Reviewed?` is yes if a review from before the merge names the final commit or one
+of the change with the same files. `Findings?` counts the threads that others opened
+on the files. One is open if neither the author nor another person answered and its
+lines are unchanged. Nobody judges here whether a finding, an answer or a repair is
+right. An objection written only in the body of a review is not counted.
+
+To see which evidence covers a merged commit and whether the controller has its files:
 
 ```bash
 git fetch origin main pull/<number>/head
@@ -146,7 +158,7 @@ uv run python -m scripts.change_trace trace --record <file> --repository . --ins
 
 Only `capture` uses the network, through read-only `gh` requests. It saves no
 login or message text and never overwrites a file. Required check names are kept
-as configured. `trace` reads the record and local Git objects. Exit status 0
+as configured. `trace` reads the record and local Git objects. Its exit status 0
 means no gap, 2 names the first gap and 1 is a refusal.
 
 | Answer | Check | Review or approval | Controller |
@@ -157,18 +169,19 @@ means no gap, 2 names the first gap and 1 is a refusal.
 | `mismatch` | Failed on either commit | Unrelated commit, or a reviewer still requests changes | Newer or unrelated, with different installed files |
 | `missing` | No finished run, or nothing to compare | None recorded | Not supplied, or absent locally |
 
-The newest run of a check decides, even while it is unfinished. Dismissed reviews
-and the author's own replies do not count. Required checks come from the ruleset
-at capture, which can differ from the one that applied at the merge.
+For findings, `exact` is answered, `stale` is not answered but on changed lines, and
+`missing` is open. The worst one decides. The newest run of a check decides, even
+while it is unfinished. Dismissed reviews and the author's own replies do not count.
+Required checks come from the ruleset at capture, which can differ from the one that
+applied at the merge.
 
 When the Codex connector finds nothing, it leaves a comment and no review. `capture`
 records that comment as `NO_FINDINGS` if it is the connector's only summary, reports
 a completed review of a named commit without findings and says nothing on security.
-The trace gives the number of other connector comments that gave no review. It
-leaves out the connector's routine receipts when the summary could be used. An
-older record still traces and says these comments were not read.
-`capture` knows the connector by the account id that GitHub sets on a comment. It
-cannot see whether someone with write access edited the comment afterwards.
+The trace counts the other connector comments, except routine receipts beside a
+usable summary. `capture` knows the connector by its account id and cannot see
+whether someone with write access edited the comment. An older record still traces
+and says which comments were not read.
 
 You supply the installed commit. Use `--basis statement` when an operator named
 it and `--basis measured` when a digest was checked elsewhere. The script verifies
